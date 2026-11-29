@@ -8,7 +8,8 @@ An operating system written in C#, compiled ahead of time to native code through
   the build machine, on .NET.
   - `TypeSystem/`: loads the assemblies and resolves references between them; one `TypeDesc`,
     `MethodDesc` or `FieldDesc` per type, method or field
-  - `Compilation/`: finds the `[UnmanagedCallersOnly]` methods compilation starts from
+  - `Compilation/`: finds the `[UnmanagedCallersOnly]` methods compilation starts from, and
+    everything reachable from them (only reachable code gets compiled)
   - `IL/`: decodes IL into instructions
   - `LLVM/`: a typed model of LLVM IR (types, constants, globals, functions, blocks,
     instructions) that code generation builds, and `ModuleWriter`, the one place that writes it
@@ -19,7 +20,8 @@ An operating system written in C#, compiled ahead of time to native code through
   - `Csos.CoreLib`: the core library (`System.Object`, primitive types, `String`, `Array`, attributes)
   - `Csos.Runtime`: what compiled code calls into: allocation, and later the GC, casts and exceptions
   - `Csos.Kernel`: the kernel
-- `csosc.Tests/`: csosc's tests; the LLVM ones check csosc's output with LLVM's `opt` and run it with `lli`
+- `csosc.Tests/`: csosc's tests. Test programs are C# compiled in memory against Csos.CoreLib's
+  sources; the LLVM tests check csosc's output with LLVM's `opt` and run it with `lli`
 
 ## Pipeline
 
@@ -38,4 +40,5 @@ Needs the .NET 10 SDK, and LLVM (`opt`, `lli`) for the tests.
     make        # build csosc and the IL under build/bin/
     make dump   # print the kernel's, runtime's and core library's IL
     make roots  # list the [UnmanagedCallersOnly] methods and the symbols they're exported as
+    make reachable  # list every method csosc would compile, and what reached it
     make test   # run csosc's tests

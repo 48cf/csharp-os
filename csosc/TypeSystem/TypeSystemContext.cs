@@ -97,6 +97,29 @@ internal sealed class TypeSystemContext : IDisposable
         return null;
     }
 
+    /// <summary>The C# keyword for a core library primitive type (int for System.Int32), or null.</summary>
+    public string? GetPrimitiveKeyword(TypeDesc type) => GetPrimitiveTypeCode(type) switch
+    {
+        PrimitiveTypeCode.Void => "void",
+        PrimitiveTypeCode.Boolean => "bool",
+        PrimitiveTypeCode.Char => "char",
+        PrimitiveTypeCode.SByte => "sbyte",
+        PrimitiveTypeCode.Byte => "byte",
+        PrimitiveTypeCode.Int16 => "short",
+        PrimitiveTypeCode.UInt16 => "ushort",
+        PrimitiveTypeCode.Int32 => "int",
+        PrimitiveTypeCode.UInt32 => "uint",
+        PrimitiveTypeCode.Int64 => "long",
+        PrimitiveTypeCode.UInt64 => "ulong",
+        PrimitiveTypeCode.Single => "float",
+        PrimitiveTypeCode.Double => "double",
+        PrimitiveTypeCode.IntPtr => "nint",
+        PrimitiveTypeCode.UIntPtr => "nuint",
+        PrimitiveTypeCode.String => "string",
+        PrimitiveTypeCode.Object => "object",
+        _ => null,
+    };
+
     public PointerType GetPointerType(TypeDesc elementType) =>
         GetOrAdd(_pointerTypes, elementType, () => new PointerType(elementType));
 

@@ -29,6 +29,9 @@ internal sealed class MethodDesc
     public bool IsStatic => (Attributes & MethodAttributes.Static) != 0;
     public bool IsVirtual => (Attributes & MethodAttributes.Virtual) != 0;
     public bool IsAbstract => (Attributes & MethodAttributes.Abstract) != 0;
+    /// <summary>A virtual method no derived type can override (C#'s sealed override).</summary>
+    public bool IsFinal => (Attributes & MethodAttributes.Final) != 0;
+    public bool IsStaticConstructor => Name == ".cctor" && IsStatic;
     public bool IsGenericDefinition => _definition.GetGenericParameters().Count > 0;
 
     /// <summary>False for abstract methods and for ones implemented outside IL (internalcall, pinvoke).</summary>

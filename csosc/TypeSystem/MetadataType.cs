@@ -50,6 +50,10 @@ internal sealed class MetadataType : TypeDesc
     }
 
     public bool IsInterface => (Attributes & TypeAttributes.Interface) != 0;
+    public bool IsSealed => (Attributes & TypeAttributes.Sealed) != 0;
+
+    /// <summary>The static constructor, if the type has one.</summary>
+    public MethodDesc? StaticConstructor => Methods.FirstOrDefault(m => m.IsStaticConstructor);
 
     public bool IsEnum => BaseType == Module.Context.GetWellKnownType("System", "Enum");
 
@@ -72,9 +76,14 @@ internal sealed class MetadataType : TypeDesc
         return null;
     }
 
-    /// <summary>Namespace.Name, with nested types joined by dots: Namespace.Outer.Inner.</summary>
+    /// <summary>
+    /// Namespace.Name, with nested types joined by dots (Namespace.Outer.Inner); the core
+    /// library's primitive types by their C# keyword (int, not System.Int32).
+    /// </summary>
     public override string ToString()
     {
+        if (Module.Context.GetPrimitiveKeyword(this) is { } keyword)
+            return keyword;
         if (ContainingType is { } outer)
             return outer + "." + Name;
         return Namespace.Length == 0 ? Name : Namespace + "." + Name;

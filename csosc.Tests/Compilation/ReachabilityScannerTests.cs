@@ -1,0 +1,172 @@
+using Csosc.Compilation;
+using Csosc.TypeSystem;
+
+namespace Csosc.Tests.Compilation;
+
+public class ReachabilityScannerTests
+{
+    private const string Usings = "using System.Runtime.InteropServices;\n";
+
+    [Fact]
+    public void FollowsCallsAndLeavesOutTheRest()
+    {
+        var methods = ReachableMethods(Usings + """
+            static class Program
+            {
+                [UnmanagedCallersOnly]
+                static int Main() => A(1);
+
+                static int A(int x) => Helper.B(x) + 1;
+                static int Unused() => 5;
+            }
+
+            static class Helper
+            {
+                public static int B(int x) => x * 2;
+                public static int AlsoUnused() => 0;
+            }
+            """);
+
+        // Roslyn's generated attribute classes (EmbeddedAttribute, RefSafetyRulesAttribute) are left out too.
+        Assert.Equal(["int Program.Main()", "int Program.A(int)", "int Helper.B(int)"], methods);
+    }
+
+    [Fact]
+    public void ResolvesCallsIntoOtherAssembliesByExactSignature()
+    {
+        string library = TestAssemblies.Compile("Library", """
+            public static class Library
+            {
+                public static int F(int x) => x;
+                public static int F(long x) => 2;
+            }
+            """);
+
+        var methods = ReachableMethods(Usings + """
+            static class Program
+            {
+                [UnmanagedCallersOnly]
+                static int Main() => Library.F(1);
+            }
+            """, library);
+
+        Assert.Equal(["int Program.Main()", "int Library.F(int)"], methods);
+    }
+
+    [Fact]
+    public void UsingAStaticFieldReachesTheStaticConstructor()
+    {
+        var methods = ReachableMethods(Usings + """
+            static class Program
+            {
+                [UnmanagedCallersOnly]
+                static int Main() => Config.Value;
+            }
+
+            static class Config
+            {
+                public static int Value = Compute();
+                static int Compute() => 42;
+            }
+            """);
+
+        Assert.Equal(["int Program.Main()", "void Config..cctor()", "int Config.Compute()"], methods);
+    }
+
+    [Fact]
+    public void ConstructingAnObjectReachesItsConstructorsAndTheAllocator()
+    {
+        const string program = Usings + """
+            static class Program
+            {
+                [UnmanagedCallersOnly]
+                static int Main() => new Point(3).GetX();
+            }
+
+            class Point
+            {
+                private int _x;
+                public Point(int x) { _x = x; }
+                public int GetX() => _x; // not virtual, so the callvirt C# emits for it is a plain call
+            }
+            """;
+
+        using var context = Load(program, TestAssemblies.Runtime);
+        var reachability = Scan(context);
+        Assert.Equal(
+            ["int Program.Main()", "void* Csos.Runtime.Heap.Alloc(nuint)", "void Point..ctor(int)", "int Point.GetX()", "void object..ctor()"],
+            reachability.Methods.Select(m => m.Method.ToString()));
+        Assert.Equal(["Point"], reachability.ConstructedTypes.Select(t => t.ToString()));
+        Assert.Contains(reachability.Fields, f => f.Name == "_x");
+    }
+
+    [Fact]
+    public void AllocatingWithoutTheRuntimeIsAnError()
+    {
+        using var context = Load(Usings + """
+            static class Program
+            {
+                [UnmanagedCallersOnly]
+                static void Main() { new object(); }
+            }
+            """);
+
+        var error = Assert.Throws<CompilationException>(() => Scan(context));
+        Assert.Contains("Csos.Runtime.Heap.Alloc", error.Message);
+    }
+
+    [Fact]
+    public void ConstructingAStructDoesNotAllocate()
+    {
+        var methods = ReachableMethods(Usings + """
+            static class Program
+            {
+                [UnmanagedCallersOnly]
+                static int Main() => new Pair(1, 2).Sum();
+            }
+
+            struct Pair
+            {
+                private int _a, _b;
+                public Pair(int a, int b) { _a = a; _b = b; }
+                public int Sum() => _a + _b;
+            }
+            """);
+
+        Assert.Equal(["int Program.Main()", "void Pair..ctor(int, int)", "int Pair.Sum()"], methods);
+    }
+
+    [Fact]
+    public void VirtualCallsAreNotSupportedYet()
+    {
+        using var context = Load(Usings + """
+            static class Program
+            {
+                [UnmanagedCallersOnly]
+                static int Main() => Make().Area();
+
+                static Shape Make() => null;
+            }
+
+            abstract class Shape
+            {
+                public abstract int Area();
+            }
+            """);
+
+        var error = Assert.Throws<NotSupportedException>(() => Scan(context));
+        Assert.Contains("virtual calls", error.Message);
+    }
+
+    private static List<string> ReachableMethods(string program, params string[] references)
+    {
+        using var context = Load(program, references);
+        return Scan(context).Methods.Select(m => m.Method.ToString()).ToList();
+    }
+
+    private static TypeSystemContext Load(string program, params string[] references) =>
+        new([TestAssemblies.Compile("Program", program, references), TestAssemblies.CoreLib, .. references]);
+
+    private static Reachability Scan(TypeSystemContext context) =>
+        ReachabilityScanner.Scan(context, UnmanagedEntryPoints.Find(context).Select(e => e.Method));
+}

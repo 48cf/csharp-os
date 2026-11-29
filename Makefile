@@ -1,6 +1,7 @@
 # make        build everything (csosc and the IL of everything under src/)
 # make dump   ... and print what csosc reads from the kernel, runtime and core library
 # make roots  ... and list the [UnmanagedCallersOnly] methods csosc starts compiling from
+# make reachable  ... and list every method csosc would compile, and what reached it
 # make test   run csosc's tests (needs LLVM's opt and lli on PATH)
 # make clean  remove build/
 
@@ -12,7 +13,7 @@ ASSEMBLIES := \
 	$(BIN)/Csos.Runtime/debug/Csos.Runtime.dll \
 	$(BIN)/Csos.CoreLib/debug/Csos.CoreLib.dll
 
-.PHONY: all dump roots test clean
+.PHONY: all dump roots reachable test clean
 
 # dotnet build tracks its own dependencies, so these targets always run it.
 all:
@@ -23,6 +24,9 @@ dump: all
 
 roots: all
 	$(CSOSC) roots $(ASSEMBLIES)
+
+reachable: all
+	$(CSOSC) reachable $(ASSEMBLIES)
 
 test:
 	$(DOTNET) test csosc.Tests -nologo
