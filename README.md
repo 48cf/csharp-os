@@ -24,7 +24,7 @@ An operating system written in C#, compiled ahead of time to native code through
   - `Csos.CoreLib`: the core library (`System.Object`, primitive types, `String`, `Array`, attributes)
   - `Csos.Runtime`: what compiled code calls into: allocation, type checks, `memcpy` and friends;
     and `Csos.Hardware`, the CPU's instructions as intrinsics (port I/O, `hlt`, control registers)
-  - `Csos.Kernel`: the kernel: the Limine boot protocol (`Boot/`), drivers (`Drivers/`)
+  - `Csos.Kernel`: the kernel: the Limine boot protocol (`Boot/`), drivers (`Drivers/`), memory (`Memory/`: the heap `new` allocates from)
 - `platform/x86_64/`: what isn't C#: the entry stub that turns on SSE (`entry.S`), the linker
   script and Limine's configuration
 - `tools/boot-test.sh`: boots an image in QEMU without a display and waits for a line on the serial port

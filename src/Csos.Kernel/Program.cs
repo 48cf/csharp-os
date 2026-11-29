@@ -2,6 +2,8 @@ using System.Runtime.InteropServices;
 using Csos.Hardware.X64;
 using Csos.Kernel.Boot;
 using Csos.Kernel.Drivers;
+using Csos.Kernel.Memory;
+using Csos.Runtime;
 
 namespace Csos.Kernel;
 
@@ -21,6 +23,9 @@ internal static unsafe class Program
         }
 
         ReportMemory();
+        if (!KernelHeap.Initialize())
+            Halt();
+        CheckHeap();
 
         var framebuffers = Limine.Framebuffers;
         if (framebuffers != null && framebuffers->FramebufferCount > 0)
@@ -53,6 +58,41 @@ internal static unsafe class Program
         Serial.Write(" MiB usable in ");
         Serial.WriteDecimal(map->EntryCount);
         Serial.WriteLine(" memory map entries");
+    }
+
+    /// <summary>Creates some objects, to check that new works and they don't overlap.</summary>
+    private static void CheckHeap()
+    {
+        Node list = null;
+        for (int i = 1; i <= 1000; i++)
+            list = new Node(i, list);
+
+        long sum = 0;
+        int count = 0;
+        for (var node = list; node != null; node = node.Next)
+        {
+            sum += node.Value;
+            count++;
+        }
+
+        Serial.Write("csos: heap: ");
+        Serial.WriteDecimal((ulong)count);
+        Serial.Write(" objects, values summing to ");
+        Serial.WriteDecimal((ulong)sum);
+        Serial.Write(", ");
+        Serial.WriteDecimal(Heap.Used);
+        Serial.WriteLine(" bytes used");
+        if (count != 1000 || sum != 500500)
+        {
+            Serial.WriteLine("csos: heap: wrong, expected 1000 objects summing to 500500");
+            Halt();
+        }
+    }
+
+    private sealed class Node(int value, Node next)
+    {
+        public int Value { get; } = value;
+        public Node Next { get; } = next;
     }
 
     /// <summary>Fills the screen with a gradient.</summary>

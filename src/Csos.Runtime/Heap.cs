@@ -6,8 +6,15 @@ namespace Csos.Runtime;
 /// </summary>
 public static unsafe class Heap
 {
+    private static byte* _start;
     private static byte* _next;
     private static byte* _end;
+
+    /// <summary>The heap's size in bytes.</summary>
+    public static nuint Size => (nuint)(_end - _start);
+
+    /// <summary>How many bytes have been allocated (with each allocation rounded up to 16).</summary>
+    public static nuint Used => (nuint)(_next - _start);
 
     /// <summary>
     /// Hands the heap the region [start, start + size), which must be 16-byte aligned. The kernel
@@ -15,6 +22,7 @@ public static unsafe class Heap
     /// </summary>
     public static void Init(byte* start, nuint size)
     {
+        _start = start;
         _next = start;
         _end = start + size;
     }
