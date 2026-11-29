@@ -22,11 +22,34 @@ public static unsafe class Objects
     {
         if (instance == null)
             return null;
-        for (TypeInfo* t = *(TypeInfo**)instance; t != null; t = t->BaseType)
+        return IsAssignable(*(TypeInfo**)instance, type) ? instance : null;
+    }
+
+    /// <summary>
+    /// Whether an object of one type can be used as the other: the same type or a base class, or
+    /// for arrays, arrays whose element types are assignable reference types (covariance:
+    /// a string[] is an object[]) or the same value type.
+    /// </summary>
+    public static bool IsAssignable(TypeInfo* from, TypeInfo* to)
+    {
+        if (from == to)
+            return true;
+        if ((to->Flags & TypeInfoFlags.IsArray) != 0)
         {
-            if (t == type)
-                return instance;
+            if ((from->Flags & TypeInfoFlags.IsArray) == 0)
+                return false;
+            TypeInfo* fromElement = from->ElementType;
+            TypeInfo* toElement = to->ElementType;
+            if (fromElement == null || toElement == null
+                || (fromElement->Flags & TypeInfoFlags.IsValueType) != 0 || (toElement->Flags & TypeInfoFlags.IsValueType) != 0)
+                return fromElement == toElement;
+            return IsAssignable(fromElement, toElement);
         }
-        return null;
+        for (TypeInfo* t = from->BaseType; t != null; t = t->BaseType)
+        {
+            if (t == to)
+                return true;
+        }
+        return false;
     }
 }

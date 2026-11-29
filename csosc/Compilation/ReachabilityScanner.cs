@@ -193,6 +193,8 @@ internal sealed class ReachabilityScanner
         var module = method.Module;
         {
             var op = instruction.OpCode;
+            if (op == OpCodes.Stelem_Ref)
+                Reach(_runtime.CanStore($"stelem.ref in {method}"), method);
             switch (op.OperandType)
             {
                 case OperandType.InlineMethod:
@@ -225,7 +227,15 @@ internal sealed class ReachabilityScanner
                     var type = module.ResolveType(Token(instruction));
                     _types.Add(type);
                     if (op == OpCodes.Newarr)
-                        Allocates(method, module.Context.GetArrayType(type, 1, isSzArray: true));
+                    {
+                        Reach(_runtime.NewArray($"newarr {type} in {method}"), method);
+                        // Arrays get System.Array's virtual methods.
+                        Construct(module.Context.GetWellKnownType("System", "Array"), method, allocates: false);
+                    }
+                    else if (op == OpCodes.Stelem && type is not MetadataType { IsValueType: true })
+                    {
+                        Reach(_runtime.CanStore($"stelem {type} in {method}"), method);
+                    }
                     else if (op == OpCodes.Box && type is MetadataType { IsValueType: true } boxed)
                         Construct(boxed, method);
                     else if (op == OpCodes.Isinst || op == OpCodes.Castclass || op == OpCodes.Unbox_Any || op == OpCodes.Unbox)

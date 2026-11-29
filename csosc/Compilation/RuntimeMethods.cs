@@ -11,6 +11,8 @@ internal sealed class RuntimeMethods(TypeSystemContext context)
     private MethodDesc? _allocate;
     private MethodDesc? _newObject;
     private MethodDesc? _isInstanceOf;
+    private MethodDesc? _newArray;
+    private MethodDesc? _canStore;
 
     /// <summary>Csos.Runtime.Heap.Alloc: raw memory.</summary>
     public MethodDesc Allocate(string neededFor) => _allocate ??= Find("Csos.Runtime", "Heap", "Alloc", neededFor);
@@ -20,6 +22,12 @@ internal sealed class RuntimeMethods(TypeSystemContext context)
 
     /// <summary>Csos.Runtime.Objects.IsInstanceOf(object, TypeInfo*): the object if it's of the type, else null (isinst, castclass, unbox).</summary>
     public MethodDesc IsInstanceOf(string neededFor) => _isInstanceOf ??= Find("Csos.Runtime", "Objects", "IsInstanceOf", neededFor);
+
+    /// <summary>Csos.Runtime.Arrays.New(TypeInfo*, nuint): a new array (newarr).</summary>
+    public MethodDesc NewArray(string neededFor) => _newArray ??= Find("Csos.Runtime", "Arrays", "New", neededFor);
+
+    /// <summary>Csos.Runtime.Arrays.CanStore(array, object): whether an array of references can hold the object (stelem.ref).</summary>
+    public MethodDesc CanStore(string neededFor) => _canStore ??= Find("Csos.Runtime", "Arrays", "CanStore", neededFor);
 
     private MethodDesc Find(string ns, string typeName, string methodName, string neededFor)
     {

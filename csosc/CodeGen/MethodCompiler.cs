@@ -453,7 +453,7 @@ internal sealed partial class MethodCompiler
             // Types of objects
             case "isinst" or "castclass":
             {
-                var type = ClassOrBoxedType(ResolveType(operand), op.Name);
+                var type = CastTarget(ResolveType(operand), op.Name);
                 var instance = Pop();
                 var result = IsInstanceOf(instance.Value, type);
                 if (op.Name == "castclass")
@@ -492,7 +492,7 @@ internal sealed partial class MethodCompiler
                 {
                     if (op.Name == "unbox")
                         throw new BadImageFormatException($"{_method} unboxes a reference type");
-                    var reference = ClassOrBoxedType(type, op.Name);
+                    var reference = CastTarget(type, op.Name);
                     var result = IsInstanceOf(instance.Value, reference);
                     var isNotNull = _builder.ICmp(IntPredicate.Ne, instance.Value, new ConstantNull(LLVMType.Ptr));
                     TrapIf(_builder.Binary(BinaryOp.And, isNotNull, _builder.ICmp(IntPredicate.Eq, result, new ConstantNull(LLVMType.Ptr))));
@@ -623,6 +623,46 @@ internal sealed partial class MethodCompiler
                 StoreValue(LoadValue(source, type), destination, type);
                 break;
             }
+            // Arrays
+            case "newarr":
+            {
+                var elementType = ResolveType(operand);
+                var arrayType = _generator.Context.GetArrayType(elementType, 1, isSzArray: true);
+                var length = Coerce(new StackValue(IntegerValue(Pop()), StackKind.NativeInt), _types.NativeInt);
+                // OverflowException
+                TrapIf(_builder.ICmp(IntPredicate.Slt, length, ConstantInt.Get(_types.NativeInt, 0)));
+                var newArray = _generator.GetFunction(_generator.Runtime.NewArray($"newarr {elementType} in {_method}"));
+                var array = _builder.Call(newArray, [_generator.GetTypeInfo(arrayType), length]);
+                // OutOfMemoryException
+                TrapIf(_builder.ICmp(IntPredicate.Eq, array, new ConstantNull(LLVMType.Ptr)));
+                Push(array, StackKind.Ref);
+                break;
+            }
+            case "ldlen":
+                Push(_builder.Cast(CastOp.ZExt, ArrayLength(Pop().Value), _types.NativeInt), StackKind.NativeInt);
+                break;
+            case "ldelem.i1" or "ldelem.u1" or "ldelem.i2" or "ldelem.u2" or "ldelem.i4" or "ldelem.u4" or "ldelem.i8"
+                or "ldelem.i" or "ldelem.r4" or "ldelem.r8" or "ldelem.ref":
+                LoadElement(ElementType(op.Name[7..]));
+                break;
+            case "ldelem":
+                LoadElement(ResolveType(operand));
+                break;
+            case "stelem.i1" or "stelem.i2" or "stelem.i4" or "stelem.i8" or "stelem.i" or "stelem.r4" or "stelem.r8" or "stelem.ref":
+                StoreElement(ElementType(op.Name[7..]));
+                break;
+            case "stelem":
+                StoreElement(ResolveType(operand));
+                break;
+            case "ldelema":
+            {
+                // TODO: .NET checks the array's exact type here for arrays of references (unless readonly.).
+                var elementType = ResolveType(operand);
+                var index = Pop();
+                Push(ElementAddress(Pop().Value, index, elementType), StackKind.Ref);
+                break;
+            }
+
             case "sizeof":
                 Push(ConstantInt.Get(LLVMType.I32, _types.SizeOf(ResolveType(operand))), StackKind.Int32);
                 break;
@@ -1021,7 +1061,7 @@ internal sealed partial class MethodCompiler
     }
 
     /// <summary>The object if it's of the type (or derives from it), else null.</summary>
-    private Value IsInstanceOf(Value instance, MetadataType type)
+    private Value IsInstanceOf(Value instance, TypeDesc type)
     {
         var isInstanceOf = _generator.GetFunction(_generator.Runtime.IsInstanceOf($"checking for a {type} in {_method}"));
         return _builder.Call(isInstanceOf, [instance, _generator.GetTypeInfo(type)]);
@@ -1031,13 +1071,68 @@ internal sealed partial class MethodCompiler
     private Value BoxedValue(Value boxed) =>
         _builder.GetElementPtr(LLVMType.I8, boxed, [ConstantInt.Get(_types.NativeInt, _types.ObjectHeaderSize)]);
 
-    /// <summary>The type isinst, castclass and unbox check against: a class, or a value type's boxed form.</summary>
-    private MetadataType ClassOrBoxedType(TypeDesc type, string instruction) => type switch
+    /// <summary>The type isinst, castclass and unbox check against: a class, an array type, or a value type's boxed form.</summary>
+    private TypeDesc CastTarget(TypeDesc type, string instruction) => type switch
     {
         MetadataType { IsInterface: true } => throw new NotSupportedException($"{instruction} to an interface ({type}, in {_method})"),
-        MetadataType t => t,
+        MetadataType or Csosc.TypeSystem.ArrayType { IsSzArray: true } => type,
         _ => throw new NotSupportedException($"{instruction} to {type} (in {_method})"),
     };
+
+    /// <summary>The element type an ldelem.X or stelem.X instruction names by its suffix.</summary>
+    private TypeDesc ElementType(string suffix) => _generator.Context.GetPrimitiveType(suffix switch
+    {
+        "i1" => System.Reflection.Metadata.PrimitiveTypeCode.SByte,
+        "u1" => System.Reflection.Metadata.PrimitiveTypeCode.Byte,
+        "i2" => System.Reflection.Metadata.PrimitiveTypeCode.Int16,
+        "u2" => System.Reflection.Metadata.PrimitiveTypeCode.UInt16,
+        "i4" => System.Reflection.Metadata.PrimitiveTypeCode.Int32,
+        "u4" => System.Reflection.Metadata.PrimitiveTypeCode.UInt32,
+        "i8" => System.Reflection.Metadata.PrimitiveTypeCode.Int64,
+        "i" => System.Reflection.Metadata.PrimitiveTypeCode.IntPtr,
+        "r4" => System.Reflection.Metadata.PrimitiveTypeCode.Single,
+        "r8" => System.Reflection.Metadata.PrimitiveTypeCode.Double,
+        _ => System.Reflection.Metadata.PrimitiveTypeCode.Object,
+    });
+
+    private Value ArrayLength(Value array) =>
+        _builder.Load(LLVMType.I32, _builder.GetElementPtr(LLVMType.I8, array, [ConstantInt.Get(_types.NativeInt, _generator.ArrayLayout().LengthOffset)]));
+
+    /// <summary>An element's address, trapping if the index is out of range (IndexOutOfRangeException).</summary>
+    private Value ElementAddress(Value array, StackValue index, TypeDesc elementType)
+    {
+        var i = Coerce(new StackValue(IntegerValue(index), IntegerKind(index)), _types.NativeInt);
+        var length = _builder.Cast(CastOp.ZExt, ArrayLength(array), _types.NativeInt);
+        // Unsigned, so a negative index is out of range too.
+        TrapIf(_builder.ICmp(IntPredicate.Uge, i, length));
+        var elements = _builder.GetElementPtr(LLVMType.I8, array, [ConstantInt.Get(_types.NativeInt, _generator.ArrayLayout().ElementsOffset)]);
+        var offset = _builder.Binary(BinaryOp.Mul, i, ConstantInt.Get(_types.NativeInt, _types.SizeOf(elementType)),
+            ArithmeticFlags.NoUnsignedWrap | ArithmeticFlags.NoSignedWrap);
+        return _builder.GetElementPtr(LLVMType.I8, elements, [offset]);
+    }
+
+    private void LoadElement(TypeDesc elementType)
+    {
+        var index = Pop();
+        var array = Pop();
+        _stack.Add(LoadValue(ElementAddress(array.Value, index, elementType), elementType));
+    }
+
+    private void StoreElement(TypeDesc elementType)
+    {
+        var value = Pop();
+        var index = Pop();
+        var array = Pop().Value;
+        var address = ElementAddress(array, index, elementType);
+        bool isObjectReference = elementType is MetadataType { IsValueType: false } or Csosc.TypeSystem.ArrayType;
+        if (isObjectReference && value.Value is not ConstantNull)
+        {
+            // ArrayTypeMismatchException: with covariance, an object[] can really be a string[].
+            var canStore = _generator.GetFunction(_generator.Runtime.CanStore($"stelem in {_method}"));
+            TrapIf(_builder.ICmp(IntPredicate.Eq, _builder.Call(canStore, [array, value.Value]), ConstantInt.Get(LLVMType.I8, 0)));
+        }
+        StoreValue(value, address, elementType);
+    }
 
     /// <summary>A stack value as an argument of the type: a struct as the pointer to its (temporary) copy.</summary>
     private Value Argument(StackValue value, TypeDesc type)

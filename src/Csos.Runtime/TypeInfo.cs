@@ -26,6 +26,9 @@ public unsafe struct TypeInfo
 
     private uint _reserved;
 
+    /// <summary>For an array type, its element type's TypeInfo (a value type's boxed one); null for arrays of pointers and other types.</summary>
+    public TypeInfo* ElementType;
+
     // The vtable follows: VTableLength function pointers, one per virtual method slot. A slot
     // whose method is never called virtually is null.
 
@@ -45,4 +48,6 @@ public enum TypeInfoFlags : ushort
     None = 0,
     /// <summary>A boxed value type: the value follows the header.</summary>
     IsValueType = 1,
+    /// <summary>An array type: its length, then its elements, follow the header.</summary>
+    IsArray = 2,
 }

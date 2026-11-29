@@ -25,8 +25,3 @@ public sealed class String
         }
     }
 }
-
-/// <summary>The base of every array type. Arrays, like strings, store their elements inline.</summary>
-public abstract class Array
-{
-}

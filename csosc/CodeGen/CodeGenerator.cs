@@ -6,6 +6,7 @@ using FieldDesc = Csosc.TypeSystem.FieldDesc;
 using MetadataType = Csosc.TypeSystem.MetadataType;
 using MethodDesc = Csosc.TypeSystem.MethodDesc;
 using TypeDesc = Csosc.TypeSystem.TypeDesc;
+using TSArrayType = Csosc.TypeSystem.ArrayType;
 using TypeSystemContext = Csosc.TypeSystem.TypeSystemContext;
 using VirtualMethods = Csosc.TypeSystem.VirtualMethods;
 
@@ -17,11 +18,14 @@ internal sealed class CodeGenerator
     private readonly Dictionary<MethodDesc, Function> _functions = [];
     private readonly Dictionary<FieldDesc, GlobalVariable> _staticFields = [];
     private readonly Dictionary<MetadataType, Function> _staticConstructorChecks = [];
-    private readonly Dictionary<MetadataType, GlobalVariable> _typeInfos = [];
+    private readonly Dictionary<TypeDesc, GlobalVariable> _typeInfos = [];
     private readonly Dictionary<string, GlobalVariable> _stringLiterals = [];
 
     /// <summary>Where a TypeInfo's vtable starts (Csos.Runtime.TypeInfo's size).</summary>
-    public const int TypeInfoVTableOffset = 24;
+    public const int TypeInfoVTableOffset = 32;
+
+    /// <summary>Csos.Runtime.Arrays' idea of where an array's length is.</summary>
+    private const int RuntimeArrayLengthOffset = 8;
 
     private readonly Preinitializer _preinitializer;
 
@@ -126,33 +130,57 @@ internal sealed class CodeGenerator
 
     /// <summary>
     /// The type's TypeInfo (Csos.Runtime.TypeInfo, followed by its vtable), created on first use.
-    /// A value type's describes its boxed form.
+    /// A value type's describes its boxed form; an array type's, arrays of it.
     /// </summary>
-    public GlobalVariable GetTypeInfo(MetadataType type)
+    public GlobalVariable GetTypeInfo(TypeDesc type)
     {
         if (_typeInfos.TryGetValue(type, out var info))
             return info;
-        if (type.IsInterface)
-            throw new NotSupportedException($"interfaces ({type})");
 
-        var slots = VirtualMethods.Slots(type);
+        // The class whose vtable the type has, and what goes in the TypeInfo's fields.
+        MetadataType vtableClass;
+        Constant baseType;
+        int baseSize, componentSize, flags;
+        Constant elementType = new ConstantNull(LLVMType.Ptr);
+        switch (type)
+        {
+            case MetadataType { IsInterface: true }:
+                throw new NotSupportedException($"interfaces ({type})");
+            case MetadataType metadataType:
+                vtableClass = metadataType;
+                baseType = VirtualMethods.BaseClass(metadataType) is { } b ? GetTypeInfo(b) : new ConstantNull(LLVMType.Ptr);
+                (baseSize, componentSize, flags) = metadataType == Context.GetWellKnownType("System", "String")
+                    ? (StringLayout().CharsOffset + 2, 2, 0) // the characters follow, then a terminating '\0'
+                    : metadataType.IsValueType
+                        ? (Align(Types.ObjectHeaderSize + Types.SizeOf(metadataType), Types.PointerSize), 0, 1)
+                        : (Types.GetLayout(metadataType).Size, 0, 0);
+                break;
+            case TSArrayType { IsSzArray: true } array:
+                vtableClass = Context.GetWellKnownType("System", "Array");
+                baseType = GetTypeInfo(vtableClass);
+                int elementSize = Types.SizeOf(array.ElementType);
+                if (elementSize > ushort.MaxValue)
+                    throw new NotSupportedException($"arrays of elements over {ushort.MaxValue} bytes ({type})");
+                (baseSize, componentSize, flags) = (ArrayLayout().ElementsOffset, elementSize, 2);
+                if (array.ElementType is MetadataType or TSArrayType)
+                    elementType = GetTypeInfo(array.ElementType);
+                break;
+            default:
+                throw new NotSupportedException($"objects of type {type}");
+        }
+
+        var slots = VirtualMethods.Slots(vtableClass);
         var vtableType = new ArrayType(LLVMType.Ptr, slots.Count);
-        var structType = new StructType([LLVMType.Ptr, LLVMType.I32, LLVMType.I16, LLVMType.I16, LLVMType.I32, LLVMType.I32, vtableType]);
+        var structType = new StructType([LLVMType.Ptr, LLVMType.I32, LLVMType.I16, LLVMType.I16, LLVMType.I32, LLVMType.I32, LLVMType.Ptr, vtableType]);
         info = Module.AddGlobalVariable($"{type}.<TypeInfo>", structType);
         info.Linkage = Linkage.Internal;
         info.IsConstant = true;
         info.Alignment = Types.PointerSize;
         _typeInfos[type] = info;
 
-        Constant baseType = VirtualMethods.BaseClass(type) is { } b ? GetTypeInfo(b) : new ConstantNull(LLVMType.Ptr);
-        (int baseSize, int componentSize, int flags) = type == Context.GetWellKnownType("System", "String")
-            ? (StringLayout().CharsOffset + 2, 2, 0) // the characters follow, then a terminating '\0'
-            : type.IsValueType
-                ? (Align(Types.ObjectHeaderSize + Types.SizeOf(type), Types.PointerSize), 0, 1)
-                : (Types.GetLayout(type).Size, 0, 0);
         // A slot gets its method for this type only if the method was found reachable (it's called virtually).
         var vtable = slots.Select(slot =>
-            VirtualMethods.FindImplementation(type, slot) is { IsAbstract: false } implementation && _functions.TryGetValue(implementation, out var function)
+            VirtualMethods.FindImplementation(vtableClass, slot) is { IsAbstract: false } implementation && _functions.TryGetValue(implementation, out var function)
                 ? (Constant)function
                 : new ConstantNull(LLVMType.Ptr));
         info.Initializer = new ConstantStruct(structType, [
@@ -162,9 +190,22 @@ internal sealed class CodeGenerator
             ConstantInt.Get(LLVMType.I16, flags),
             ConstantInt.Get(LLVMType.I32, slots.Count),
             ConstantInt.Get(LLVMType.I32, 0),
+            elementType,
             new ConstantArray(LLVMType.Ptr, [.. vtable]),
         ]);
         return info;
+    }
+
+    /// <summary>The offsets of an array's length and first element, as System.Array lays them out.</summary>
+    public (int LengthOffset, int ElementsOffset) ArrayLayout()
+    {
+        var arrayType = Context.GetWellKnownType("System", "Array");
+        var layout = Types.GetLayout(arrayType);
+        int lengthOffset = layout.Fields.FirstOrDefault(f => f.Key.Name == "_length").Value?.Offset
+            ?? throw new CompilationException("System.Array has no _length field, which csosc needs");
+        if (lengthOffset != RuntimeArrayLengthOffset)
+            throw new CompilationException($"System.Array's _length must come right after the header, at offset {RuntimeArrayLengthOffset}, where Csos.Runtime puts it");
+        return (lengthOffset, layout.Size);
     }
 
     /// <summary>A string literal: a constant System.String object.</summary>

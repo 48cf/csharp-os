@@ -581,6 +581,90 @@ public class CodeGenTests
     }
 
     [Fact]
+    public void Arrays() => AssertReturns(285 % 256 + 10 + 3 + 7 + 1, """
+        struct Point { public int X, Y; }
+
+        static int Run()
+        {
+            var squares = new int[10];
+            for (int i = 0; i < squares.Length; i++)
+                squares[i] = i * i;
+            int sum = 0;
+            for (int i = 0; i < squares.Length; i++)
+                sum += squares[i];                   // 285
+
+            var points = new Point[2];
+            points[1].X = 3;                         // in place, through ldelema
+            var bytes = new byte[] { 250, 10 };
+            byte wrapped = (byte)(bytes[0] + bytes[1] + 1);   // 261 wraps to 5
+            var names = new string[] { "a", null, "seven!!" };
+            System.Array untyped = squares;
+
+            return sum % 256 + untyped.Length + points[1].X + names[2].Length + (names[1] == null ? 1 : 0) + (wrapped - 5);
+        }
+        """);
+
+    [Fact]
+    public void JaggedArraysAndArraysOfObjects() => AssertReturns(6 + 42, """
+        class Box { public int Value; }
+
+        static int Run()
+        {
+            var grid = new int[3][];
+            for (int i = 0; i < grid.Length; i++)
+            {
+                grid[i] = new int[i + 1];
+                grid[i][i] = i + 1;
+            }
+            int diagonal = grid[0][0] + grid[1][1] + grid[2][2];
+
+            var boxes = new Box[4];
+            boxes[3] = new Box { Value = 42 };
+            return diagonal + boxes[3].Value;
+        }
+        """);
+
+    [Fact]
+    public void ArrayCastsAndCovariance() => AssertReturns(1 + 1 + 10 + 1, """
+        static int Run()
+        {
+            object[] objects = new string[2];   // covariance
+            objects[0] = "fine";
+            object numbers = new int[3];
+            return (objects is string[] ? 1 : 0) + (numbers is int[] ? 1 : 0) + (numbers is long[] ? 0 : 10)
+                + (((int[])numbers).Length == 3 ? 1 : 0);
+        }
+        """);
+
+    [Fact]
+    public void StoringTheWrongTypeIntoACovariantArrayTraps() => AssertTraps("""
+        static int Run()
+        {
+            object[] objects = new string[2];
+            objects[1] = new object();
+            return 0;
+        }
+        """);
+
+    [Fact]
+    public void IndexingOutOfRangeTraps() => AssertTraps("""
+        static int Run() => Get(new int[10], 10);
+        static int Get(int[] array, int index) => array[index];
+        """);
+
+    [Fact]
+    public void NegativeIndicesTrap() => AssertTraps("""
+        static int Run() => Get(new int[10], -1);
+        static int Get(int[] array, int index) => array[index];
+        """);
+
+    [Fact]
+    public void NegativeArrayLengthsTrap() => AssertTraps("""
+        static int Run() => new int[MinusOne()].Length;
+        static int MinusOne() => -1;
+        """);
+
+    [Fact]
     public void ArchitectureChecksCompileOnlyTheSideTaken()
     {
         const string program = """
