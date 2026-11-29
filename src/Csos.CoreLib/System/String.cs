@@ -13,6 +13,17 @@ public sealed class String
     private char _firstChar;
 
     public int Length => _length;
+
+    /// <summary>The character at the index.</summary>
+    /// <remarks>TODO: check the index against Length once there are exceptions to throw.</remarks>
+    public unsafe char this[int index]
+    {
+        get
+        {
+            fixed (char* chars = &_firstChar)
+                return chars[index];
+        }
+    }
 }
 
 /// <summary>The base of every array type. Arrays, like strings, store their elements inline.</summary>

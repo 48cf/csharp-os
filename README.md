@@ -32,9 +32,14 @@ An operating system written in C#, compiled ahead of time to native code through
     src/**/*.cs --Roslyn--> *.dll (IL) --csosc--> LLVM IR --clang/ld.lld--> kernel
 
 csosc handles integers, floats, pointers, structs (with `[StructLayout]` and `[FieldOffset]`),
-static fields and static constructors, locals, branches, switches and static calls so far.
-Objects, exceptions, virtual calls and generics are next; csosc reports them as not supported
-yet. Where .NET would throw (division by zero, for one), compiled code traps for now.
+static fields and static constructors, objects and virtual calls, casts, boxing, string literals,
+locals, branches and switches so far. Interfaces, arrays, generics and exceptions are next; csosc
+reports them as not supported yet. Where .NET would throw (division by zero, an invalid cast),
+compiled code traps for now.
+
+Every object starts with a pointer to its type's `TypeInfo` (`src/Csos.Runtime/TypeInfo.cs`):
+base type, size and vtable. Allocation and type checks are C# in `Csos.Runtime.Objects`, which
+csosc calls by name.
 
 Native code (boot code, interrupt stubs, C) enters the program through `[UnmanagedCallersOnly]`
 methods. Each is exported under its `EntryPoint`, or, without one, under `Namespace.Type.Method`

@@ -9,9 +9,17 @@ namespace Csosc.Compilation;
 internal sealed class RuntimeMethods(TypeSystemContext context)
 {
     private MethodDesc? _allocate;
+    private MethodDesc? _newObject;
+    private MethodDesc? _isInstanceOf;
 
-    /// <summary>Csos.Runtime.Heap.Alloc: memory for objects, arrays and boxes.</summary>
+    /// <summary>Csos.Runtime.Heap.Alloc: raw memory.</summary>
     public MethodDesc Allocate(string neededFor) => _allocate ??= Find("Csos.Runtime", "Heap", "Alloc", neededFor);
+
+    /// <summary>Csos.Runtime.Objects.New(TypeInfo*): a new object of a type (newobj, box).</summary>
+    public MethodDesc NewObject(string neededFor) => _newObject ??= Find("Csos.Runtime", "Objects", "New", neededFor);
+
+    /// <summary>Csos.Runtime.Objects.IsInstanceOf(object, TypeInfo*): the object if it's of the type, else null (isinst, castclass, unbox).</summary>
+    public MethodDesc IsInstanceOf(string neededFor) => _isInstanceOf ??= Find("Csos.Runtime", "Objects", "IsInstanceOf", neededFor);
 
     private MethodDesc Find(string ns, string typeName, string methodName, string neededFor)
     {

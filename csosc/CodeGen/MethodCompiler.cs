@@ -8,6 +8,7 @@ using ILInstruction = Csosc.IL.Instruction;
 using MetadataType = Csosc.TypeSystem.MetadataType;
 using MethodDesc = Csosc.TypeSystem.MethodDesc;
 using TypeDesc = Csosc.TypeSystem.TypeDesc;
+using VirtualMethods = Csosc.TypeSystem.VirtualMethods;
 
 namespace Csosc.CodeGen;
 
@@ -423,10 +424,79 @@ internal sealed class MethodCompiler
 
             // Calls
             case "call" or "callvirt":
-                // The scanner already rejected callvirt to anything overridable, so it's a direct call.
+            {
                 // TODO: callvirt also checks `this` for null, which needs exceptions to report.
-                Call(ResolveMethod(operand), null);
+                var target = ResolveMethod(operand);
+                bool dispatch = op.Name == "callvirt" && target.IsVirtual && !target.IsFinal && !target.OwningType.IsSealed;
+                Call(target, null, dispatch);
                 break;
+            }
+            case "ldstr":
+            {
+                var handle = (System.Reflection.Metadata.UserStringHandle)MetadataTokens.Handle((int)operand!);
+                Push(_generator.GetStringLiteral(_method.Module.Metadata.GetUserString(handle)), StackKind.Ref);
+                break;
+            }
+
+            // Types of objects
+            case "isinst" or "castclass":
+            {
+                var type = ClassOrBoxedType(ResolveType(operand), op.Name);
+                var instance = Pop();
+                var result = IsInstanceOf(instance.Value, type);
+                if (op.Name == "castclass")
+                {
+                    // InvalidCastException: not null, yet not of the type.
+                    var isNotNull = _builder.ICmp(IntPredicate.Ne, instance.Value, new ConstantNull(LLVMType.Ptr));
+                    var failed = _builder.ICmp(IntPredicate.Eq, result, new ConstantNull(LLVMType.Ptr));
+                    TrapIf(_builder.Binary(BinaryOp.And, isNotNull, failed));
+                    Push(instance.Value, StackKind.Ref);
+                }
+                else
+                {
+                    Push(result, StackKind.Ref);
+                }
+                break;
+            }
+            case "box":
+            {
+                var type = ResolveType(operand);
+                var value = Pop();
+                if (type is not MetadataType { IsValueType: true } valueType)
+                {
+                    _stack.Add(value); // boxing a reference type does nothing
+                    break;
+                }
+                var boxed = NewObject(valueType);
+                StoreValue(value, BoxedValue(boxed), valueType);
+                Push(boxed, StackKind.Ref);
+                break;
+            }
+            case "unbox.any" or "unbox":
+            {
+                var type = ResolveType(operand);
+                var instance = Pop();
+                if (type is not MetadataType { IsValueType: true } valueType)
+                {
+                    if (op.Name == "unbox")
+                        throw new BadImageFormatException($"{_method} unboxes a reference type");
+                    var reference = ClassOrBoxedType(type, op.Name);
+                    var result = IsInstanceOf(instance.Value, reference);
+                    var isNotNull = _builder.ICmp(IntPredicate.Ne, instance.Value, new ConstantNull(LLVMType.Ptr));
+                    TrapIf(_builder.Binary(BinaryOp.And, isNotNull, _builder.ICmp(IntPredicate.Eq, result, new ConstantNull(LLVMType.Ptr))));
+                    Push(instance.Value, StackKind.Ref);
+                    break;
+                }
+                // NullReferenceException or InvalidCastException: the object must be a boxed value of exactly this type.
+                var checkedInstance = IsInstanceOf(instance.Value, valueType);
+                TrapIf(_builder.ICmp(IntPredicate.Eq, checkedInstance, new ConstantNull(LLVMType.Ptr)));
+                var address = BoxedValue(checkedInstance);
+                if (op.Name == "unbox")
+                    Push(address, StackKind.Ref);
+                else
+                    _stack.Add(LoadValue(address, valueType));
+                break;
+            }
             case "ldftn":
                 Push(_generator.GetFunction(ResolveMethod(operand)), StackKind.Ref);
                 break;
@@ -454,13 +524,25 @@ internal sealed class MethodCompiler
             case "newobj":
             {
                 var constructor = ResolveMethod(operand);
-                if (!_types.IsStruct(constructor.OwningType))
-                    throw new NotSupportedException($"creating objects (newobj {constructor.OwningType}, in {_method})");
-                // A struct: construct it in a temporary, which becomes the value.
-                var temporary = Temporary(constructor.OwningType);
-                ZeroMemory(_builder.Block!, temporary, constructor.OwningType);
-                Call(constructor, temporary);
-                _stack.Add(new StackValue(temporary, StackKind.ValueType, constructor.OwningType));
+                var type = constructor.OwningType;
+                if (_types.IsStruct(type))
+                {
+                    // A struct: construct it in a temporary, which becomes the value.
+                    var temporary = Temporary(type);
+                    ZeroMemory(_builder.Block!, temporary, type);
+                    Call(constructor, temporary, dispatch: false);
+                    _stack.Add(new StackValue(temporary, StackKind.ValueType, type));
+                }
+                else if (!type.IsValueType)
+                {
+                    var instance = NewObject(type);
+                    Call(constructor, instance, dispatch: false);
+                    Push(instance, StackKind.Ref);
+                }
+                else
+                {
+                    throw new NotSupportedException($"newobj of primitive type {type} (in {_method})");
+                }
                 break;
             }
 
@@ -877,9 +959,10 @@ internal sealed class MethodCompiler
 
     /// <summary>
     /// Calls the method with arguments from the stack; `self`, if given, is `this` instead of
-    /// one from the stack (newobj's new struct).
+    /// one from the stack (newobj's new object or struct). With dispatch, it calls whichever
+    /// override `this` object's type has, through its vtable.
     /// </summary>
-    private void Call(MethodDesc target, Value? self)
+    private void Call(MethodDesc target, Value? self, bool dispatch)
     {
         var argumentTypes = target.ArgumentTypes;
         var arguments = new Value[argumentTypes.Length];
@@ -889,19 +972,60 @@ internal sealed class MethodCompiler
         if (self != null)
             arguments[0] = self;
 
-        var function = _generator.GetFunction(target);
+        var type = _generator.SignatureOf(target);
+        Value callee = dispatch ? VirtualMethod(arguments[0], target) : _generator.GetFunction(target);
         var returnType = target.Signature.ReturnType;
         if (_generator.ReturnsThroughPointer(target))
         {
             var result = Temporary(returnType);
-            _builder.Call(function, [result, .. arguments]);
+            _builder.Call(type, callee, [result, .. arguments]);
             _stack.Add(new StackValue(result, StackKind.ValueType, returnType));
             return;
         }
-        var call = _builder.Call(function, [.. arguments]);
+        var call = _builder.Call(type, callee, [.. arguments]);
         if (call.Type is not VoidType)
             _stack.Add(ToStack(call, returnType));
     }
+
+    /// <summary>The method's override for the object's type: its slot in the vtable the object's TypeInfo has.</summary>
+    private Value VirtualMethod(Value self, MethodDesc method)
+    {
+        var slot = VirtualMethods.SlotDefinition(method);
+        int index = VirtualMethods.Slots(slot.OwningType).ToList().IndexOf(slot);
+        var typeInfo = _builder.Load(LLVMType.Ptr, self);
+        var entry = _builder.GetElementPtr(LLVMType.I8, typeInfo,
+            [ConstantInt.Get(_types.NativeInt, CodeGenerator.TypeInfoVTableOffset + index * _types.PointerSize)]);
+        return _builder.Load(LLVMType.Ptr, entry);
+    }
+
+    /// <summary>A new object of the type (its header set, its fields zero), trapping if the heap is full.</summary>
+    private Value NewObject(MetadataType type)
+    {
+        var newObject = _generator.GetFunction(_generator.Runtime.NewObject($"creating a {type} in {_method}"));
+        var instance = _builder.Call(newObject, [_generator.GetTypeInfo(type)]);
+        // OutOfMemoryException
+        TrapIf(_builder.ICmp(IntPredicate.Eq, instance, new ConstantNull(LLVMType.Ptr)));
+        return instance;
+    }
+
+    /// <summary>The object if it's of the type (or derives from it), else null.</summary>
+    private Value IsInstanceOf(Value instance, MetadataType type)
+    {
+        var isInstanceOf = _generator.GetFunction(_generator.Runtime.IsInstanceOf($"checking for a {type} in {_method}"));
+        return _builder.Call(isInstanceOf, [instance, _generator.GetTypeInfo(type)]);
+    }
+
+    /// <summary>Where a boxed value is in its box: right after the header.</summary>
+    private Value BoxedValue(Value boxed) =>
+        _builder.GetElementPtr(LLVMType.I8, boxed, [ConstantInt.Get(_types.NativeInt, _types.ObjectHeaderSize)]);
+
+    /// <summary>The type isinst, castclass and unbox check against: a class, or a value type's boxed form.</summary>
+    private MetadataType ClassOrBoxedType(TypeDesc type, string instruction) => type switch
+    {
+        MetadataType { IsInterface: true } => throw new NotSupportedException($"{instruction} to an interface ({type}, in {_method})"),
+        MetadataType t => t,
+        _ => throw new NotSupportedException($"{instruction} to {type} (in {_method})"),
+    };
 
     /// <summary>A stack value as an argument of the type: a struct as the pointer to its (temporary) copy.</summary>
     private Value Argument(StackValue value, TypeDesc type)

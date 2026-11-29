@@ -33,6 +33,8 @@ internal sealed class ReachabilityScanner
     private readonly Dictionary<MethodDesc, ReachedMethod> _methods = [];
     private readonly List<ReachedMethod> _methodOrder = [];
     private readonly HashSet<MetadataType> _constructedTypes = [];
+    // Vtable slots (by the method introducing them) that are called virtually somewhere.
+    private readonly HashSet<MethodDesc> _virtualSlotsCalled = [];
     private readonly HashSet<MetadataType> _staticsUsed = [];
     private readonly HashSet<FieldDesc> _fields = [];
     private readonly HashSet<TypeDesc> _types = [];
@@ -87,6 +89,37 @@ internal sealed class ReachabilityScanner
 
     private void Allocates(MethodDesc method, TypeDesc what) => Reach(_runtime.Allocate($"allocating {what} in {method}"), method);
 
+    /// <summary>
+    /// Objects of the type can exist from now on: for each slot called virtually, its method for
+    /// this type is reachable. Unless allocates is false (string literals are constants), they're
+    /// created with the runtime's Objects.New.
+    /// </summary>
+    private void Construct(MetadataType type, MethodDesc from, bool allocates = true)
+    {
+        if (allocates)
+            Reach(_runtime.NewObject($"creating a {type} in {from}"), from);
+        if (!_constructedTypes.Add(type))
+            return;
+        foreach (var slot in _virtualSlotsCalled.ToList())
+            ReachImplementation(type, slot, from);
+    }
+
+    /// <summary>The slot is called virtually: its method for each type whose objects exist is reachable.</summary>
+    private void CallVirtually(MethodDesc slot, MethodDesc from)
+    {
+        if (!_virtualSlotsCalled.Add(slot))
+            return;
+        foreach (var type in _constructedTypes.ToList())
+            ReachImplementation(type, slot, from);
+    }
+
+    private void ReachImplementation(MetadataType type, MethodDesc slot, MethodDesc from)
+    {
+        if (VirtualMethods.DerivesFrom(type, slot.OwningType)
+            && VirtualMethods.FindImplementation(type, slot) is { IsAbstract: false } implementation)
+            Reach(implementation, from);
+    }
+
     private void ScanMethod(MethodDesc method)
     {
         // Abstract methods, and methods implemented outside IL, have nothing to scan.
@@ -101,15 +134,17 @@ internal sealed class ReachabilityScanner
             {
                 case OperandType.InlineMethod:
                     var target = module.ResolveMethod(Token(instruction));
-                    if (op == OpCodes.Newobj)
+                    if (op == OpCodes.Newobj && !target.OwningType.IsValueType)
                     {
-                        _constructedTypes.Add(target.OwningType);
-                        if (!target.OwningType.IsValueType)
-                            Allocates(method, target.OwningType);
+                        Construct(target.OwningType, method);
                     }
                     else if ((op == OpCodes.Callvirt || op == OpCodes.Ldvirtftn) && IsOverridable(target))
                     {
-                        throw new NotSupportedException($"virtual calls ({method} calls {target} through callvirt)");
+                        if (target.OwningType.IsInterface)
+                            throw new NotSupportedException($"interface calls ({method} calls {target})");
+                        // Whichever override the object's type has: found as types get constructed.
+                        CallVirtually(VirtualMethods.SlotDefinition(target), method);
+                        break;
                     }
                     Reach(target, method);
                     break;
@@ -126,8 +161,14 @@ internal sealed class ReachabilityScanner
                     _types.Add(type);
                     if (op == OpCodes.Newarr)
                         Allocates(method, module.Context.GetArrayType(type, 1, isSzArray: true));
-                    else if (op == OpCodes.Box && type is MetadataType { IsValueType: true })
-                        Allocates(method, type);
+                    else if (op == OpCodes.Box && type is MetadataType { IsValueType: true } boxed)
+                        Construct(boxed, method);
+                    else if (op == OpCodes.Isinst || op == OpCodes.Castclass || op == OpCodes.Unbox_Any || op == OpCodes.Unbox)
+                        Reach(_runtime.IsInstanceOf($"{op.Name} {type} in {method}"), method);
+                    break;
+
+                case OperandType.InlineString: // ldstr: a string object exists
+                    Construct(module.Context.GetWellKnownType("System", "String"), method, allocates: false);
                     break;
 
                 case OperandType.InlineTok: // ldtoken

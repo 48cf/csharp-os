@@ -7,8 +7,9 @@ using Csosc.TypeSystem;
 namespace Csosc.Tests.CodeGen;
 
 /// <summary>
-/// Compiles C# programs end to end and runs them with lli. Each program exports its entry as
-/// main; the test checks its return value (lli's exit code, so 0 to 255).
+/// Compiles C# programs end to end and runs them with lli. Each program gets Csos.Runtime and a
+/// 64 KiB heap, and exports its entry as main; the test checks its return value (lli's exit
+/// code, so 0 to 255).
 /// </summary>
 public class CodeGenTests
 {
@@ -17,8 +18,18 @@ public class CodeGenTests
 
         static unsafe partial class Program
         {
+            [StructLayout(LayoutKind.Sequential, Size = 1 << 16)]
+            struct HeapMemory { private long _first; }
+
+            static HeapMemory s_heapMemory;
+
             [UnmanagedCallersOnly(EntryPoint = "main")]
-            static int Main() => Run();
+            static int Main()
+            {
+                fixed (HeapMemory* memory = &s_heapMemory)
+                    Csos.Runtime.Heap.Init((byte*)memory, 1 << 16);
+                return Run();
+            }
         }
 
         """;
@@ -433,7 +444,141 @@ public class CodeGenTests
                 return (int)(b - a) + (a == (byte*)memory ? 1 : 0) + (c[0] == 0 ? 1 : 0) + (d == null ? 1 : 0);
             }
         }
-        """, TestAssemblies.Runtime);
+        """);
+
+    [Fact]
+    public void Objects() => AssertReturns(121, """
+        class Counter
+        {
+            private int _count;
+            public Counter(int start) { _count = start; }
+            public void Increment() => _count++;
+            public int Count => _count;
+        }
+
+        static int Run()
+        {
+            var a = new Counter(10);
+            var b = new Counter(0);
+            a.Increment();
+            a.Increment();
+            b.Increment();
+            return a.Count * 10 + b.Count;
+        }
+        """);
+
+    [Fact]
+    public void VirtualCalls() => AssertReturns(13 + 9 + 100 + 4 + 50, """
+        abstract class Shape
+        {
+            public abstract int Area();
+            public virtual int Sides() => 0;
+            public int Describe() => Area() + Sides();
+        }
+
+        class Square : Shape
+        {
+            private int _side;
+            public Square(int side) { _side = side; }
+            public override int Area() => _side * _side;
+            public override int Sides() => 4;
+        }
+
+        class Triangle : Shape
+        {
+            public override int Area() => 6;
+            public override int Sides() => base.Sides() + 3;
+        }
+
+        class Hidden : Square
+        {
+            public Hidden() : base(10) { }
+            public new virtual int Sides() => 50;   // a new slot: through Shape, Sides is still Square's
+        }
+
+        static int Run()
+        {
+            Shape square = new Square(3);
+            Shape triangle = new Triangle();
+            Shape hidden = new Hidden();
+            return square.Describe() + triangle.Describe() + hidden.Area() + hidden.Sides() + ((Hidden)hidden).Sides();
+        }
+        """);
+
+    [Fact]
+    public void Casts() => AssertReturns(1 + 10 + 4 + 1, """
+        class Animal { }
+        class Dog : Animal { public int Legs() => 4; }
+        class Cat : Animal { }
+
+        static int Run()
+        {
+            object pet = new Dog();
+            int result = pet is Animal ? 1 : 0;
+            result += pet is Cat ? 0 : 10;
+            result += ((Dog)pet).Legs();
+            result += (pet as Cat) == null ? 1 : 0;
+            return result;
+        }
+        """);
+
+    [Fact]
+    public void InvalidCastsTrap() => AssertTraps("""
+        class Animal { }
+        class Dog : Animal { }
+        class Cat : Animal { }
+        static int Run()
+        {
+            object pet = new Dog();
+            return ((Cat)pet) == null ? 1 : 2;
+        }
+        """);
+
+    [Fact]
+    public void Boxing() => AssertReturns(42 + 7 + 3 + 100, """
+        enum Color { Red = 7 }
+        struct Pair { public int A, B; }
+
+        static int Run()
+        {
+            object number = 42;
+            object color = Color.Red;
+            object pair = new Pair { A = 1, B = 2 };
+            int n = (int)number;
+            var c = (Color)color;
+            var p = (Pair)pair;
+            return n + (int)c + p.A + p.B + (number is int ? 100 : 0) + (number is Color ? 1000 : 0);
+        }
+        """);
+
+    [Fact]
+    public void UnboxingTheWrongTypeTraps() => AssertTraps("""
+        static int Run()
+        {
+            object number = 42;
+            return (int)(long)number;
+        }
+        """);
+
+    [Fact]
+    public void StringLiterals()
+    {
+        string ir = CompileToIR("""
+            static int Run() => Length("hello") + "hello"[1] + NonAscii("héllo");
+            static int Length(string s) => s.Length;
+            static int NonAscii(string s)
+            {
+                int count = 0;
+                for (int i = 0; i < s.Length; i++)
+                    if (s[i] > 127)
+                        count++;
+                return count;
+            }
+            """);
+        // "hello" is used twice but becomes one constant object; "héllo" is the other.
+        Assert.Equal(2, System.Text.RegularExpressions.Regex.Matches(ir, @"^@""<string>\.\d+"" = ", System.Text.RegularExpressions.RegexOptions.Multiline).Count);
+        Assert.Equal(5 + 'e' + 1, LLVMTools.Interpret(ir));
+    }
 
     [Fact]
     public void SmallIntegerExportsAreExtendedForTheCABI()
@@ -456,7 +601,8 @@ public class CodeGenTests
     private static string CompileToIR(string program, params string[] references)
     {
         string source = Prelude + "static unsafe partial class Program\n{\n" + program + "\n}\n";
-        using var context = new TypeSystemContext([TestAssemblies.Compile("Program", source, references), TestAssemblies.CoreLib, .. references]);
+        string[] all = [.. references.Prepend(TestAssemblies.Runtime).Distinct()];
+        using var context = new TypeSystemContext([TestAssemblies.Compile("Program", source, all), TestAssemblies.CoreLib, .. all]);
         string ir = ModuleWriter.Write(Compiler.Compile(context, Target.FromTriple(HostTriple)));
         LLVMTools.Verify(ir);
         return ir;

@@ -94,7 +94,8 @@ public class ReachabilityScannerTests
         using var context = Load(program, TestAssemblies.Runtime);
         var reachability = Scan(context);
         Assert.Equal(
-            ["int Program.Main()", "void* Csos.Runtime.Heap.Alloc(nuint)", "void Point..ctor(int)", "int Point.GetX()", "void object..ctor()"],
+            ["int Program.Main()", "void* Csos.Runtime.Objects.New(Csos.Runtime.TypeInfo*)", "void Point..ctor(int)", "int Point.GetX()",
+             "void* Csos.Runtime.Heap.Alloc(nuint)", "void object..ctor()"],
             reachability.Methods.Select(m => m.Method.ToString()));
         Assert.Equal(["Point"], reachability.ConstructedTypes.Select(t => t.ToString()));
         Assert.Contains(reachability.Fields, f => f.Name == "_x");
@@ -112,7 +113,7 @@ public class ReachabilityScannerTests
             """);
 
         var error = Assert.Throws<CompilationException>(() => Scan(context));
-        Assert.Contains("Csos.Runtime.Heap.Alloc", error.Message);
+        Assert.Contains("Csos.Runtime.Objects.New", error.Message);
     }
 
     [Fact]
@@ -137,7 +138,7 @@ public class ReachabilityScannerTests
     }
 
     [Fact]
-    public void VirtualCallsAreNotSupportedYet()
+    public void VirtualCallsReachOnlyTheOverridesOfConstructedTypes()
     {
         using var context = Load(Usings + """
             static class Program
@@ -145,17 +146,50 @@ public class ReachabilityScannerTests
                 [UnmanagedCallersOnly]
                 static int Main() => Make().Area();
 
-                static Shape Make() => null;
+                static Shape Make() => new Square();
             }
 
             abstract class Shape
             {
                 public abstract int Area();
+                public virtual int NeverCalled() => 0;
             }
+
+            class Square : Shape
+            {
+                public override int Area() => 4;
+                public override int NeverCalled() => 1;
+            }
+
+            class Circle : Shape   // never constructed
+            {
+                public override int Area() => 3;
+            }
+            """, TestAssemblies.Runtime);
+
+        var methods = Scan(context).Methods.Select(m => m.Method.ToString()).ToList();
+        Assert.Contains("int Square.Area()", methods);
+        Assert.DoesNotContain("int Circle.Area()", methods);
+        Assert.DoesNotContain("int Square.NeverCalled()", methods);
+        Assert.DoesNotContain("int Shape.NeverCalled()", methods);
+    }
+
+    [Fact]
+    public void InterfaceCallsAreNotSupportedYet()
+    {
+        using var context = Load(Usings + """
+            static class Program
+            {
+                [UnmanagedCallersOnly]
+                static int Main() => Make().Area();
+                static IShape Make() => null;
+            }
+
+            interface IShape { int Area(); }
             """);
 
         var error = Assert.Throws<NotSupportedException>(() => Scan(context));
-        Assert.Contains("virtual calls", error.Message);
+        Assert.Contains("interface calls", error.Message);
     }
 
     private static List<string> ReachableMethods(string program, params string[] references)

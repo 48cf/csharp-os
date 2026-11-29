@@ -33,6 +33,8 @@ internal sealed class MethodDesc
     /// <summary>A virtual method no derived type can override (C#'s sealed override).</summary>
     public bool IsFinal => (Attributes & MethodAttributes.Final) != 0;
     public bool IsStaticConstructor => Name == ".cctor" && IsStatic;
+    /// <summary>A virtual method that starts a new vtable slot rather than overriding a base class's (C#'s virtual, abstract and new virtual).</summary>
+    public bool IsNewSlot => (Attributes & MethodAttributes.VtableLayoutMask) == MethodAttributes.NewSlot;
     public bool IsGenericDefinition => _definition.GetGenericParameters().Count > 0;
 
     /// <summary>False for abstract methods and for ones implemented outside IL (internalcall, pinvoke).</summary>

@@ -7,6 +7,7 @@ using MetadataType = Csosc.TypeSystem.MetadataType;
 using MethodDesc = Csosc.TypeSystem.MethodDesc;
 using TypeDesc = Csosc.TypeSystem.TypeDesc;
 using TypeSystemContext = Csosc.TypeSystem.TypeSystemContext;
+using VirtualMethods = Csosc.TypeSystem.VirtualMethods;
 
 namespace Csosc.CodeGen;
 
@@ -16,6 +17,11 @@ internal sealed class CodeGenerator
     private readonly Dictionary<MethodDesc, Function> _functions = [];
     private readonly Dictionary<FieldDesc, GlobalVariable> _staticFields = [];
     private readonly Dictionary<MetadataType, Function> _staticConstructorChecks = [];
+    private readonly Dictionary<MetadataType, GlobalVariable> _typeInfos = [];
+    private readonly Dictionary<string, GlobalVariable> _stringLiterals = [];
+
+    /// <summary>Where a TypeInfo's vtable starts (Csos.Runtime.TypeInfo's size).</summary>
+    public const int TypeInfoVTableOffset = 24;
 
     private readonly Preinitializer _preinitializer;
 
@@ -26,8 +32,10 @@ internal sealed class CodeGenerator
         Types = types;
         _preinitializer = preinitializer;
         Module = new Module { TargetTriple = target.Triple, DataLayout = target.DataLayout };
+        Runtime = new RuntimeMethods(context);
     }
 
+    public RuntimeMethods Runtime { get; }
     public TypeSystemContext Context { get; }
     public Target Target { get; }
     public TypeLowering Types { get; }
@@ -115,6 +123,99 @@ internal sealed class CodeGenerator
         return _staticConstructorChecks[type] = check;
     }
 
+    /// <summary>
+    /// The type's TypeInfo (Csos.Runtime.TypeInfo, followed by its vtable), created on first use.
+    /// A value type's describes its boxed form.
+    /// </summary>
+    public GlobalVariable GetTypeInfo(MetadataType type)
+    {
+        if (_typeInfos.TryGetValue(type, out var info))
+            return info;
+        if (type.IsInterface)
+            throw new NotSupportedException($"interfaces ({type})");
+
+        var slots = VirtualMethods.Slots(type);
+        var vtableType = new ArrayType(LLVMType.Ptr, slots.Count);
+        var structType = new StructType([LLVMType.Ptr, LLVMType.I32, LLVMType.I16, LLVMType.I16, LLVMType.I32, LLVMType.I32, vtableType]);
+        info = Module.AddGlobalVariable($"{type}.<TypeInfo>", structType);
+        info.Linkage = Linkage.Internal;
+        info.IsConstant = true;
+        info.Alignment = Types.PointerSize;
+        _typeInfos[type] = info;
+
+        Constant baseType = VirtualMethods.BaseClass(type) is { } b ? GetTypeInfo(b) : new ConstantNull(LLVMType.Ptr);
+        (int baseSize, int componentSize, int flags) = type == Context.GetWellKnownType("System", "String")
+            ? (StringLayout().CharsOffset + 2, 2, 0) // the characters follow, then a terminating '\0'
+            : type.IsValueType
+                ? (Align(Types.ObjectHeaderSize + Types.SizeOf(type), Types.PointerSize), 0, 1)
+                : (Types.GetLayout(type).Size, 0, 0);
+        // A slot gets its method for this type only if the method was found reachable (it's called virtually).
+        var vtable = slots.Select(slot =>
+            VirtualMethods.FindImplementation(type, slot) is { IsAbstract: false } implementation && _functions.TryGetValue(implementation, out var function)
+                ? (Constant)function
+                : new ConstantNull(LLVMType.Ptr));
+        info.Initializer = new ConstantStruct(structType, [
+            baseType,
+            ConstantInt.Get(LLVMType.I32, baseSize),
+            ConstantInt.Get(LLVMType.I16, componentSize),
+            ConstantInt.Get(LLVMType.I16, flags),
+            ConstantInt.Get(LLVMType.I32, slots.Count),
+            ConstantInt.Get(LLVMType.I32, 0),
+            new ConstantArray(LLVMType.Ptr, [.. vtable]),
+        ]);
+        return info;
+    }
+
+    /// <summary>A string literal: a constant System.String object.</summary>
+    public GlobalVariable GetStringLiteral(string value)
+    {
+        if (_stringLiterals.TryGetValue(value, out var literal))
+            return literal;
+
+        var (lengthOffset, charsOffset) = StringLayout();
+        if (lengthOffset != Types.ObjectHeaderSize || charsOffset != lengthOffset + 4)
+            throw new CompilationException($"System.String's fields must be int _length then char _firstChar, right after the header");
+        // { TypeInfo*, int length, the characters and a terminating '\0' }, laid out as String is.
+        var chars = value.Select(c => (Constant)ConstantInt.Get(LLVMType.I16, c)).Append(ConstantInt.Get(LLVMType.I16, 0));
+        var charArray = new ConstantArray(LLVMType.I16, [.. chars]);
+        var type = new StructType([LLVMType.Ptr, LLVMType.I32, charArray.Type]);
+        literal = Module.AddGlobalVariable($"<string>.{_stringLiterals.Count}", type);
+        literal.Linkage = Linkage.Private;
+        literal.IsConstant = true;
+        literal.Alignment = Types.PointerSize;
+        literal.Initializer = new ConstantStruct(type, [
+            GetTypeInfo(Context.GetWellKnownType("System", "String")),
+            ConstantInt.Get(LLVMType.I32, value.Length),
+            charArray,
+        ]);
+        return _stringLiterals[value] = literal;
+    }
+
+    /// <summary>The offsets of System.String's length and first character.</summary>
+    private (int LengthOffset, int CharsOffset) StringLayout()
+    {
+        var stringType = Context.GetWellKnownType("System", "String");
+        var fields = Types.GetLayout(stringType).Fields;
+        int Offset(string name) => fields.FirstOrDefault(f => f.Key.Name == name).Value?.Offset
+            ?? throw new CompilationException($"System.String has no {name} field, which csosc needs");
+        return (Offset("_length"), Offset("_firstChar"));
+    }
+
+    private static int Align(int value, int alignment) => (value + alignment - 1) / alignment * alignment;
+
+    /// <summary>
+    /// The LLVM function type of the method (whether or not it has a body): a struct return
+    /// becomes a hidden first pointer argument, struct arguments pointers.
+    /// </summary>
+    public FunctionType SignatureOf(MethodDesc method)
+    {
+        var parameters = method.ArgumentTypes.Select(Types.Parameter);
+        bool returnsThroughPointer = ReturnsThroughPointer(method);
+        if (returnsThroughPointer)
+            parameters = parameters.Prepend(LLVMType.Ptr);
+        return new FunctionType(returnsThroughPointer ? LLVMType.Void : Types.Storage(method.Signature.ReturnType), [.. parameters]);
+    }
+
     /// <summary>A constant of the LLVM type with the given (little-endian) bytes.</summary>
     private Constant FromBytes(byte[] bytes, LLVMType type)
     {
@@ -141,10 +242,7 @@ internal sealed class CodeGenerator
         bool returnsThroughPointer = ReturnsThroughPointer(method);
         if (exportedAs != null && (returnsThroughPointer || argumentTypes.Any(Types.IsStruct)))
             throw new NotSupportedException($"structs as parameters or the return value of [UnmanagedCallersOnly] methods ({method})");
-        var parameters = argumentTypes.Select(Types.Parameter);
-        if (returnsThroughPointer)
-            parameters = parameters.Prepend(LLVMType.Ptr);
-        var type = new FunctionType(returnsThroughPointer ? LLVMType.Void : Types.Storage(returnType), [.. parameters]);
+        var type = SignatureOf(method);
         // Exported methods get their symbol; the rest a name that's unique among overloads.
         string name = exportedAs ?? $"{method.OwningType}.{method.Name}({string.Join(", ", method.Signature.ParameterTypes)})";
         if (Module.GetGlobal(name) != null)
