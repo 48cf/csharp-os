@@ -1,5 +1,7 @@
 using Csosc.Compilation;
 using Csosc.LLVM;
+using FieldDesc = Csosc.TypeSystem.FieldDesc;
+using MetadataType = Csosc.TypeSystem.MetadataType;
 using MethodDesc = Csosc.TypeSystem.MethodDesc;
 using TypeDesc = Csosc.TypeSystem.TypeDesc;
 using TypeSystemContext = Csosc.TypeSystem.TypeSystemContext;
@@ -10,6 +12,8 @@ namespace Csosc.CodeGen;
 internal sealed class CodeGenerator
 {
     private readonly Dictionary<MethodDesc, Function> _functions = [];
+    private readonly Dictionary<FieldDesc, GlobalVariable> _staticFields = [];
+    private readonly Dictionary<MetadataType, Function> _staticConstructorChecks = [];
 
     private CodeGenerator(TypeSystemContext context, Target target)
     {
@@ -45,6 +49,80 @@ internal sealed class CodeGenerator
     public Function GetIntrinsic(string name, FunctionType type) =>
         Module.GetGlobal(name) as Function ?? Module.AddFunction(name, type);
 
+    /// <summary>llvm.memcpy: (destination, source, byte count, is volatile).</summary>
+    public Function Memcpy => GetIntrinsic($"llvm.memcpy.p0.p0.i{Types.NativeInt.Bits}",
+        new FunctionType(LLVMType.Void, [LLVMType.Ptr, LLVMType.Ptr, Types.NativeInt, LLVMType.I1]));
+
+    /// <summary>llvm.memset: (destination, byte, byte count, is volatile).</summary>
+    public Function Memset => GetIntrinsic($"llvm.memset.p0.i{Types.NativeInt.Bits}",
+        new FunctionType(LLVMType.Void, [LLVMType.Ptr, LLVMType.I8, Types.NativeInt, LLVMType.I1]));
+
+    /// <summary>Whether the method returns a struct, which it does by writing it through a hidden first argument.</summary>
+    public bool ReturnsThroughPointer(MethodDesc method) => Types.IsStruct(method.Signature.ReturnType);
+
+    /// <summary>The global variable holding a static field, created on first use.</summary>
+    public GlobalVariable GetStaticField(FieldDesc field)
+    {
+        if (_staticFields.TryGetValue(field, out var global))
+            return global;
+
+        var type = Types.Storage(field.FieldType);
+        global = Module.AddGlobalVariable($"{field.OwningType}.{field.Name}", type);
+        global.Linkage = Linkage.Internal;
+        global.Alignment = Types.AlignmentOf(field.FieldType);
+        global.Initializer = field.RelativeVirtualAddress == 0
+            ? new ConstantZero(type)
+            : InitialData(field, type);
+        return _staticFields[field] = global;
+    }
+
+    /// <summary>
+    /// The function that runs the type's static constructor if it hasn't run yet, or null if the
+    /// type has none. The flag is set before the constructor runs, so a constructor that (directly
+    /// or not) uses its own type's statics sees them as they are, as in .NET.
+    /// </summary>
+    /// <remarks>TODO: not thread-safe; .NET runs a static constructor once even with several threads racing to it.</remarks>
+    public Function? GetStaticConstructorCheck(MetadataType type)
+    {
+        if (type.StaticConstructor is not { } constructor)
+            return null;
+        if (_staticConstructorChecks.TryGetValue(type, out var check))
+            return check;
+
+        var ran = Module.AddGlobalVariable($"{type}.<cctor ran>", LLVMType.I8);
+        ran.Linkage = Linkage.Internal;
+        ran.Initializer = new ConstantZero(LLVMType.I8);
+
+        check = Module.AddFunction($"{type}.<run cctor>", new FunctionType(LLVMType.Void, []));
+        check.Linkage = Linkage.Internal;
+        var entry = check.AppendBlock("entry");
+        var run = check.AppendBlock("run");
+        var done = check.AppendBlock("done");
+        var builder = new IRBuilder();
+        builder.PositionAtEnd(entry);
+        var hasRun = builder.ICmp(IntPredicate.Ne, builder.Load(LLVMType.I8, ran), ConstantInt.Get(LLVMType.I8, 0));
+        builder.CondBr(hasRun, done, run);
+        builder.PositionAtEnd(run);
+        builder.Store(ConstantInt.Get(LLVMType.I8, 1), ran);
+        builder.Call(GetFunction(constructor), []);
+        builder.Br(done);
+        builder.PositionAtEnd(done);
+        builder.RetVoid();
+        return _staticConstructorChecks[type] = check;
+    }
+
+    /// <summary>A field's initial value from its data in the assembly: Roslyn puts constant array contents there.</summary>
+    private Constant InitialData(FieldDesc field, LLVMType type)
+    {
+        byte[] bytes = field.Module.GetData(field.RelativeVirtualAddress, Types.SizeOf(field.FieldType));
+        return type switch
+        {
+            ArrayType => new ConstantBytes([.. bytes]),
+            IntegerType integer => ConstantInt.Get(integer, new System.Numerics.BigInteger(bytes, isUnsigned: true, isBigEndian: false)),
+            _ => throw new NotSupportedException($"initial data for a {field.FieldType} field ({field})"),
+        };
+    }
+
     private void Declare(MethodDesc method, string? exportedAs)
     {
         if (!method.HasBody)
@@ -52,7 +130,13 @@ internal sealed class CodeGenerator
 
         var argumentTypes = method.ArgumentTypes;
         var returnType = method.Signature.ReturnType;
-        var type = new FunctionType(Types.Storage(returnType), [.. argumentTypes.Select(Types.Storage)]);
+        bool returnsThroughPointer = ReturnsThroughPointer(method);
+        if (exportedAs != null && (returnsThroughPointer || argumentTypes.Any(Types.IsStruct)))
+            throw new NotSupportedException($"structs as parameters or the return value of [UnmanagedCallersOnly] methods ({method})");
+        var parameters = argumentTypes.Select(Types.Parameter);
+        if (returnsThroughPointer)
+            parameters = parameters.Prepend(LLVMType.Ptr);
+        var type = new FunctionType(returnsThroughPointer ? LLVMType.Void : Types.Storage(returnType), [.. parameters]);
         // Exported methods get their symbol; the rest a name that's unique among overloads.
         string name = exportedAs ?? $"{method.OwningType}.{method.Name}({string.Join(", ", method.Signature.ParameterTypes)})";
         if (Module.GetGlobal(name) != null)
@@ -61,9 +145,18 @@ internal sealed class CodeGenerator
         var function = Module.AddFunction(name, type);
         // Everything is in this one module, so only the exports need to be visible outside it.
         function.Linkage = exportedAs == null ? Linkage.Internal : Linkage.External;
-        AddExtension(function.ReturnAttributes, returnType);
+        int first = 0;
+        if (returnsThroughPointer)
+        {
+            function.Arguments[0].Attributes.AddRange([$"sret({Types.Storage(returnType)})", "noalias"]);
+            first = 1;
+        }
+        else
+        {
+            AddExtension(function.ReturnAttributes, returnType);
+        }
         for (int i = 0; i < argumentTypes.Length; i++)
-            AddExtension(function.Arguments[i].Attributes, argumentTypes[i]);
+            AddExtension(function.Arguments[first + i].Attributes, argumentTypes[i]);
         _functions[method] = function;
     }
 

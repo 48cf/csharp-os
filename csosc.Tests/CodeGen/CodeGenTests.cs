@@ -187,10 +187,141 @@ public class CodeGenTests
     {
         var error = Assert.Throws<NotSupportedException>(() => CompileToIR("""
             static int s_value;
-            static int Run() => s_value;
+            static int Run()
+            {
+                try { return 1; }
+                finally { s_value = 2; }
+            }
             """));
-        Assert.Contains("static fields", error.Message);
+        Assert.Contains("exception handling", error.Message);
     }
+
+    [Fact]
+    public void StaticFields() => AssertReturns(7, """
+        static int s_counter;
+        static int Run()
+        {
+            s_counter = 5;
+            Bump();
+            Bump();
+            return s_counter;
+        }
+        static void Bump() => s_counter++;
+        """);
+
+    [Fact]
+    public void StaticConstructorsRunOnceBeforeFirstUse() => AssertReturns(40 + 40 + 1, """
+        static int Run() => Config.Value + Config.Value + Config.InitCount;
+
+        static class Config
+        {
+            public static int Value = Init();
+            public static int InitCount;
+            static int Init() { InitCount++; return 40; }
+        }
+        """);
+
+    [Fact]
+    public void ExplicitStaticConstructorsRunBeforeTheTypesStaticMethods() => AssertReturns(122, """
+        public static int s_order;
+        static int Run()
+        {
+            Log.Touch();
+            Log.Touch();
+            return s_order;
+        }
+
+        static class Log
+        {
+            static Log() { s_order = s_order * 10 + 1; }
+            public static void Touch() { s_order = s_order * 10 + 2; }
+        }
+        """);
+
+    [Fact]
+    public void StructsAreValues() => AssertReturns(30 + 21 + 20 + 30, """
+        struct Point
+        {
+            public int X, Y;
+            public Point(int x, int y) { X = x; Y = y; }
+            public int Sum() => X + Y;
+        }
+
+        static Point Make(int a) => new Point(a, a * 2);
+        static Point Twice(Point p) { p.X *= 2; p.Y *= 2; return p; }
+
+        static int Run()
+        {
+            var p = Make(10);       // returned through a hidden pointer
+            var q = p;              // a copy
+            q.X = 1;
+            int doubledX = Twice(p).X;
+            return p.Sum() + q.Sum() + doubledX + p.Sum();   // Twice changed its own copy, not p
+        }
+        """);
+
+    [Fact]
+    public void PointersToStructs() => AssertReturns(41, """
+        struct Point { public int X, Y; }
+
+        static int Run()
+        {
+            Point p = default;
+            p.X = 1;
+            Point* pp = &p;
+            pp->Y = 40;
+            return pp->X + p.Y;
+        }
+        """);
+
+    [Fact]
+    public void StructLayouts() => AssertReturns(5 + 8 + 0x44 + 0x11 + 1 + 2, """
+        [StructLayout(LayoutKind.Sequential, Pack = 1)]
+        struct Packed { public byte A; public int B; }
+
+        struct Natural { public byte A; public int B; }
+
+        [StructLayout(LayoutKind.Explicit)]
+        struct Overlay
+        {
+            [FieldOffset(0)] public uint Whole;
+            [FieldOffset(0)] public byte Low;
+            [FieldOffset(3)] public byte High;
+        }
+
+        enum Small : byte { One = 1 }
+        struct WithEnum { public Small A; public Small B; }
+
+        static int Run()
+        {
+            var overlay = new Overlay { Whole = 0x11223344 };
+            var packed = new Packed { A = 1, B = 300 };   // B is misaligned, at offset 1
+            return sizeof(Packed) + sizeof(Natural) + overlay.Low + overlay.High
+                + (packed.B == 300 ? 1 : 0) + sizeof(WithEnum);
+        }
+        """);
+
+    [Fact]
+    public void TheRuntimeHeapAllocates() => AssertReturns(16 + 1 + 1 + 1, """
+        [StructLayout(LayoutKind.Sequential, Size = 64)]
+        struct Memory { private long _first; }
+
+        static Memory s_memory;
+
+        static int Run()
+        {
+            fixed (Memory* memory = &s_memory)
+            {
+                Csos.Runtime.Heap.Init((byte*)memory, 64);
+                byte* a = (byte*)Csos.Runtime.Heap.Alloc(10);
+                byte* b = (byte*)Csos.Runtime.Heap.Alloc(1);
+                *b = 0xFF;
+                byte* c = (byte*)Csos.Runtime.Heap.Alloc(32);   // 16 + 16 + 32: exactly full
+                byte* d = (byte*)Csos.Runtime.Heap.Alloc(1);    // nothing left
+                return (int)(b - a) + (a == (byte*)memory ? 1 : 0) + (c[0] == 0 ? 1 : 0) + (d == null ? 1 : 0);
+            }
+        }
+        """, TestAssemblies.Runtime);
 
     [Fact]
     public void SmallIntegerExportsAreExtendedForTheCABI()
@@ -204,16 +335,16 @@ public class CodeGenTests
         Assert.Contains("define zeroext i8 @narrow(i8 signext %0, i16 zeroext %1)", ir);
     }
 
-    private static void AssertReturns(int expected, string program) =>
-        Assert.Equal(expected, LLVMTools.Interpret(CompileToIR(program)));
+    private static void AssertReturns(int expected, string program, params string[] references) =>
+        Assert.Equal(expected, LLVMTools.Interpret(CompileToIR(program, references)));
 
     private static void AssertTraps(string program) => LLVMTools.InterpretExpectingTrap(CompileToIR(program));
 
     /// <summary>Compiles the program for the host, so lli can run it, and has LLVM verify the IR.</summary>
-    private static string CompileToIR(string program)
+    private static string CompileToIR(string program, params string[] references)
     {
         string source = Prelude + "static unsafe partial class Program\n{\n" + program + "\n}\n";
-        using var context = new TypeSystemContext([TestAssemblies.Compile("Program", source), TestAssemblies.CoreLib]);
+        using var context = new TypeSystemContext([TestAssemblies.Compile("Program", source, references), TestAssemblies.CoreLib, .. references]);
         string ir = ModuleWriter.Write(Compiler.Compile(context, Target.FromTriple(HostTriple)));
         LLVMTools.Verify(ir);
         return ir;

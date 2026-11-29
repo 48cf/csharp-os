@@ -3,7 +3,9 @@ using System.Reflection.Emit;
 using System.Reflection.Metadata.Ecma335;
 using Csosc.IL;
 using Csosc.LLVM;
+using FieldDesc = Csosc.TypeSystem.FieldDesc;
 using ILInstruction = Csosc.IL.Instruction;
+using MetadataType = Csosc.TypeSystem.MetadataType;
 using MethodDesc = Csosc.TypeSystem.MethodDesc;
 using TypeDesc = Csosc.TypeSystem.TypeDesc;
 
@@ -17,6 +19,9 @@ namespace Csosc.CodeGen;
 /// pass turns them into registers. The evaluation stack is tracked at compile time, as LLVM
 /// values. Where IL jumps with values still on the stack (c ? a : b leaves one at the join),
 /// they pass through spill slots, one per stack depth and type, which mem2reg cleans up too.
+///
+/// A struct on the stack is a pointer to a temporary copy of it, and struct arguments are
+/// passed as pointers to such copies; LLVM's SROA pass takes small ones apart into registers.
 ///
 /// Where .NET would throw (division by zero, int.MinValue / -1), the code traps for now.
 /// </remarks>
@@ -33,11 +38,13 @@ internal sealed class MethodCompiler
     private readonly Dictionary<int, ILBlock> _blocks = [];
     private readonly Queue<ILBlock> _worklist = new();
     private readonly Dictionary<(int Depth, LLVMType Type), AllocaInstruction> _spillSlots = [];
+    private Value? _returnBuffer;
     private readonly List<StackValue> _stack = [];
     private readonly BasicBlock _entry;
     private TypeDesc[] _argumentTypes = [];
     private TypeDesc[] _localTypes = [];
-    private AllocaInstruction[] _argumentSlots = [];
+    // Where each argument lives: an alloca, or for a struct, the caller's copy the argument points to.
+    private Value[] _argumentSlots = [];
     private AllocaInstruction[] _localSlots = [];
     private BasicBlock? _trap;
     // Set by the volatile. and unaligned. prefixes, for the load or store that follows.
@@ -53,14 +60,15 @@ internal sealed class MethodCompiler
         _entry = function.AppendBlock("entry");
     }
 
-    private readonly record struct StackValue(Value Value, StackKind Kind);
+    /// <summary>A value on the evaluation stack. Type is the struct's, for a ValueType.</summary>
+    private readonly record struct StackValue(Value Value, StackKind Kind, TypeDesc? Type = null);
 
     /// <summary>A basic block of IL, and the types on the stack when control enters it.</summary>
     private sealed class ILBlock(int offset, BasicBlock block)
     {
         public int Offset { get; } = offset;
         public BasicBlock Block { get; } = block;
-        public List<(StackKind Kind, LLVMType Type)>? EntryStack { get; set; }
+        public List<(StackKind Kind, LLVMType Type, TypeDesc? StructType)>? EntryStack { get; set; }
     }
 
     public void Compile()
@@ -71,20 +79,40 @@ internal sealed class MethodCompiler
 
         _argumentTypes = [.. _method.ArgumentTypes];
         _localTypes = [.. _method.GetLocalTypes()];
-        _argumentSlots = new AllocaInstruction[_argumentTypes.Length];
+        int firstArgument = 0;
+        if (_generator.ReturnsThroughPointer(_method))
+        {
+            _returnBuffer = _function.Arguments[0];
+            firstArgument = 1;
+        }
+        _argumentSlots = new Value[_argumentTypes.Length];
         for (int i = 0; i < _argumentTypes.Length; i++)
         {
-            var slot = _argumentSlots[i] = EntryAlloca(_types.Storage(_argumentTypes[i]), $"arg{i}");
-            _entry.Append(new StoreInstruction(_function.Arguments[i], slot));
+            var incoming = _function.Arguments[firstArgument + i];
+            if (_types.IsStruct(_argumentTypes[i]))
+            {
+                _argumentSlots[i] = incoming;
+            }
+            else
+            {
+                var slot = EntryAlloca(_argumentTypes[i], $"arg{i}");
+                _entry.Append(new StoreInstruction(incoming, slot));
+                _argumentSlots[i] = slot;
+            }
         }
         _localSlots = new AllocaInstruction[_localTypes.Length];
         for (int i = 0; i < _localTypes.Length; i++)
         {
-            var type = _types.Storage(_localTypes[i]);
-            var slot = _localSlots[i] = EntryAlloca(type, $"loc{i}");
+            var slot = _localSlots[i] = EntryAlloca(_localTypes[i], $"loc{i}");
             if (body.LocalVariablesInitialized)
-                _entry.Append(new StoreInstruction(new ConstantZero(type), slot));
+                ZeroMemory(_entry, slot, _localTypes[i]);
         }
+
+        // A type with an explicit static constructor runs it before its first static method or constructor.
+        var owner = _method.OwningType;
+        if (!owner.IsBeforeFieldInit && (_method.IsStatic || _method.Name == ".ctor") && !_method.IsStaticConstructor
+            && _generator.GetStaticConstructorCheck(owner) is { } check)
+            _entry.Append(new CallInstruction(check.FunctionType, check, []));
 
         _il.AddRange(ILDecoder.Decode(body));
         for (int i = 0; i < _il.Count; i++)
@@ -101,12 +129,19 @@ internal sealed class MethodCompiler
         _entry.Append(new BranchInstruction(first.Block));
     }
 
-    private AllocaInstruction EntryAlloca(LLVMType type, string name)
+    private AllocaInstruction EntryAlloca(LLVMType type, string name, int? alignment = null)
     {
-        var slot = new AllocaInstruction(type) { Name = name };
+        var slot = new AllocaInstruction(type, alignment) { Name = name };
         _entry.Append(slot);
         return slot;
     }
+
+    /// <summary>Stack space for a value of the type, aligned as it needs.</summary>
+    private AllocaInstruction EntryAlloca(TypeDesc type, string name) =>
+        EntryAlloca(_types.Storage(type), name, _types.IsStruct(type) ? _types.AlignmentOf(type) : null);
+
+    /// <summary>A temporary for a struct value on the evaluation stack.</summary>
+    private AllocaInstruction Temporary(TypeDesc structType) => EntryAlloca(structType, "tmp");
 
     /// <summary>Blocks start at offset 0, at every branch target, and after every instruction that ends one.</summary>
     private void FindBlockStarts()
@@ -150,8 +185,8 @@ internal sealed class MethodCompiler
         _stack.Clear();
         for (int depth = 0; depth < block.EntryStack!.Count; depth++)
         {
-            var (kind, type) = block.EntryStack[depth];
-            _stack.Add(new StackValue(_builder.Load(type, SpillSlot(depth, type)), kind));
+            var (kind, type, structType) = block.EntryStack[depth];
+            _stack.Add(new StackValue(_builder.Load(type, SpillSlot(depth, type)), kind, structType));
         }
 
         for (int index = _indexByOffset[block.Offset]; ; index++)
@@ -176,7 +211,7 @@ internal sealed class MethodCompiler
     private BasicBlock Successor(int offset)
     {
         var block = Block(offset);
-        var state = _stack.Select(v => (v.Kind, v.Value.Type)).ToList();
+        var state = _stack.Select(v => (v.Kind, v.Value.Type, v.Type)).ToList();
         if (block.EntryStack == null)
         {
             block.EntryStack = state;
@@ -230,7 +265,7 @@ internal sealed class MethodCompiler
                 Push(_argumentSlots[(int)operand!], StackKind.Ref);
                 break;
             case "starg.s" or "starg":
-                StoreSlot(_argumentSlots[(int)operand!], _argumentTypes[(int)operand!]);
+                StoreValue(Pop(), _argumentSlots[(int)operand!], _argumentTypes[(int)operand!]);
                 break;
             case "ldloc.0" or "ldloc.1" or "ldloc.2" or "ldloc.3":
                 LoadLocal(op.Name[^1] - '0');
@@ -242,10 +277,10 @@ internal sealed class MethodCompiler
                 Push(_localSlots[(int)operand!], StackKind.Ref);
                 break;
             case "stloc.0" or "stloc.1" or "stloc.2" or "stloc.3":
-                StoreSlot(_localSlots[op.Name[^1] - '0'], _localTypes[op.Name[^1] - '0']);
+                StoreValue(Pop(), _localSlots[op.Name[^1] - '0'], _localTypes[op.Name[^1] - '0']);
                 break;
             case "stloc.s" or "stloc":
-                StoreSlot(_localSlots[(int)operand!], _localTypes[(int)operand!]);
+                StoreValue(Pop(), _localSlots[(int)operand!], _localTypes[(int)operand!]);
                 break;
 
             // Constants
@@ -372,6 +407,12 @@ internal sealed class MethodCompiler
             }
             case "ret":
             {
+                if (_returnBuffer != null)
+                {
+                    StoreValue(Pop(), _returnBuffer, _method.Signature.ReturnType);
+                    _builder.RetVoid();
+                    return true;
+                }
                 var returnType = _types.Storage(_method.Signature.ReturnType);
                 if (returnType is VoidType)
                     _builder.RetVoid();
@@ -384,10 +425,10 @@ internal sealed class MethodCompiler
             case "call" or "callvirt":
                 // The scanner already rejected callvirt to anything overridable, so it's a direct call.
                 // TODO: callvirt also checks `this` for null, which needs exceptions to report.
-                Call(_method.Module.ResolveMethod(MetadataTokens.EntityHandle((int)operand!)));
+                Call(ResolveMethod(operand), null);
                 break;
             case "ldftn":
-                Push(_generator.GetFunction(_method.Module.ResolveMethod(MetadataTokens.EntityHandle((int)operand!))), StackKind.Ref);
+                Push(_generator.GetFunction(ResolveMethod(operand)), StackKind.Ref);
                 break;
 
             // Memory through pointers
@@ -411,11 +452,86 @@ internal sealed class MethodCompiler
             case "stind.ref": StoreIndirect(LLVMType.Ptr); break;
 
             case "newobj":
-                throw new NotSupportedException($"creating objects (newobj, in {_method})");
-            case "ldfld" or "ldflda" or "stfld":
-                throw new NotSupportedException($"instance fields ({op.Name}, in {_method})");
-            case "ldsfld" or "ldsflda" or "stsfld":
-                throw new NotSupportedException($"static fields ({op.Name}, in {_method})");
+            {
+                var constructor = ResolveMethod(operand);
+                if (!_types.IsStruct(constructor.OwningType))
+                    throw new NotSupportedException($"creating objects (newobj {constructor.OwningType}, in {_method})");
+                // A struct: construct it in a temporary, which becomes the value.
+                var temporary = Temporary(constructor.OwningType);
+                ZeroMemory(_builder.Block!, temporary, constructor.OwningType);
+                Call(constructor, temporary);
+                _stack.Add(new StackValue(temporary, StackKind.ValueType, constructor.OwningType));
+                break;
+            }
+
+            // Fields
+            case "ldfld":
+            {
+                var field = ResolveField(operand);
+                _stack.Add(LoadValue(FieldAddress(Pop(), field), field.FieldType, FieldLayoutOf(field)));
+                break;
+            }
+            case "ldflda":
+            {
+                var field = ResolveField(operand);
+                Push(FieldAddress(Pop(), field), StackKind.Ref);
+                break;
+            }
+            case "stfld":
+            {
+                var field = ResolveField(operand);
+                var value = Pop();
+                StoreValue(value, FieldAddress(Pop(), field), field.FieldType, FieldLayoutOf(field));
+                break;
+            }
+            case "ldsfld":
+            {
+                var field = ResolveField(operand);
+                _stack.Add(LoadValue(StaticFieldAddress(field), field.FieldType));
+                break;
+            }
+            case "ldsflda":
+                Push(StaticFieldAddress(ResolveField(operand)), StackKind.Ref);
+                break;
+            case "stsfld":
+            {
+                var field = ResolveField(operand);
+                StoreValue(Pop(), StaticFieldAddress(field), field.FieldType);
+                break;
+            }
+
+            // Values through addresses
+            case "ldobj":
+            {
+                var type = ResolveType(operand);
+                _stack.Add(LoadValue(Address(Pop()), type));
+                break;
+            }
+            case "stobj":
+            {
+                var type = ResolveType(operand);
+                var value = Pop();
+                StoreValue(value, Address(Pop()), type);
+                break;
+            }
+            case "initobj":
+            {
+                var type = ResolveType(operand);
+                var address = Address(Pop());
+                ZeroMemory(_builder.Block!, address, type);
+                break;
+            }
+            case "cpobj":
+            {
+                var type = ResolveType(operand);
+                var source = Address(Pop());
+                var destination = Address(Pop());
+                StoreValue(LoadValue(source, type), destination, type);
+                break;
+            }
+            case "sizeof":
+                Push(ConstantInt.Get(LLVMType.I32, _types.SizeOf(ResolveType(operand))), StackKind.Int32);
+                break;
             case "leave" or "leave.s" or "endfinally" or "throw" or "rethrow":
                 throw new NotSupportedException($"exceptions ({op.Name}, in {_method})");
             default:
@@ -435,15 +551,95 @@ internal sealed class MethodCompiler
         return value;
     }
 
-    private void LoadArgument(int index) => LoadSlot(_argumentSlots[index], _argumentTypes[index]);
+    private MethodDesc ResolveMethod(object? token) => _method.Module.ResolveMethod(MetadataTokens.EntityHandle((int)token!));
+    private FieldDesc ResolveField(object? token) => _method.Module.ResolveField(MetadataTokens.EntityHandle((int)token!));
+    private TypeDesc ResolveType(object? token) => _method.Module.ResolveType(MetadataTokens.EntityHandle((int)token!));
 
-    private void LoadLocal(int index) => LoadSlot(_localSlots[index], _localTypes[index]);
+    private void LoadArgument(int index) => _stack.Add(LoadValue(_argumentSlots[index], _argumentTypes[index]));
 
-    private void LoadSlot(AllocaInstruction slot, TypeDesc type) =>
-        _stack.Add(ToStack(_builder.Load(_types.Storage(type), slot), type));
+    private void LoadLocal(int index) => _stack.Add(LoadValue(_localSlots[index], _localTypes[index]));
 
-    private void StoreSlot(AllocaInstruction slot, TypeDesc type) =>
-        _builder.Store(Coerce(Pop(), _types.Storage(type)), slot);
+    /// <summary>
+    /// Loads a value of the type from memory onto the stack; a struct is copied into a new
+    /// temporary. Takes any volatile. and unaligned. prefix.
+    /// </summary>
+    private StackValue LoadValue(Value address, TypeDesc type, FieldLayout? field = null)
+    {
+        if (_types.IsStruct(type))
+        {
+            TakeAlignment();
+            var temporary = Temporary(type);
+            Copy(temporary, address, type, TakeVolatile());
+            return new StackValue(temporary, StackKind.ValueType, type);
+        }
+        return ToStack(_builder.Load(_types.Storage(type), address, AccessAlignment(type, field), TakeVolatile()), type);
+    }
+
+    /// <summary>Stores a stack value as the type to memory. Takes any volatile. and unaligned. prefix.</summary>
+    private void StoreValue(StackValue value, Value address, TypeDesc type, FieldLayout? field = null)
+    {
+        if (_types.IsStruct(type))
+        {
+            if (value.Kind != StackKind.ValueType)
+                throw new BadImageFormatException($"{_method} stores a {value.Kind} as a {type}");
+            TakeAlignment();
+            Copy(address, value.Value, type, TakeVolatile());
+            return;
+        }
+        _builder.Store(Coerce(value, _types.Storage(type)), address, AccessAlignment(type, field), TakeVolatile());
+    }
+
+    /// <summary>
+    /// The alignment to give a load or store: 1 after unaligned., a packed or explicitly placed
+    /// field's own, and otherwise the type's natural one (no explicit alignment).
+    /// </summary>
+    private int? AccessAlignment(TypeDesc type, FieldLayout? field)
+    {
+        if (TakeAlignment() is { } unaligned)
+            return unaligned;
+        return field != null && field.Alignment < _types.AlignmentOf(type) ? field.Alignment : null;
+    }
+
+    private void Copy(Value destination, Value source, TypeDesc type, bool isVolatile) =>
+        _builder.Call(_generator.Memcpy, [destination, source, ConstantInt.Get(_types.NativeInt, _types.SizeOf(type)), ConstantInt.Bool(isVolatile)]);
+
+    private void ZeroMemory(BasicBlock block, Value address, TypeDesc type)
+    {
+        if (_types.IsStruct(type))
+        {
+            var memset = _generator.Memset;
+            block.Append(new CallInstruction(memset.FunctionType, memset,
+                [address, ConstantInt.Get(LLVMType.I8, 0), ConstantInt.Get(_types.NativeInt, _types.SizeOf(type)), ConstantInt.Bool(false)]));
+        }
+        else
+        {
+            block.Append(new StoreInstruction(new ConstantZero(_types.Storage(type)), address));
+        }
+    }
+
+    private FieldLayout FieldLayoutOf(FieldDesc field) => _types.GetLayout(field.OwningType).Fields[field];
+
+    /// <summary>An instance field's address in the object, struct or struct value the stack value points to.</summary>
+    private Value FieldAddress(StackValue instance, FieldDesc field)
+    {
+        if (field.IsStatic)
+            throw new NotSupportedException($"ldfld and stfld of static field {field} (in {_method})");
+        Value address = instance.Kind == StackKind.ValueType ? instance.Value : Address(instance);
+        int offset = FieldLayoutOf(field).Offset;
+        return offset == 0 ? address : _builder.GetElementPtr(LLVMType.I8, address, [ConstantInt.Get(_types.NativeInt, offset)]);
+    }
+
+    /// <summary>A static field's global, after running its type's static constructor if that's due.</summary>
+    private Value StaticFieldAddress(FieldDesc field)
+    {
+        if (!field.IsStatic)
+            throw new BadImageFormatException($"{_method} uses instance field {field} as a static one");
+        var type = field.OwningType;
+        bool inOwnStaticConstructor = _method.IsStaticConstructor && _method.OwningType == type;
+        if (!inOwnStaticConstructor && _generator.GetStaticConstructorCheck(type) is { } check)
+            _builder.Call(check, []);
+        return _generator.GetStaticField(field);
+    }
 
     /// <summary>A value of the type, as it is on the stack: narrower integers widened to 32 bits.</summary>
     private StackValue ToStack(Value value, TypeDesc type)
@@ -679,15 +875,42 @@ internal sealed class MethodCompiler
         return true;
     }
 
-    private void Call(MethodDesc target)
+    /// <summary>
+    /// Calls the method with arguments from the stack; `self`, if given, is `this` instead of
+    /// one from the stack (newobj's new struct).
+    /// </summary>
+    private void Call(MethodDesc target, Value? self)
     {
         var argumentTypes = target.ArgumentTypes;
         var arguments = new Value[argumentTypes.Length];
-        for (int i = arguments.Length - 1; i >= 0; i--)
-            arguments[i] = Coerce(Pop(), _types.Storage(argumentTypes[i]));
-        var call = _builder.Call(_generator.GetFunction(target), [.. arguments]);
+        int first = self != null ? 1 : 0;
+        for (int i = arguments.Length - 1; i >= first; i--)
+            arguments[i] = Argument(Pop(), argumentTypes[i]);
+        if (self != null)
+            arguments[0] = self;
+
+        var function = _generator.GetFunction(target);
+        var returnType = target.Signature.ReturnType;
+        if (_generator.ReturnsThroughPointer(target))
+        {
+            var result = Temporary(returnType);
+            _builder.Call(function, [result, .. arguments]);
+            _stack.Add(new StackValue(result, StackKind.ValueType, returnType));
+            return;
+        }
+        var call = _builder.Call(function, [.. arguments]);
         if (call.Type is not VoidType)
-            _stack.Add(ToStack(call, target.Signature.ReturnType));
+            _stack.Add(ToStack(call, returnType));
+    }
+
+    /// <summary>A stack value as an argument of the type: a struct as the pointer to its (temporary) copy.</summary>
+    private Value Argument(StackValue value, TypeDesc type)
+    {
+        if (!_types.IsStruct(type))
+            return Coerce(value, _types.Storage(type));
+        if (value.Kind != StackKind.ValueType)
+            throw new BadImageFormatException($"{_method} passes a {value.Kind} as a {type}");
+        return value.Value;
     }
 
     private Value Address(StackValue address) => address.Kind switch

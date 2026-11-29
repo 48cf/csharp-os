@@ -97,5 +97,11 @@ internal sealed class FieldDesc
     /// <summary>A const: it has a value in metadata, not storage.</summary>
     public bool IsLiteral => (Attributes & FieldAttributes.Literal) != 0;
 
+    /// <summary>[FieldOffset(n)] in an explicit layout type, else null.</summary>
+    public int? ExplicitOffset => _definition.GetOffset() is var offset and >= 0 ? offset : null;
+
+    /// <summary>A static field whose initial value is data in the assembly (Roslyn's constant arrays), else 0.</summary>
+    public int RelativeVirtualAddress => _definition.GetRelativeVirtualAddress();
+
     public override string ToString() => $"{FieldType} {OwningType}.{Name}";
 }

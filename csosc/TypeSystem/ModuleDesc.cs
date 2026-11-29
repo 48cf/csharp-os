@@ -196,6 +196,15 @@ internal sealed class ModuleDesc : IDisposable
 
     public MethodBodyBlock GetMethodBody(int relativeVirtualAddress) => _pe.GetMethodBody(relativeVirtualAddress);
 
+    /// <summary>The bytes at an RVA in the assembly's sections (a field's initial data).</summary>
+    public byte[] GetData(int relativeVirtualAddress, int length)
+    {
+        var block = _pe.GetSectionData(relativeVirtualAddress);
+        if (block.Length < length)
+            throw new BadImageFormatException($"{Path}: {length} bytes at RVA 0x{relativeVirtualAddress:x} run past their section");
+        return block.GetContent(0, length).ToArray();
+    }
+
     public void Dispose() => _pe.Dispose();
 
     public override string ToString() => Name;

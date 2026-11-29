@@ -51,6 +51,23 @@ internal sealed class MetadataType : TypeDesc
 
     public bool IsInterface => (Attributes & TypeAttributes.Interface) != 0;
     public bool IsSealed => (Attributes & TypeAttributes.Sealed) != 0;
+    public bool IsExplicitLayout => (Attributes & TypeAttributes.LayoutMask) == TypeAttributes.ExplicitLayout;
+
+    /// <summary>
+    /// The static constructor may run any time before a static field is first used (C# types
+    /// without an explicit static constructor), rather than exactly at first use of the type.
+    /// </summary>
+    public bool IsBeforeFieldInit => (Attributes & TypeAttributes.BeforeFieldInit) != 0;
+
+    /// <summary>[StructLayout(Pack = ..., Size = ...)]: 0 where not given.</summary>
+    public (int PackingSize, int Size) ClassLayout
+    {
+        get
+        {
+            var layout = _definition.GetLayout();
+            return layout.IsDefault ? (0, 0) : (layout.PackingSize, layout.Size);
+        }
+    }
 
     /// <summary>The static constructor, if the type has one.</summary>
     public MethodDesc? StaticConstructor => Methods.FirstOrDefault(m => m.IsStaticConstructor);
