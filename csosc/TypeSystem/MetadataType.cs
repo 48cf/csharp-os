@@ -1,0 +1,82 @@
+using System.Reflection;
+using System.Reflection.Metadata;
+
+namespace Csosc.TypeSystem;
+
+/// <summary>A type defined in an assembly's metadata: a class, struct, enum, interface or delegate.</summary>
+internal sealed class MetadataType : TypeDesc
+{
+    private readonly TypeDefinition _definition;
+    private TypeDesc? _baseType;
+    private bool _baseTypeResolved;
+
+    public MetadataType(ModuleDesc module, TypeDefinitionHandle handle)
+    {
+        Module = module;
+        Handle = handle;
+        _definition = module.Metadata.GetTypeDefinition(handle);
+        Namespace = module.Metadata.GetString(_definition.Namespace);
+        Name = module.Metadata.GetString(_definition.Name);
+    }
+
+    public ModuleDesc Module { get; }
+    public TypeDefinitionHandle Handle { get; }
+    public string Namespace { get; }
+    /// <summary>The metadata name: generic types end in `N, their number of type parameters.</summary>
+    public string Name { get; }
+    public TypeAttributes Attributes => _definition.Attributes;
+
+    public MetadataType? ContainingType
+    {
+        get
+        {
+            var outer = _definition.GetDeclaringType();
+            return outer.IsNil ? null : Module.GetType(outer);
+        }
+    }
+
+    /// <summary>Null for System.Object, interfaces and &lt;Module&gt;.</summary>
+    public TypeDesc? BaseType
+    {
+        get
+        {
+            if (!_baseTypeResolved)
+            {
+                _baseType = _definition.BaseType.IsNil ? null : Module.ResolveType(_definition.BaseType);
+                _baseTypeResolved = true;
+            }
+            return _baseType;
+        }
+    }
+
+    public bool IsInterface => (Attributes & TypeAttributes.Interface) != 0;
+
+    public bool IsEnum => BaseType == Module.Context.GetWellKnownType("System", "Enum");
+
+    // System.Enum itself derives from System.ValueType, but is a class.
+    public bool IsValueType =>
+        IsEnum || (BaseType == Module.Context.GetWellKnownType("System", "ValueType") && this != Module.Context.GetWellKnownType("System", "Enum"));
+
+    public bool IsGenericDefinition => _definition.GetGenericParameters().Count > 0;
+
+    public IEnumerable<MethodDesc> Methods => _definition.GetMethods().Select(Module.GetMethod);
+    public IEnumerable<FieldDesc> Fields => _definition.GetFields().Select(Module.GetField);
+
+    public MetadataType? GetNestedType(string name)
+    {
+        foreach (var handle in _definition.GetNestedTypes())
+        {
+            if (Module.Metadata.StringComparer.Equals(Module.Metadata.GetTypeDefinition(handle).Name, name))
+                return Module.GetType(handle);
+        }
+        return null;
+    }
+
+    /// <summary>Namespace.Name, with nested types joined by dots: Namespace.Outer.Inner.</summary>
+    public override string ToString()
+    {
+        if (ContainingType is { } outer)
+            return outer + "." + Name;
+        return Namespace.Length == 0 ? Name : Namespace + "." + Name;
+    }
+}

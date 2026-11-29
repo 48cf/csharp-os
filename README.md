@@ -1,0 +1,36 @@
+# csos
+
+An operating system written in C#, compiled ahead of time to native code through LLVM IR.
+
+## Layout
+
+- `csosc/`: the compiler. It reads the IL that Roslyn produced and will emit LLVM IR. It runs on
+  the build machine, on .NET.
+  - `TypeSystem/`: loads the assemblies and resolves references between them; one `TypeDesc`,
+    `MethodDesc` or `FieldDesc` per type, method or field
+  - `Compilation/`: finds the `[UnmanagedCallersOnly]` methods compilation starts from
+  - `IL/`: decodes IL into instructions
+  - `AssemblyDumper.cs`: `csosc dump`, which prints an assembly's types, fields, methods and IL
+- `src/`: everything that runs on csos. It's compiled to IL against `Csos.CoreLib` instead of the
+  .NET framework (`src/Directory.Build.props`):
+  - `Csos.CoreLib`: the core library (`System.Object`, primitive types, `String`, `Array`, attributes)
+  - `Csos.Runtime`: what compiled code calls into: allocation, and later the GC, casts and exceptions
+  - `Csos.Kernel`: the kernel
+
+## Pipeline
+
+    src/**/*.cs --Roslyn--> *.dll (IL) --csosc--> LLVM IR --clang/ld.lld--> kernel
+
+Only the first step exists so far.
+
+Native code (boot code, interrupt stubs, C) enters the program through `[UnmanagedCallersOnly]`
+methods. Each is exported under its `EntryPoint`, or, without one, under `Namespace.Type.Method`
+(nested types joined by dots too). Two methods exported under the same name are an error.
+
+## Building
+
+Needs the .NET 10 SDK.
+
+    make        # build csosc and the IL under build/bin/
+    make dump   # print the kernel's, runtime's and core library's IL
+    make roots  # list the [UnmanagedCallersOnly] methods and the symbols they're exported as

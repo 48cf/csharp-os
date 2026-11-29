@@ -1,0 +1,73 @@
+using System.Reflection;
+using System.Reflection.Metadata;
+
+namespace Csosc.TypeSystem;
+
+/// <summary>A method defined in an assembly's metadata.</summary>
+internal sealed class MethodDesc
+{
+    private readonly MethodDefinition _definition;
+    private MethodSignature<TypeDesc>? _signature;
+
+    public MethodDesc(MetadataType owningType, MethodDefinitionHandle handle)
+    {
+        OwningType = owningType;
+        Handle = handle;
+        _definition = owningType.Module.Metadata.GetMethodDefinition(handle);
+        Name = owningType.Module.Metadata.GetString(_definition.Name);
+    }
+
+    public MetadataType OwningType { get; }
+    public ModuleDesc Module => OwningType.Module;
+    public MethodDefinitionHandle Handle { get; }
+    public string Name { get; }
+    public MethodAttributes Attributes => _definition.Attributes;
+    public MethodImplAttributes ImplAttributes => _definition.ImplAttributes;
+
+    public MethodSignature<TypeDesc> Signature => _signature ??= _definition.DecodeSignature(Module.SignatureProvider, null);
+
+    public bool IsStatic => (Attributes & MethodAttributes.Static) != 0;
+    public bool IsVirtual => (Attributes & MethodAttributes.Virtual) != 0;
+    public bool IsAbstract => (Attributes & MethodAttributes.Abstract) != 0;
+    public bool IsGenericDefinition => _definition.GetGenericParameters().Count > 0;
+
+    /// <summary>False for abstract methods and for ones implemented outside IL (internalcall, pinvoke).</summary>
+    public bool HasBody => _definition.RelativeVirtualAddress != 0;
+
+    public MethodBodyBlock GetBody() =>
+        HasBody ? Module.GetMethodBody(_definition.RelativeVirtualAddress) : throw new InvalidOperationException($"{this} has no body");
+
+    /// <summary>The decoded arguments of this method's attribute Namespace.Name, if it has one.</summary>
+    public CustomAttributeValue<TypeDesc>? GetCustomAttribute(string ns, string name) =>
+        Module.GetCustomAttribute(_definition.GetCustomAttributes(), ns, name);
+
+    public override string ToString() =>
+        $"{Signature.ReturnType} {OwningType}.{Name}({string.Join(", ", Signature.ParameterTypes)})";
+}
+
+/// <summary>A field defined in an assembly's metadata.</summary>
+internal sealed class FieldDesc
+{
+    private readonly FieldDefinition _definition;
+    private TypeDesc? _fieldType;
+
+    public FieldDesc(MetadataType owningType, FieldDefinitionHandle handle)
+    {
+        OwningType = owningType;
+        Handle = handle;
+        _definition = owningType.Module.Metadata.GetFieldDefinition(handle);
+        Name = owningType.Module.Metadata.GetString(_definition.Name);
+    }
+
+    public MetadataType OwningType { get; }
+    public ModuleDesc Module => OwningType.Module;
+    public FieldDefinitionHandle Handle { get; }
+    public string Name { get; }
+    public FieldAttributes Attributes => _definition.Attributes;
+    public TypeDesc FieldType => _fieldType ??= _definition.DecodeSignature(Module.SignatureProvider, null);
+    public bool IsStatic => (Attributes & FieldAttributes.Static) != 0;
+    /// <summary>A const: it has a value in metadata, not storage.</summary>
+    public bool IsLiteral => (Attributes & FieldAttributes.Literal) != 0;
+
+    public override string ToString() => $"{FieldType} {OwningType}.{Name}";
+}

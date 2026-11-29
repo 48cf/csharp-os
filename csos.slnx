@@ -1,0 +1,8 @@
+<Solution>
+  <Project Path="csosc/csosc.csproj" />
+  <Folder Name="/src/">
+    <Project Path="src/Csos.CoreLib/Csos.CoreLib.csproj" />
+    <Project Path="src/Csos.Runtime/Csos.Runtime.csproj" />
+    <Project Path="src/Csos.Kernel/Csos.Kernel.csproj" />
+  </Folder>
+</Solution>
