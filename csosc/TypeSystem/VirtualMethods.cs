@@ -101,6 +101,20 @@ internal static class VirtualMethods
         return interfaceMethod.HasBody ? interfaceMethod : null;
     }
 
+    /// <summary>
+    /// The value type's own implementation of the method, which a constrained. callvirt on a
+    /// value of the type calls directly, `this` being the ref to the value; or null if its
+    /// implementation is inherited (from System.ValueType or System.Object, or an interface's
+    /// default), which needs the value boxed.
+    /// </summary>
+    public static MethodDesc? FindValueTypeImplementation(MetadataType valueType, MethodDesc method)
+    {
+        var implementation = !method.IsVirtual ? null
+            : method.OwningType.IsInterface ? FindInterfaceImplementation(valueType, method)
+            : FindImplementation(valueType, SlotDefinition(method));
+        return implementation?.OwningType == valueType ? implementation : null;
+    }
+
     /// <summary>Whether the type is the other or derives from it.</summary>
     public static bool DerivesFrom(MetadataType type, MetadataType other)
     {

@@ -363,10 +363,18 @@ internal sealed class CodeGenerator
         if (exportedAs != null && (returnsThroughPointer || argumentTypes.Any(Types.IsStruct)))
             throw new NotSupportedException($"structs as parameters or the return value of [UnmanagedCallersOnly] methods ({method})");
         var type = SignatureOf(method);
-        // Exported methods get their symbol; the rest a name that's unique among overloads.
-        string name = exportedAs ?? $"{method.OwningType}.{method.Name}({string.Join(", ", method.Signature.ParameterTypes)})";
+        // Exported methods get their symbol; the rest a name that tells overloads and instantiations apart.
+        string name = exportedAs ?? FunctionName(method);
         if (Module.GetGlobal(name) != null)
-            throw new CompilationException($"{method} would be the function {LLVMNames.Format('@', name)}, but another method already is");
+        {
+            if (exportedAs != null)
+                throw new CompilationException($"{method} would be the function {LLVMNames.Format('@', name)}, but another method already is");
+            // Overloads can become the same once instantiated: Box<T>.Set(T) and Box<T>.Set(int), in Box<int>.
+            int suffix = 2;
+            while (Module.GetGlobal($"{name}#{suffix}") != null)
+                suffix++;
+            name = $"{name}#{suffix}";
+        }
 
         var function = Module.AddFunction(name, type);
         // Everything is in this one module, so only the exports need to be visible outside it.
@@ -385,6 +393,13 @@ internal sealed class CodeGenerator
         for (int i = 0; i < argumentTypes.Length; i++)
             AddExtension(function.Arguments[first + i].Attributes, argumentTypes[i]);
         _functions[method] = function;
+    }
+
+    /// <summary>Type.Method&lt;type arguments&gt;(parameter types): List&lt;int&gt;.Add(int), Array.Empty&lt;string&gt;().</summary>
+    private static string FunctionName(MethodDesc method)
+    {
+        string instantiation = method.Instantiation.IsEmpty ? "" : $"<{string.Join(", ", method.Instantiation)}>";
+        return $"{method.OwningType}.{method.Name}{instantiation}({string.Join(", ", method.Signature.ParameterTypes)})";
     }
 
     /// <summary>

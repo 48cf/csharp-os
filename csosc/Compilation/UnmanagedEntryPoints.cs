@@ -23,6 +23,10 @@ internal static class UnmanagedEntryPoints
                 if (method.GetCustomAttribute("System.Runtime.InteropServices", "UnmanagedCallersOnlyAttribute") is not { } attribute)
                     continue;
 
+                // C# doesn't allow it either: native code has no way to say which instantiation it calls.
+                if (method.ContainsGenericParameters)
+                    throw new CompilationException($"{method} is [UnmanagedCallersOnly], but generic or in a generic type");
+
                 string? entryPoint = attribute.NamedArguments.FirstOrDefault(a => a.Name == "EntryPoint").Value as string;
                 if (entryPoint == "")
                     throw new CompilationException($"{method} has an empty EntryPoint");

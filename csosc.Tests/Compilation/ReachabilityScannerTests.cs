@@ -197,6 +197,38 @@ public class ReachabilityScannerTests
         Assert.DoesNotContain("int Square.NeverCalled()", methods);
     }
 
+    [Fact]
+    public void EachInstantiationIsReachedOnItsOwn()
+    {
+        using var context = Load(Usings + """
+            static class Program
+            {
+                [UnmanagedCallersOnly]
+                static int Main() => Identity(1) + (int)Identity(2L) + new Box<int>(3).Get();
+
+                static T Identity<T>(T value) => value;
+            }
+
+            class Box<T>
+            {
+                private T _value;
+                public Box(T value) { _value = value; }
+                public T Get() => _value;
+                public void Unused() { }
+            }
+            """, TestAssemblies.Runtime);
+
+        var reachability = Scan(context);
+        var methods = reachability.Methods.Select(m => m.Method.ToString()).ToList();
+        Assert.Contains("int Program.Identity<int>(int)", methods);
+        Assert.Contains("long Program.Identity<long>(long)", methods);
+        Assert.Contains("void Box<int>..ctor(int)", methods);
+        Assert.Contains("int Box<int>.Get()", methods);
+        Assert.DoesNotContain(methods, m => m.Contains("Unused") || m.Contains("<T>") || m.Contains("!"));
+        Assert.Equal(["Box<int>"], reachability.ConstructedTypes.Select(t => t.ToString()));
+        Assert.Contains(reachability.Fields, f => f.ToString() == "int Box<int>._value");
+    }
+
     private static List<string> ReachableMethods(string program, params string[] references)
     {
         using var context = Load(program, references);

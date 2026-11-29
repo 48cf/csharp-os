@@ -66,6 +66,7 @@ internal sealed class TypeLowering(TypeSystemContext context, Target target)
         {
             PointerType or ByRefType or FunctionPointerType or ArrayType => LLVMType.Ptr,
             MetadataType { IsValueType: false } => LLVMType.Ptr,
+            _ when type.ContainsGenericParameters => throw new InvalidOperationException($"{type} has generic parameters, so no values"),
             _ => throw new NotSupportedException($"values of type {type}"),
         };
     }
@@ -121,8 +122,8 @@ internal sealed class TypeLowering(TypeSystemContext context, Target target)
     {
         if (_layouts.TryGetValue(type, out var cached))
             return cached;
-        if (type.IsGenericDefinition)
-            throw new NotSupportedException($"generic types ({type})");
+        if (type.ContainsGenericParameters)
+            throw new InvalidOperationException($"{type} has generic parameters, so no layout");
         if (!_laying.Add(type))
             throw new CompilationException($"{type} contains itself");
 

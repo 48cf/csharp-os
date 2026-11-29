@@ -6,7 +6,8 @@ namespace Csosc.TypeSystem;
 /// <summary>
 /// Every assembly in one compilation, and the types in them. Each distinct type has exactly one
 /// TypeDesc: definitions through their ModuleDesc, constructed types (pointers, arrays,
-/// instantiations, ...) through the Get*Type methods here.
+/// instantiations, ...) through the Get*Type methods here. Likewise each method: of a type
+/// through its MetadataType, an instantiated generic method through GetInstantiatedMethod.
 /// </summary>
 internal sealed class TypeSystemContext : IDisposable
 {
@@ -36,7 +37,8 @@ internal sealed class TypeSystemContext : IDisposable
     private readonly Dictionary<TypeDesc, PointerType> _pointerTypes = [];
     private readonly Dictionary<TypeDesc, ByRefType> _byRefTypes = [];
     private readonly Dictionary<(TypeDesc, int, bool), ArrayType> _arrayTypes = [];
-    private readonly Dictionary<TypeListKey, InstantiatedType> _instantiatedTypes = [];
+    private readonly Dictionary<TypeListKey, MetadataType> _instantiatedTypes = [];
+    private readonly Dictionary<TypeListKey, MethodDesc> _instantiatedMethods = [];
     private readonly Dictionary<TypeListKey, FunctionPointerType> _functionPointerTypes = [];
     private readonly Dictionary<(GenericParameterKind, int), GenericParameterType> _genericParameters = [];
 
@@ -129,8 +131,13 @@ internal sealed class TypeSystemContext : IDisposable
     public ArrayType GetArrayType(TypeDesc elementType, int rank, bool isSzArray) =>
         GetOrAdd(_arrayTypes, (elementType, rank, isSzArray), () => new ArrayType(elementType, rank, isSzArray));
 
-    public InstantiatedType GetInstantiatedType(MetadataType definition, ImmutableArray<TypeDesc> arguments) =>
-        GetOrAdd(_instantiatedTypes, new TypeListKey(definition, arguments), () => new InstantiatedType(definition, arguments));
+    /// <summary>A generic type definition instantiated: List&lt;int&gt;.</summary>
+    public MetadataType GetInstantiatedType(MetadataType definition, ImmutableArray<TypeDesc> arguments) =>
+        GetOrAdd(_instantiatedTypes, new TypeListKey(definition, arguments), () => new MetadataType(definition, arguments));
+
+    /// <summary>A generic method instantiated: Array.Empty&lt;int&gt;.</summary>
+    public MethodDesc GetInstantiatedMethod(MethodDesc genericMethod, ImmutableArray<TypeDesc> arguments) =>
+        GetOrAdd(_instantiatedMethods, new TypeListKey(genericMethod, arguments), () => new MethodDesc(genericMethod, arguments));
 
     public FunctionPointerType GetFunctionPointerType(MethodSignature<TypeDesc> signature)
     {
@@ -142,6 +149,42 @@ internal sealed class TypeSystemContext : IDisposable
 
     public GenericParameterType GetGenericParameter(GenericParameterKind kind, int index) =>
         GetOrAdd(_genericParameters, (kind, index), () => new GenericParameterType(kind, index));
+
+    /// <summary>The type with the generic parameters the context gives arguments for replaced by them.</summary>
+    public TypeDesc Instantiate(TypeDesc type, GenericContext context)
+    {
+        if (context.IsEmpty || !type.ContainsGenericParameters)
+            return type;
+        return type switch
+        {
+            GenericParameterType { Kind: GenericParameterKind.Type } parameter => Argument(parameter, context.TypeArguments),
+            GenericParameterType parameter => Argument(parameter, context.MethodArguments),
+            PointerType pointer => GetPointerType(Instantiate(pointer.ElementType, context)),
+            ByRefType byRef => GetByRefType(Instantiate(byRef.ElementType, context)),
+            ArrayType array => GetArrayType(Instantiate(array.ElementType, context), array.Rank, array.IsSzArray),
+            MetadataType { Instantiation.IsEmpty: false } instantiated =>
+                GetInstantiatedType(instantiated.Definition, [.. instantiated.Instantiation.Select(t => Instantiate(t, context))]),
+            FunctionPointerType functionPointer => GetFunctionPointerType(Instantiate(functionPointer.Signature, context)),
+            // A generic definition, as a type itself: typeof(List<>).
+            _ => type,
+        };
+    }
+
+    /// <summary>The signature with the generic parameters the context gives arguments for replaced by them.</summary>
+    public MethodSignature<TypeDesc> Instantiate(MethodSignature<TypeDesc> signature, GenericContext context) =>
+        context.IsEmpty
+            ? signature
+            : new MethodSignature<TypeDesc>(signature.Header, Instantiate(signature.ReturnType, context), signature.RequiredParameterCount,
+                signature.GenericParameterCount, [.. signature.ParameterTypes.Select(p => Instantiate(p, context))]);
+
+    private static TypeDesc Argument(GenericParameterType parameter, ImmutableArray<TypeDesc> arguments)
+    {
+        if (arguments.IsDefaultOrEmpty)
+            return parameter;
+        return parameter.Index < arguments.Length
+            ? arguments[parameter.Index]
+            : throw new BadImageFormatException($"generic parameter {parameter}, with only {arguments.Length} type arguments");
+    }
 
     public void Dispose()
     {
@@ -156,7 +199,7 @@ internal sealed class TypeSystemContext : IDisposable
         return value;
     }
 
-    /// <summary>Identifies a constructed type by something about it (Head) and a list of types, compared item by item.</summary>
+    /// <summary>Identifies a constructed type or method by something about it (Head) and a list of types, compared item by item.</summary>
     private readonly record struct TypeListKey(object Head, ImmutableArray<TypeDesc> Types)
     {
         public bool Equals(TypeListKey other) => Head.Equals(other.Head) && Types.SequenceEqual(other.Types);

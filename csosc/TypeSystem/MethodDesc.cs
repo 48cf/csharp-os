@@ -4,19 +4,39 @@ using System.Reflection.Metadata;
 
 namespace Csosc.TypeSystem;
 
-/// <summary>A method defined in an assembly's metadata.</summary>
+/// <summary>
+/// A method defined in an assembly's metadata, as a member of its type or of one instantiation
+/// of it (List&lt;int&gt;.Add), and for a generic method, maybe instantiated itself
+/// (Array.Empty&lt;int&gt;). Signatures have the type and method arguments substituted.
+/// </summary>
 internal sealed class MethodDesc
 {
     private readonly MethodDefinition _definition;
     private MethodSignature<TypeDesc>? _signature;
     private bool? _isIntrinsic;
 
+    /// <summary>A method of the type, not instantiated: use MetadataType.GetMethod, which hands out one per method.</summary>
     public MethodDesc(MetadataType owningType, MethodDefinitionHandle handle)
     {
         OwningType = owningType;
         Handle = handle;
         _definition = owningType.Module.Metadata.GetMethodDefinition(handle);
         Name = owningType.Module.Metadata.GetString(_definition.Name);
+        Instantiation = [];
+        GenericMethodDefinition = this;
+    }
+
+    /// <summary>A generic method instantiated: use TypeSystemContext.GetInstantiatedMethod, which hands out one per instantiation.</summary>
+    public MethodDesc(MethodDesc genericMethod, ImmutableArray<TypeDesc> instantiation)
+    {
+        if (!genericMethod.IsGenericDefinition || instantiation.Length != genericMethod.GenericParameterCount)
+            throw new ArgumentException($"{genericMethod} instantiated with {instantiation.Length} type arguments", nameof(instantiation));
+        OwningType = genericMethod.OwningType;
+        Handle = genericMethod.Handle;
+        _definition = genericMethod._definition;
+        Name = genericMethod.Name;
+        Instantiation = instantiation;
+        GenericMethodDefinition = genericMethod;
     }
 
     public MetadataType OwningType { get; }
@@ -26,7 +46,44 @@ internal sealed class MethodDesc
     public MethodAttributes Attributes => _definition.Attributes;
     public MethodImplAttributes ImplAttributes => _definition.ImplAttributes;
 
-    public MethodSignature<TypeDesc> Signature => _signature ??= _definition.DecodeSignature(Module.SignatureProvider, null);
+    /// <summary>The method's type arguments; empty unless it's an instantiated generic method.</summary>
+    public ImmutableArray<TypeDesc> Instantiation { get; }
+
+    /// <summary>For an instantiated generic method, the method it instantiates (on the same type); else itself.</summary>
+    public MethodDesc GenericMethodDefinition { get; }
+
+    public int GenericParameterCount => _definition.GetGenericParameters().Count;
+
+    /// <summary>A generic method not instantiated: Array.Empty&lt;T&gt; itself.</summary>
+    public bool IsGenericDefinition => GenericParameterCount > 0 && Instantiation.IsEmpty;
+
+    /// <summary>What generic parameters stand for in the method's signature and IL.</summary>
+    public GenericContext GenericContext => new(OwningType.Instantiation, Instantiation);
+
+    /// <summary>
+    /// Whether the method isn't one that can be compiled as it is: it or its type is generic and
+    /// not (fully) instantiated.
+    /// </summary>
+    public bool ContainsGenericParameters =>
+        IsGenericDefinition || OwningType.ContainsGenericParameters || Instantiation.Any(t => t.ContainsGenericParameters);
+
+    /// <summary>
+    /// The signature as metadata has it, generic parameters and all (!0, !!0): what references to
+    /// the method are matched against.
+    /// </summary>
+    public MethodSignature<TypeDesc> RawSignature => GenericMethodDefinition == this && OwningType.Definition == OwningType
+        ? Signature
+        : OwningType.Definition.GetMethod(Handle).Signature;
+
+    /// <summary>The signature, with the type's and the method's type arguments substituted.</summary>
+    public MethodSignature<TypeDesc> Signature => _signature ??= DecodeSignature();
+
+    private MethodSignature<TypeDesc> DecodeSignature()
+    {
+        if (GenericMethodDefinition == this && OwningType.Definition == OwningType)
+            return _definition.DecodeSignature(Module.SignatureProvider, null);
+        return Module.Context.Instantiate(RawSignature, GenericContext);
+    }
 
     public bool IsStatic => (Attributes & MethodAttributes.Static) != 0;
     public bool IsVirtual => (Attributes & MethodAttributes.Virtual) != 0;
@@ -36,7 +93,6 @@ internal sealed class MethodDesc
     public bool IsStaticConstructor => Name == ".cctor" && IsStatic;
     /// <summary>A virtual method that starts a new vtable slot rather than overriding a base class's (C#'s virtual, abstract and new virtual).</summary>
     public bool IsNewSlot => (Attributes & MethodAttributes.VtableLayoutMask) == MethodAttributes.NewSlot;
-    public bool IsGenericDefinition => _definition.GetGenericParameters().Count > 0;
 
     /// <summary>[Intrinsic]: csosc implements the method itself, rather than compiling its IL.</summary>
     public bool IsIntrinsic => _isIntrinsic ??= GetCustomAttribute("System.Runtime.CompilerServices", "IntrinsicAttribute") != null;
@@ -62,29 +118,35 @@ internal sealed class MethodDesc
         }
     }
 
-    /// <summary>The types of the method body's locals (ldloc 0, 1, ...).</summary>
+    /// <summary>The types of the method body's locals (ldloc 0, 1, ...), with generic parameters substituted.</summary>
     public ImmutableArray<TypeDesc> GetLocalTypes()
     {
         var body = GetBody();
-        return body.LocalSignature.IsNil
-            ? []
-            : Module.Metadata.GetStandaloneSignature(body.LocalSignature).DecodeLocalSignature(Module.SignatureProvider, null);
+        if (body.LocalSignature.IsNil)
+            return [];
+        var types = Module.Metadata.GetStandaloneSignature(body.LocalSignature).DecodeLocalSignature(Module.SignatureProvider, null);
+        var context = GenericContext;
+        return context.IsEmpty ? types : [.. types.Select(t => Module.Context.Instantiate(t, context))];
     }
 
     /// <summary>The decoded arguments of this method's attribute Namespace.Name, if it has one.</summary>
     public CustomAttributeValue<TypeDesc>? GetCustomAttribute(string ns, string name) =>
         Module.GetCustomAttribute(_definition.GetCustomAttributes(), ns, name);
 
-    public override string ToString() =>
-        $"{Signature.ReturnType} {OwningType}.{Name}({string.Join(", ", Signature.ParameterTypes)})";
+    public override string ToString()
+    {
+        string instantiation = Instantiation.IsEmpty ? "" : $"<{string.Join(", ", Instantiation)}>";
+        return $"{Signature.ReturnType} {OwningType}.{Name}{instantiation}({string.Join(", ", Signature.ParameterTypes)})";
+    }
 }
 
-/// <summary>A field defined in an assembly's metadata.</summary>
+/// <summary>A field defined in an assembly's metadata, as a member of its type or of one instantiation of it.</summary>
 internal sealed class FieldDesc
 {
     private readonly FieldDefinition _definition;
     private TypeDesc? _fieldType;
 
+    /// <summary>Use MetadataType.GetField, which hands out one per field.</summary>
     public FieldDesc(MetadataType owningType, FieldDefinitionHandle handle)
     {
         OwningType = owningType;
@@ -98,7 +160,15 @@ internal sealed class FieldDesc
     public FieldDefinitionHandle Handle { get; }
     public string Name { get; }
     public FieldAttributes Attributes => _definition.Attributes;
-    public TypeDesc FieldType => _fieldType ??= _definition.DecodeSignature(Module.SignatureProvider, null);
+
+    /// <summary>The type as metadata has it, generic parameters and all: what references to the field are matched against.</summary>
+    public TypeDesc RawFieldType => OwningType.Definition == OwningType ? FieldType : OwningType.Definition.GetField(Handle).FieldType;
+
+    /// <summary>The field's type, with its type's type arguments substituted.</summary>
+    public TypeDesc FieldType => _fieldType ??= OwningType.Definition == OwningType
+        ? _definition.DecodeSignature(Module.SignatureProvider, null)
+        : Module.Context.Instantiate(RawFieldType, OwningType.GenericContext);
+
     public bool IsStatic => (Attributes & FieldAttributes.Static) != 0;
     /// <summary>A const: it has a value in metadata, not storage.</summary>
     public bool IsLiteral => (Attributes & FieldAttributes.Literal) != 0;

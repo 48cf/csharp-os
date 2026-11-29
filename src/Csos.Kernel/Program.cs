@@ -63,9 +63,9 @@ internal static unsafe class Program
     /// <summary>Creates some objects, to check that new works and they don't overlap.</summary>
     private static void CheckHeap()
     {
-        Node list = null;
+        Node<int> list = null;
         for (int i = 1; i <= 1000; i++)
-            list = new Node(i, list);
+            list = new Node<int>(i, list);
 
         long sum = 0;
         int count = 0;
@@ -89,10 +89,10 @@ internal static unsafe class Program
         }
     }
 
-    private sealed class Node(int value, Node next)
+    private sealed class Node<T>(T value, Node<T> next)
     {
-        public int Value { get; } = value;
-        public Node Next { get; } = next;
+        public T Value { get; } = value;
+        public Node<T> Next { get; } = next;
     }
 
     /// <summary>Fills the screen with a gradient.</summary>

@@ -339,7 +339,7 @@ internal sealed class Preinitializer(TypeSystemContext context, TypeLowering typ
 
                 case "call" or "callvirt":
                 {
-                    var target = method.Module.ResolveMethod(Token(operand));
+                    var target = method.Module.ResolveMethod(Token(operand), method.GenericContext);
                     if (target.IsVirtual && !target.IsFinal && !target.OwningType.IsSealed)
                         throw Fail($"{method} makes a virtual call to {target}");
                     var result = Invoke(target, stack, self: null, depth);
@@ -349,7 +349,7 @@ internal sealed class Preinitializer(TypeSystemContext context, TypeLowering typ
                 }
                 case "newobj":
                 {
-                    var constructor = method.Module.ResolveMethod(Token(operand));
+                    var constructor = method.Module.ResolveMethod(Token(operand), method.GenericContext);
                     var newType = constructor.OwningType;
                     if (!_types.IsStruct(newType))
                         throw Fail($"{method} allocates a {newType}");
@@ -361,21 +361,21 @@ internal sealed class Preinitializer(TypeSystemContext context, TypeLowering typ
 
                 case "ldfld":
                 {
-                    var field = method.Module.ResolveField(Token(operand));
+                    var field = method.Module.ResolveField(Token(operand), method.GenericContext);
                     var (storage, offset) = FieldLocation(stack.Pop(), field);
                     stack.Push(Read(storage, offset, field.FieldType));
                     return null;
                 }
                 case "ldflda":
                 {
-                    var field = method.Module.ResolveField(Token(operand));
+                    var field = method.Module.ResolveField(Token(operand), method.GenericContext);
                     var (storage, offset) = FieldLocation(stack.Pop(), field);
                     stack.Push(new RefV(storage, offset));
                     return null;
                 }
                 case "stfld":
                 {
-                    var field = method.Module.ResolveField(Token(operand));
+                    var field = method.Module.ResolveField(Token(operand), method.GenericContext);
                     var value = stack.Pop();
                     var (storage, offset) = FieldLocation(stack.Pop(), field);
                     Write(storage, offset, field.FieldType, value);
@@ -383,13 +383,13 @@ internal sealed class Preinitializer(TypeSystemContext context, TypeLowering typ
                 }
                 case "ldsfld":
                 {
-                    var field = method.Module.ResolveField(Token(operand));
+                    var field = method.Module.ResolveField(Token(operand), method.GenericContext);
                     stack.Push(Read(StaticStorage(field, write: false), 0, field.FieldType));
                     return null;
                 }
                 case "ldsflda":
                 {
-                    var field = method.Module.ResolveField(Token(operand));
+                    var field = method.Module.ResolveField(Token(operand), method.GenericContext);
                     if (field.OwningType != type)
                         throw Fail($"it takes the address of {field}, another type's static field");
                     stack.Push(new RefV(StaticStorage(field, write: true), 0));
@@ -397,7 +397,7 @@ internal sealed class Preinitializer(TypeSystemContext context, TypeLowering typ
                 }
                 case "stsfld":
                 {
-                    var field = method.Module.ResolveField(Token(operand));
+                    var field = method.Module.ResolveField(Token(operand), method.GenericContext);
                     Write(StaticStorage(field, write: true), 0, field.FieldType, stack.Pop());
                     return null;
                 }
@@ -417,14 +417,14 @@ internal sealed class Preinitializer(TypeSystemContext context, TypeLowering typ
                 }
                 case "ldobj":
                 {
-                    var objectType = method.Module.ResolveType(Token(operand));
+                    var objectType = method.Module.ResolveType(Token(operand), method.GenericContext);
                     var (storage, offset) = Dereference(stack.Pop());
                     stack.Push(Read(storage, offset, objectType));
                     return null;
                 }
                 case "stobj":
                 {
-                    var objectType = method.Module.ResolveType(Token(operand));
+                    var objectType = method.Module.ResolveType(Token(operand), method.GenericContext);
                     var value = stack.Pop();
                     var (storage, offset) = Dereference(stack.Pop());
                     Write(storage, offset, objectType, value);
@@ -432,14 +432,14 @@ internal sealed class Preinitializer(TypeSystemContext context, TypeLowering typ
                 }
                 case "initobj":
                 {
-                    var objectType = method.Module.ResolveType(Token(operand));
+                    var objectType = method.Module.ResolveType(Token(operand), method.GenericContext);
                     var (storage, offset) = Dereference(stack.Pop());
                     CheckBounds(storage, offset, _types.SizeOf(objectType));
                     Array.Clear(storage.Bytes, offset, _types.SizeOf(objectType));
                     return null;
                 }
                 case "sizeof":
-                    stack.Push(new IntV(_types.SizeOf(method.Module.ResolveType(Token(operand))), StackKind.Int32));
+                    stack.Push(new IntV(_types.SizeOf(method.Module.ResolveType(Token(operand), method.GenericContext)), StackKind.Int32));
                     return null;
 
                 default:

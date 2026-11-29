@@ -37,10 +37,16 @@ An operating system written in C#, compiled ahead of time to native code through
 
 csosc handles integers, floats, pointers, structs (with `[StructLayout]` and `[FieldOffset]`),
 static fields and static constructors, objects, virtual and interface calls, casts, boxing,
-arrays, string literals, `try`/`finally`, locals, branches and switches so far. Generics and
-exceptions are next; csosc reports what it doesn't support yet. Where .NET would throw (division
+arrays, string literals, generics, `try`/`finally`, locals, branches and switches so far.
+Exceptions are next; csosc reports what it doesn't support yet. Where .NET would throw (division
 by zero, an invalid cast, an index out of range, `throw` itself), compiled code traps for now, so
 `catch` blocks never run; `finally` blocks run on the way out of their `try` blocks.
+
+Generic code gets compiled once per instantiation it's used with: `List<int>` and `List<Thread>`
+each get their own methods, layout, statics and `TypeInfo`, so calls through a `T` are direct
+calls (no boxing for structs). Not yet: generic virtual methods, static virtual interface
+members, variance (`IEnumerable<string>` isn't an `IEnumerable<object>`), and arrays as
+`IEnumerable<T>` (C# allows the conversion, but calls through it trap).
 
 Every object starts with a pointer to its type's `TypeInfo` (`src/Csos.Runtime/TypeInfo.cs`):
 base type, size, interface map and vtable. Allocation, type checks and interface dispatch are C#

@@ -54,6 +54,8 @@ internal sealed partial class MethodCompiler
     // Set by the volatile. and unaligned. prefixes, for the load or store that follows.
     private bool _volatile;
     private bool _unaligned;
+    // Set by the constrained. prefix, for the callvirt that follows.
+    private TypeDesc? _constrained;
 
     public MethodCompiler(CodeGenerator generator, MethodDesc method, Function function)
     {
@@ -273,6 +275,9 @@ internal sealed partial class MethodCompiler
             case "unaligned.":
                 _unaligned = true;
                 break;
+            case "constrained.":
+                _constrained = ResolveType(operand);
+                break;
             case "tail." or "readonly.":
                 break;
             case "break":
@@ -458,13 +463,18 @@ internal sealed partial class MethodCompiler
             {
                 // TODO: callvirt also checks `this` for null, which needs exceptions to report.
                 var target = ResolveMethod(operand);
+                if (_constrained is { } constrained)
+                {
+                    _constrained = null;
+                    ConstrainedCall(constrained, target, op.Name);
+                    break;
+                }
                 if (target.IsIntrinsic)
                 {
                     CallIntrinsic(target);
                     break;
                 }
-                bool dispatch = op.Name == "callvirt" && target.IsVirtual && !target.IsFinal && !target.OwningType.IsSealed;
-                Call(target, null, dispatch);
+                Call(target, null, dispatch: op.Name == "callvirt" && IsOverridable(target));
                 break;
             }
             case "ldstr":
@@ -558,29 +568,8 @@ internal sealed partial class MethodCompiler
             case "stind.ref": StoreIndirect(LLVMType.Ptr); break;
 
             case "newobj":
-            {
-                var constructor = ResolveMethod(operand);
-                var type = constructor.OwningType;
-                if (_types.IsStruct(type))
-                {
-                    // A struct: construct it in a temporary, which becomes the value.
-                    var temporary = Temporary(type);
-                    ZeroMemory(_builder.Block!, temporary, type);
-                    Call(constructor, temporary, dispatch: false);
-                    _stack.Add(new StackValue(temporary, StackKind.ValueType, type));
-                }
-                else if (!type.IsValueType)
-                {
-                    var instance = NewObject(type);
-                    Call(constructor, instance, dispatch: false);
-                    Push(instance, StackKind.Ref);
-                }
-                else
-                {
-                    throw new NotSupportedException($"newobj of primitive type {type} (in {_method})");
-                }
+                NewObject(ResolveMethod(operand));
                 break;
-            }
 
             // Fields
             case "ldfld":
@@ -734,9 +723,10 @@ internal sealed partial class MethodCompiler
         return value;
     }
 
-    private MethodDesc ResolveMethod(object? token) => _method.Module.ResolveMethod(MetadataTokens.EntityHandle((int)token!));
-    private FieldDesc ResolveField(object? token) => _method.Module.ResolveField(MetadataTokens.EntityHandle((int)token!));
-    private TypeDesc ResolveType(object? token) => _method.Module.ResolveType(MetadataTokens.EntityHandle((int)token!));
+    // Tokens in a generic method's IL (or a generic type's) mean what they do in this instantiation: !0 is List<int>'s int.
+    private MethodDesc ResolveMethod(object? token) => _method.Module.ResolveMethod(MetadataTokens.EntityHandle((int)token!), _method.GenericContext);
+    private FieldDesc ResolveField(object? token) => _method.Module.ResolveField(MetadataTokens.EntityHandle((int)token!), _method.GenericContext);
+    private TypeDesc ResolveType(object? token) => _method.Module.ResolveType(MetadataTokens.EntityHandle((int)token!), _method.GenericContext);
 
     private void LoadArgument(int index) => _stack.Add(LoadValue(_argumentSlots[index], _argumentTypes[index]));
 
@@ -1090,6 +1080,41 @@ internal sealed partial class MethodCompiler
             _stack.Add(ToStack(call, returnType));
     }
 
+    /// <summary>Whether a call to the method could end up in an override instead.</summary>
+    private static bool IsOverridable(MethodDesc method) => method.IsVirtual && !method.IsFinal && !method.OwningType.IsSealed;
+
+    /// <summary>
+    /// constrained. T callvirt, which generic code uses to call methods on a T: `this` is a ref
+    /// to a T. A T that's a reference type is loaded from it for an ordinary callvirt; a value
+    /// type's own implementation is called with the ref as `this`, and one it inherits on the
+    /// value boxed.
+    /// </summary>
+    private void ConstrainedCall(TypeDesc type, MethodDesc target, string instruction)
+    {
+        if (instruction == "call")
+            throw new NotSupportedException($"static virtual interface methods ({target}, in {_method})");
+        int self = _stack.Count - 1 - target.Signature.ParameterTypes.Length;
+        if (self < 0)
+            throw new BadImageFormatException($"{_method} calls {target} with too few values on the stack");
+        var pointer = Address(_stack[self]);
+        if (type is MetadataType { IsValueType: true } valueType)
+        {
+            if (VirtualMethods.FindValueTypeImplementation(valueType, target) is { } implementation)
+            {
+                Call(implementation, null, dispatch: false);
+                return;
+            }
+            var boxed = NewObject(valueType);
+            StoreValue(LoadValue(pointer, valueType), BoxedValue(boxed), valueType);
+            _stack[self] = new StackValue(boxed, StackKind.Ref);
+        }
+        else
+        {
+            _stack[self] = new StackValue(_builder.Load(LLVMType.Ptr, pointer), StackKind.Ref);
+        }
+        Call(target, null, dispatch: IsOverridable(target));
+    }
+
     /// <summary>The method's override for the object's type: its slot in the vtable the object's TypeInfo has.</summary>
     private Value VirtualMethod(Value self, MethodDesc method)
     {
@@ -1111,6 +1136,40 @@ internal sealed partial class MethodCompiler
         // The object's type doesn't implement the interface: can't happen in verifiable code.
         TrapIf(_builder.ICmp(IntPredicate.Eq, function, new ConstantNull(LLVMType.Ptr)));
         return function;
+    }
+
+    /// <summary>
+    /// newobj: constructs a new object, or a new struct value, with the constructor and the
+    /// arguments on the stack, and pushes it.
+    /// </summary>
+    private void NewObject(MethodDesc constructor)
+    {
+        var type = constructor.OwningType;
+        if (_types.IsStruct(type))
+        {
+            // A struct: construct it in a temporary, which becomes the value.
+            var temporary = ZeroedTemporary(type);
+            Call(constructor, temporary, dispatch: false);
+            _stack.Add(new StackValue(temporary, StackKind.ValueType, type));
+        }
+        else if (!type.IsValueType)
+        {
+            var instance = NewObject(type);
+            Call(constructor, instance, dispatch: false);
+            Push(instance, StackKind.Ref);
+        }
+        else
+        {
+            throw new NotSupportedException($"newobj of primitive type {type} (in {_method})");
+        }
+    }
+
+    /// <summary>A struct temporary, zeroed.</summary>
+    private AllocaInstruction ZeroedTemporary(TypeDesc structType)
+    {
+        var temporary = Temporary(structType);
+        ZeroMemory(_builder.Block!, temporary, structType);
+        return temporary;
     }
 
     /// <summary>A new object of the type (its header set, its fields zero), trapping if the heap is full.</summary>

@@ -197,10 +197,15 @@ public class CodeGenTests
     public void UnsupportedFeaturesSaySo()
     {
         var error = Assert.Throws<NotSupportedException>(() => CompileToIR("""
-            static int Run() => Twice(1);
-            static T Twice<T>(T value) => value;
+            abstract class Visitor { public abstract int Visit<T>(T value); }
+            class Counter : Visitor { public override int Visit<T>(T value) => 1; }
+            static int Run()
+            {
+                Visitor visitor = new Counter();
+                return visitor.Visit(5);
+            }
             """));
-        Assert.Contains("generic", error.Message);
+        Assert.Contains("generic virtual methods", error.Message);
     }
 
     [Fact]
@@ -336,6 +341,31 @@ public class CodeGenTests
         Assert.Contains("@Program.s_sum = internal global i32 55", ir);
         Assert.DoesNotContain("<run cctor>", ir);
         Assert.Equal(34 + 55 + 1, LLVMTools.Interpret(ir));
+    }
+
+    [Fact]
+    public void GenericCodeRunsAtCompileTime()
+    {
+        string ir = CompileToIR("""
+            struct Pair<T>
+            {
+                public T A, B;
+                public Pair(T a, T b) { A = a; B = b; }
+            }
+
+            static class Limits<T>
+            {
+                public static readonly int Count = Sum(new Pair<int>(3, 4)) + Identity(10);
+            }
+
+            static int Sum(Pair<int> pair) => pair.A + pair.B;
+            static T Identity<T>(T value) => value;
+
+            static int Run() => Limits<long>.Count;
+            """);
+        Assert.Contains("@\"Program.Limits<long>.Count\" = internal global i32 17", ir);
+        Assert.DoesNotContain("<run cctor>", ir);
+        Assert.Equal(17, LLVMTools.Interpret(ir));
     }
 
     [Fact]
@@ -807,6 +837,356 @@ public class CodeGenTests
             return sum;
         }
         """);
+
+    [Fact]
+    public void GenericMethods() => AssertReturns(21 + 40 + 7 + 5 + 100, """
+        struct Pair { public int A, B; }
+
+        static T Identity<T>(T value) => value;
+        static T Twice<T>(T value) => Identity(Identity(value));   // passes its own T on
+        static T First<T>(T[] items) => items[0];
+        static void Swap<T>(ref T a, ref T b)
+        {
+            T t = a;
+            a = b;
+            b = t;
+        }
+
+        static int Run()
+        {
+            int a = 1, b = 2;
+            Swap(ref a, ref b);
+            long big = Identity(40L);
+            var pair = Identity(new Pair { A = 3, B = 4 });
+            string s = Twice("hello");
+            return a * 10 + b + (int)big + pair.A + pair.B + s.Length + First(new[] { 100 });
+        }
+        """);
+
+    [Fact]
+    public void GenericClassesGetACopyPerInstantiation()
+    {
+        string ir = CompileToIR("""
+            class Stack<T>
+            {
+                private T[] _items = new T[2];
+                private int _count;
+                public int Count => _count;
+
+                public void Push(T item)
+                {
+                    if (_count == _items.Length)
+                    {
+                        var bigger = new T[_items.Length * 2];
+                        for (int i = 0; i < _count; i++)
+                            bigger[i] = _items[i];
+                        _items = bigger;
+                    }
+                    _items[_count++] = item;
+                }
+
+                public T Pop() => _items[--_count];
+            }
+
+            struct Point
+            {
+                public int X, Y;
+                public Point(int x, int y) { X = x; Y = y; }
+            }
+
+            class Name
+            {
+                public string Value;
+                public Name(string value) { Value = value; }
+            }
+
+            static int Run()
+            {
+                var ints = new Stack<int>();
+                for (int i = 1; i <= 10; i++)
+                    ints.Push(i);
+                int sum = 0;
+                while (ints.Count > 0)
+                    sum += ints.Pop();
+                var points = new Stack<Point>();
+                points.Push(new Point(1, 2));
+                points.Push(new Point(30, 40));
+                points.Push(new Point(5, 6));
+                points.Pop();
+                var point = points.Pop();
+                var names = new Stack<Name>();
+                names.Push(new Name("abc"));
+                names.Push(new Name("de"));
+                return sum + point.X + point.Y + names.Pop().Value.Length + names.Count;
+            }
+            """);
+        Assert.Equal(55 + 70 + 2 + 1, LLVMTools.Interpret(ir));
+        Assert.Contains("define internal void @\"Program.Stack<int>.Push(int)\"", ir);
+        Assert.Contains("define internal void @\"Program.Stack<Program.Point>.Push(Program.Point)\"", ir);
+        Assert.Contains("define internal void @\"Program.Stack<Program.Name>.Push(Program.Name)\"", ir);
+    }
+
+    [Fact]
+    public void GenericStructLayouts() => AssertReturns(16 + 8 + 24 + 1 + 2 + 3, """
+        struct Pair<A, B>
+        {
+            public A First;
+            public B Second;
+            public Pair(A first, B second) { First = first; Second = second; }
+        }
+
+        static int Run()
+        {
+            var inner = new Pair<byte, long>(1, 2);
+            var outer = new Pair<int, Pair<byte, long>>(3, inner);
+            return sizeof(Pair<byte, long>) + sizeof(Pair<int, int>) + sizeof(Pair<int, Pair<byte, long>>)
+                + outer.Second.First + (int)outer.Second.Second + outer.First;
+        }
+        """);
+
+    [Fact]
+    public void EachInstantiationHasItsOwnStatics()
+    {
+        string ir = CompileToIR("""
+            static class Counter<T>
+            {
+                public static int Count;
+                public static void Increment() => Count++;
+            }
+
+            static class Tagged<T>
+            {
+                public static readonly int Tag = Compute();
+                static int Compute() => 7;
+            }
+
+            class Registry<T>
+            {
+                public static int[] Log;
+                public static int Created;
+                static Registry() { Log = new int[1]; Created = 100; }   // allocates, so runs at run time
+                public Registry() { Created++; }
+            }
+
+            static int Run()
+            {
+                Counter<int>.Increment();
+                Counter<int>.Increment();
+                Counter<long>.Increment();
+                new Registry<int>();
+                new Registry<int>();
+                new Registry<string>();
+                return Counter<int>.Count * 10 + Counter<long>.Count + Registry<int>.Created + Registry<string>.Created + Tagged<int>.Tag;
+            }
+            """);
+        Assert.Equal(21 + 102 + 101 + 7, LLVMTools.Interpret(ir));
+        Assert.Contains("@\"Program.Registry<int>.<run cctor>\"", ir);
+        Assert.Contains("@\"Program.Registry<string>.<run cctor>\"", ir);
+        Assert.DoesNotContain("Program.Tagged<int>.<run cctor>", ir);
+    }
+
+    [Fact]
+    public void GenericInterfacesAndBaseClasses() => AssertReturns(9 + 3 + 9 + 4 + 101, """
+        interface IShape<T> { T Area(); }
+
+        abstract class Shape<T> : IShape<T>
+        {
+            public abstract T Area();
+            public virtual int Sides() => 0;
+        }
+
+        class Square : Shape<int>
+        {
+            private readonly int _side;
+            public Square(int side) { _side = side; }
+            public override int Area() => _side * _side;
+            public override int Sides() => 4;
+        }
+
+        class Circle : Shape<long>
+        {
+            public override long Area() => 3;
+        }
+
+        class Wrapper<T> : IShape<T>
+        {
+            private readonly IShape<T> _inner;
+            public Wrapper(IShape<T> inner) { _inner = inner; }
+            public T Area() => _inner.Area();
+        }
+
+        static int Run()
+        {
+            IShape<int> square = new Square(3);
+            Shape<long> circle = new Circle();
+            IShape<int> wrapped = new Wrapper<int>(square);
+            object o = square;
+            int casts = (o is IShape<int> ? 1 : 0) + (o is IShape<long> ? 10 : 0) + (o is Shape<int> ? 100 : 0);
+            return square.Area() + (int)circle.Area() + wrapped.Area() + ((Shape<int>)square).Sides() + casts;
+        }
+        """);
+
+    [Fact]
+    public void ConstrainedCallsOnValueTypesDontBox()
+    {
+        string ir = CompileToIR("""
+            interface ICounter
+            {
+                void Increment();
+                int Value { get; }
+            }
+
+            struct StructCounter : ICounter
+            {
+                private int _n;
+                public void Increment() => _n++;
+                public int Value => _n;
+            }
+
+            class ClassCounter : ICounter
+            {
+                private int _n;
+                public void Increment() => _n += 10;
+                public int Value => _n;
+            }
+
+            interface IDescribed { int Describe() => 5; }
+            struct Plain : IDescribed { }
+
+            static int Bump<T>(ref T counter) where T : ICounter
+            {
+                counter.Increment();
+                counter.Increment();
+                return counter.Value;
+            }
+
+            static int BumpCopy<T>(T counter) where T : ICounter
+            {
+                counter.Increment();
+                return counter.Value;
+            }
+
+            // The struct only has the interface's default implementation, which needs it boxed.
+            static int Describe<T>(T value) where T : IDescribed => value.Describe();
+
+            static int Run()
+            {
+                var s = new StructCounter();
+                var c = new ClassCounter();
+                int a = Bump(ref s);        // bumps s itself
+                int b = BumpCopy(s);        // bumps a copy
+                int d = Bump(ref c);
+                return a + b + s.Value + d + BumpCopy(c) + Describe(new Plain());
+            }
+            """);
+        Assert.Equal(2 + 3 + 2 + 20 + 30 + 5, LLVMTools.Interpret(ir));
+        Assert.Contains("call void @\"Program.StructCounter.Increment()\"", ir);
+    }
+
+    [Fact]
+    public void ForeachOverAGenericCollection() => AssertReturns(6 + 5, """
+        class List<T> : System.Collections.Generic.IEnumerable<T>
+        {
+            private readonly T[] _items = new T[4];
+            private int _count;
+
+            public void Add(T item) => _items[_count++] = item;
+            public System.Collections.Generic.IEnumerator<T> GetEnumerator() => new Enumerator(this);
+            System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => GetEnumerator();
+
+            private class Enumerator : System.Collections.Generic.IEnumerator<T>
+            {
+                private readonly List<T> _list;
+                private int _index = -1;
+                public Enumerator(List<T> list) { _list = list; }
+                public T Current => _list._items[_index];
+                object System.Collections.IEnumerator.Current => Current;
+                public bool MoveNext() => ++_index < _list._count;
+                public void Reset() => _index = -1;
+                public void Dispose() { }
+            }
+        }
+
+        static int Sum(System.Collections.Generic.IEnumerable<int> numbers)
+        {
+            int sum = 0;
+            foreach (int n in numbers)
+                sum += n;
+            return sum;
+        }
+
+        static int Run()
+        {
+            var numbers = new List<int>();
+            numbers.Add(1);
+            numbers.Add(2);
+            numbers.Add(3);
+            var words = new List<string>();
+            words.Add("ab");
+            words.Add("cde");
+            int letters = 0;
+            foreach (string word in words)
+                letters += word.Length;
+            return Sum(numbers) + letters;
+        }
+        """);
+
+    [Fact]
+    public void UnmanagedConstraintAndPointersToT() => AssertReturns(1 + 8 + 12 + 9, """
+        struct Triple { public int A, B, C; }
+
+        static int SizeOf<T>() where T : unmanaged => sizeof(T);
+        static T Load<T>(T* pointer) where T : unmanaged => *pointer;
+
+        static int Run()
+        {
+            long x = 9;
+            return SizeOf<byte>() + SizeOf<long>() + SizeOf<Triple>() + (int)Load(&x);
+        }
+        """);
+
+    [Fact]
+    public void NewT() => AssertReturns(3 + 5 + 0 + 0 + 1, """
+        class Widget { public int Size = 3; }
+        struct Settings
+        {
+            public int Level;
+            public Settings() { Level = 5; }
+        }
+        struct Plain { public int X; }
+
+        static T Make<T>() where T : new() => new T();
+
+        static int Run() => Make<Widget>().Size + Make<Settings>().Level + Make<Plain>().X + Make<int>() + 1;
+        """);
+
+    [Fact]
+    public void OverloadsThatInstantiateToTheSameSignature() => AssertReturns(12, """
+        class Overloads<T>
+        {
+            public int M(T value) => 1;
+            public int M(int value) => 2;
+        }
+
+        static int CallWithT<T>(Overloads<T> overloads, T value) => overloads.M(value);
+
+        static int Run()
+        {
+            var overloads = new Overloads<int>();
+            return CallWithT(overloads, 0) * 10 + overloads.M(5);   // M(T), then M(int)
+        }
+        """);
+
+    [Fact]
+    public void EndlesslyNestingInstantiationsAreAnError()
+    {
+        var error = Assert.Throws<CompilationException>(() => CompileToIR("""
+            class Box<T> { }
+            static int Nest<T>(int depth) => depth == 0 ? 0 : Nest<Box<T>>(depth - 1);
+            static int Run() => Nest<int>(3);
+            """));
+        Assert.Contains("nest", error.Message);
+    }
 
     [Fact]
     public void ArchitectureChecksCompileOnlyTheSideTaken()

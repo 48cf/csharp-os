@@ -77,6 +77,12 @@ internal sealed class ReachabilityScanner
     {
         if (_methods.ContainsKey(method))
             return;
+        // Only instantiations get compiled: List<int>.Add, not List<T>.Add.
+        if (method.ContainsGenericParameters)
+            throw new InvalidOperationException($"{method} has generic parameters, yet {from?.ToString() ?? "a root"} reaches it");
+        // M<T> calling M<Box<T>> would have csosc compile instantiations forever.
+        if (method.OwningType.Instantiation.Concat(method.Instantiation).Select(NestingDepth).DefaultIfEmpty(0).Max() > MaxNestingDepth)
+            throw new CompilationException($"{from} reaches {method}, whose type arguments nest more than {MaxNestingDepth} deep (generic code that instantiates itself with ever bigger types?)");
         var reached = new ReachedMethod(method, from);
         _methods[method] = reached;
         _methodOrder.Add(reached);
@@ -84,6 +90,18 @@ internal sealed class ReachabilityScanner
             UseStatics(method.OwningType, method);
         _queue.Enqueue(method);
     }
+
+    private const int MaxNestingDepth = 32;
+
+    /// <summary>How deeply types nest in the type: 0 for int, 1 for int[] or List&lt;int&gt;, 2 for List&lt;int[]&gt;, ...</summary>
+    private static int NestingDepth(TypeDesc type) => type switch
+    {
+        MetadataType instantiated => instantiated.Instantiation.Select(NestingDepth).DefaultIfEmpty(-1).Max() + 1,
+        PointerType pointer => NestingDepth(pointer.ElementType) + 1,
+        ByRefType byRef => NestingDepth(byRef.ElementType) + 1,
+        TypeSystem.ArrayType array => NestingDepth(array.ElementType) + 1,
+        _ => 0,
+    };
 
     /// <summary>The type's static members are in use, so its static constructor may run (unless it ran at compile time).</summary>
     private void UseStatics(MetadataType type, MethodDesc from)
@@ -159,7 +177,7 @@ internal sealed class ReachabilityScanner
         {
             if (index >= il.Count || !visited.Add(index))
                 continue;
-            ScanInstruction(method, il[index]);
+            ScanInstruction(method, il[index], index > 0 ? il[index - 1] : null);
             foreach (int target in Successors(method, il, index, branchTargets))
                 pending.Push(target == -1 ? index + 1 : indexByOffset[target]);
         }
@@ -189,81 +207,117 @@ internal sealed class ReachabilityScanner
         bool isBrTrue = op == OpCodes.Brtrue || op == OpCodes.Brtrue_S;
         if ((isBrTrue || op == OpCodes.Brfalse || op == OpCodes.Brfalse_S) && index > 0 && !branchTargets.Contains(instruction.Offset)
             && _architecture is { } architecture && il[index - 1].OpCode == OpCodes.Call
-            && Intrinsics.ArchitectureConstant(method.Module.ResolveMethod(Token(il[index - 1])), architecture) is { } value)
+            && Intrinsics.ArchitectureConstant(method.Module.ResolveMethod(Token(il[index - 1]), method.GenericContext), architecture) is { } value)
             return value == isBrTrue ? BranchTargets(instruction) : [-1];
 
         return BranchTargets(instruction).Append(-1);
     }
 
-    private void ScanInstruction(MethodDesc method, Instruction instruction)
+    private void ScanInstruction(MethodDesc method, Instruction instruction, Instruction? previous)
     {
         var module = method.Module;
+        var context = method.GenericContext;
+        var op = instruction.OpCode;
+        if (op == OpCodes.Stelem_Ref)
+            Reach(_runtime.CanStore($"stelem.ref in {method}"), method);
+        switch (op.OperandType)
         {
-            var op = instruction.OpCode;
-            if (op == OpCodes.Stelem_Ref)
-                Reach(_runtime.CanStore($"stelem.ref in {method}"), method);
-            switch (op.OperandType)
-            {
-                case OperandType.InlineMethod:
-                    var target = module.ResolveMethod(Token(instruction));
-                    if (op == OpCodes.Newobj && !target.OwningType.IsValueType)
+            case OperandType.InlineMethod:
+                var target = module.ResolveMethod(Token(instruction), context);
+                if (op == OpCodes.Newobj && !target.OwningType.IsValueType)
+                {
+                    Construct(target.OwningType, method);
+                }
+                else if (previous?.OpCode == OpCodes.Constrained)
+                {
+                    // constrained. T callvirt: on a T that's a value type, the call goes to T's own
+                    // implementation, or else to the boxed value's.
+                    var constrained = module.ResolveType(Token(previous.Value), context);
+                    if (op == OpCodes.Call)
+                        throw new NotSupportedException($"static virtual interface methods ({target}, in {method})");
+                    if (constrained is MetadataType { IsValueType: true } valueType)
                     {
-                        Construct(target.OwningType, method);
+                        if (VirtualMethods.FindValueTypeImplementation(valueType, target) is { } implementation)
+                        {
+                            Reach(implementation, method);
+                            break;
+                        }
+                        Construct(valueType, method); // boxed for the call
                     }
-                    else if ((op == OpCodes.Callvirt || op == OpCodes.Ldvirtftn) && IsOverridable(target))
-                    {
-                        if (target.OwningType.IsInterface)
-                            Reach(_runtime.FindInterfaceMethod($"calling {target} in {method}"), method);
-                        // Whichever override (or interface implementation) the object's type has: found as types get constructed.
-                        CallVirtually(VirtualMethods.SlotDefinition(target), method);
-                        break;
-                    }
-                    // An intrinsic has no IL: csosc emits it inline wherever it's called.
-                    if (!target.IsIntrinsic)
-                        Reach(target, method);
-                    break;
+                }
+                CallMethod(target, op, method);
+                break;
 
-                case OperandType.InlineField:
-                    var field = module.ResolveField(Token(instruction));
-                    _fields.Add(field);
-                    if (field.IsStatic)
-                        UseStatics(field.OwningType, method);
-                    break;
+            case OperandType.InlineField:
+                var field = module.ResolveField(Token(instruction), context);
+                _fields.Add(field);
+                if (field.IsStatic)
+                    UseStatics(field.OwningType, method);
+                break;
 
-                case OperandType.InlineType:
-                    var type = module.ResolveType(Token(instruction));
-                    _types.Add(type);
-                    if (op == OpCodes.Newarr)
-                    {
-                        Reach(_runtime.NewArray($"newarr {type} in {method}"), method);
-                        // Arrays get System.Array's virtual methods.
-                        Construct(module.Context.GetWellKnownType("System", "Array"), method, allocates: false);
-                    }
-                    else if (op == OpCodes.Stelem && type is not MetadataType { IsValueType: true })
-                    {
-                        Reach(_runtime.CanStore($"stelem {type} in {method}"), method);
-                    }
-                    else if (op == OpCodes.Box && type is MetadataType { IsValueType: true } boxed)
-                        Construct(boxed, method);
-                    else if (op == OpCodes.Isinst || op == OpCodes.Castclass || op == OpCodes.Unbox_Any || op == OpCodes.Unbox)
-                        Reach(_runtime.IsInstanceOf($"{op.Name} {type} in {method}"), method);
-                    break;
+            case OperandType.InlineType:
+                var type = module.ResolveType(Token(instruction), context);
+                _types.Add(type);
+                if (op == OpCodes.Newarr)
+                {
+                    Reach(_runtime.NewArray($"newarr {type} in {method}"), method);
+                    // Arrays get System.Array's virtual methods.
+                    Construct(module.Context.GetWellKnownType("System", "Array"), method, allocates: false);
+                }
+                else if (op == OpCodes.Stelem && type is not MetadataType { IsValueType: true })
+                {
+                    Reach(_runtime.CanStore($"stelem {type} in {method}"), method);
+                }
+                else if (op == OpCodes.Box && type is MetadataType { IsValueType: true } boxed)
+                    Construct(boxed, method);
+                else if (op == OpCodes.Isinst || op == OpCodes.Castclass || op == OpCodes.Unbox_Any || op == OpCodes.Unbox)
+                    Reach(_runtime.IsInstanceOf($"{op.Name} {type} in {method}"), method);
+                break;
 
-                case OperandType.InlineString: // ldstr: a string object exists
-                    Construct(module.Context.GetWellKnownType("System", "String"), method, allocates: false);
-                    break;
+            case OperandType.InlineString: // ldstr: a string object exists
+                Construct(module.Context.GetWellKnownType("System", "String"), method, allocates: false);
+                break;
 
-                case OperandType.InlineTok: // ldtoken
-                    var handle = Token(instruction);
-                    if (handle.Kind == HandleKind.FieldDefinition || (handle.Kind == HandleKind.MemberReference
-                        && module.Metadata.GetMemberReference((MemberReferenceHandle)handle).GetKind() == MemberReferenceKind.Field))
-                        _fields.Add(module.ResolveField(handle));
-                    else if (handle.Kind is HandleKind.TypeDefinition or HandleKind.TypeReference or HandleKind.TypeSpecification)
-                        _types.Add(module.ResolveType(handle));
-                    else
-                        throw new NotSupportedException($"ldtoken of a method (in {method})");
-                    break;
-            }
+            case OperandType.InlineTok: // ldtoken
+                var handle = Token(instruction);
+                if (handle.Kind == HandleKind.FieldDefinition || (handle.Kind == HandleKind.MemberReference
+                    && module.Metadata.GetMemberReference((MemberReferenceHandle)handle).GetKind() == MemberReferenceKind.Field))
+                    _fields.Add(module.ResolveField(handle, context));
+                else if (handle.Kind is HandleKind.TypeDefinition or HandleKind.TypeReference or HandleKind.TypeSpecification)
+                    _types.Add(module.ResolveType(handle, context));
+                else
+                    throw new NotSupportedException($"ldtoken of a method (in {method})");
+                break;
+        }
+    }
+
+    /// <summary>call, callvirt, ldftn or ldvirtftn of the method, or newobj with it as the constructor.</summary>
+    private void CallMethod(MethodDesc target, OpCode op, MethodDesc method)
+    {
+        if ((op == OpCodes.Callvirt || op == OpCodes.Ldvirtftn) && IsOverridable(target))
+        {
+            // TODO: a generic virtual method's override has to be found by instantiation at run time.
+            if (!target.Instantiation.IsEmpty)
+                throw new NotSupportedException($"generic virtual methods ({target}, in {method})");
+            if (target.OwningType.IsInterface)
+                Reach(_runtime.FindInterfaceMethod($"calling {target} in {method}"), method);
+            // Whichever override (or interface implementation) the object's type has: found as types get constructed.
+            CallVirtually(VirtualMethods.SlotDefinition(target), method);
+            return;
+        }
+        // An intrinsic has no IL: csosc emits it inline wherever it's called.
+        if (!target.IsIntrinsic)
+        {
+            Reach(target, method);
+        }
+        else if (Intrinsics.IsCreateInstance(target))
+        {
+            // new T(): as newobj of T's constructor (if it has one).
+            var (type, constructor) = Intrinsics.CreatedInstance(target, method);
+            if (!type.IsValueType)
+                Construct(type, method);
+            if (constructor != null)
+                Reach(constructor, method);
         }
     }
 

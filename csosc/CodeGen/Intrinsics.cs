@@ -24,6 +24,27 @@ internal static class Intrinsics
         };
     }
 
+    /// <summary>System.Activator.CreateInstance&lt;T&gt;(): C#'s new T().</summary>
+    public static bool IsCreateInstance(MethodDesc method) =>
+        method.IsIntrinsic && method.Name == "CreateInstance" && method.Instantiation.Length == 1 && method.OwningType.ToString() == "System.Activator";
+
+    /// <summary>
+    /// What CreateInstance&lt;T&gt; makes: T, and the constructor it runs (null for a value type
+    /// without one, which is just zero).
+    /// </summary>
+    public static (MetadataType Type, MethodDesc? Constructor) CreatedInstance(MethodDesc createInstance, MethodDesc caller)
+    {
+        var type = createInstance.Instantiation[0];
+        if (type is MetadataType { IsValueType: true } valueType)
+            return (valueType, valueType.DefaultConstructor);
+        if (type is MetadataType { IsAbstract: false } referenceType)
+        {
+            return (referenceType, referenceType.DefaultConstructor
+                ?? throw new CompilationException($"{caller} creates a new {type}, which has no constructor without parameters"));
+        }
+        throw new CompilationException($"{caller} creates a new {type}, which can't have instances of its own");
+    }
+
     /// <summary>The instruction an intrinsic is, by its type and name (Csos.Hardware.X64.Port.In8, ...).</summary>
     public static Assembly? AssemblyFor(MethodDesc method) => $"{method.OwningType}.{method.Name}" switch
     {
@@ -66,6 +87,17 @@ internal sealed partial class MethodCompiler
         if (target.OwningType.ToString() == "System.Threading.Volatile")
         {
             CallVolatile(target);
+            return;
+        }
+        if (Intrinsics.IsCreateInstance(target))
+        {
+            var (created, constructor) = Intrinsics.CreatedInstance(target, _method);
+            if (constructor != null)
+                NewObject(constructor);
+            else if (_types.IsStruct(created))
+                _stack.Add(new StackValue(ZeroedTemporary(created), StackKind.ValueType, created));
+            else
+                _stack.Add(ToStack(new ConstantZero(_types.Storage(created)), created));
             return;
         }
         if (Intrinsics.AssemblyFor(target) is not { } assembly)

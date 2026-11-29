@@ -4,16 +4,14 @@ using System.Reflection.PortableExecutable;
 namespace Csosc.TypeSystem;
 
 /// <summary>
-/// One loaded assembly. It hands out the MetadataType, MethodDesc and FieldDesc for each of its
-/// definitions (always the same instance for the same definition) and resolves its references to
-/// other assemblies' definitions.
+/// One loaded assembly. It hands out the MetadataType for each of its type definitions (always
+/// the same instance for the same definition), and resolves the tokens in its metadata and IL:
+/// references to other assemblies' definitions, and instantiations of generic types and methods.
 /// </summary>
 internal sealed class ModuleDesc : IDisposable
 {
     private readonly PEReader _pe;
     private readonly Dictionary<TypeDefinitionHandle, MetadataType> _types = [];
-    private readonly Dictionary<MethodDefinitionHandle, MethodDesc> _methods = [];
-    private readonly Dictionary<FieldDefinitionHandle, FieldDesc> _fields = [];
     private readonly Dictionary<TypeReferenceHandle, MetadataType> _typeReferences = [];
     private Dictionary<(string Namespace, string Name), TypeDefinitionHandle>? _topLevelTypes;
 
@@ -71,26 +69,23 @@ internal sealed class ModuleDesc : IDisposable
         return _topLevelTypes.TryGetValue((ns, name), out var found) ? GetType(found) : null;
     }
 
-    public MethodDesc GetMethod(MethodDefinitionHandle handle)
-    {
-        if (!_methods.TryGetValue(handle, out var method))
-            _methods[handle] = method = new MethodDesc(GetType(Metadata.GetMethodDefinition(handle).GetDeclaringType()), handle);
-        return method;
-    }
+    /// <summary>A method definition: of the type definition (for a generic type, of its uninstantiated form).</summary>
+    public MethodDesc GetMethod(MethodDefinitionHandle handle) => GetType(Metadata.GetMethodDefinition(handle).GetDeclaringType()).GetMethod(handle);
 
-    public FieldDesc GetField(FieldDefinitionHandle handle)
-    {
-        if (!_fields.TryGetValue(handle, out var field))
-            _fields[handle] = field = new FieldDesc(GetType(Metadata.GetFieldDefinition(handle).GetDeclaringType()), handle);
-        return field;
-    }
+    /// <summary>A field definition: of the type definition (for a generic type, of its uninstantiated form).</summary>
+    public FieldDesc GetField(FieldDefinitionHandle handle) => GetType(Metadata.GetFieldDefinition(handle).GetDeclaringType()).GetField(handle);
 
-    /// <summary>A type token: a definition here, a reference to one elsewhere, or a specification (int*, List&lt;int&gt;, ...).</summary>
-    public TypeDesc ResolveType(EntityHandle handle) => handle.Kind switch
+    /// <summary>
+    /// A type token: a definition here, a reference to one elsewhere, or a specification (int*,
+    /// List&lt;int&gt;, !0, ...), whose generic parameters are substituted from the context:
+    /// that of the method whose IL has the token, or of the type whose metadata does.
+    /// </summary>
+    public TypeDesc ResolveType(EntityHandle handle, GenericContext context = default) => handle.Kind switch
     {
         HandleKind.TypeDefinition => GetType((TypeDefinitionHandle)handle),
         HandleKind.TypeReference => ResolveTypeReference((TypeReferenceHandle)handle),
-        HandleKind.TypeSpecification => Metadata.GetTypeSpecification((TypeSpecificationHandle)handle).DecodeSignature(SignatureProvider, null),
+        HandleKind.TypeSpecification => Context.Instantiate(
+            Metadata.GetTypeSpecification((TypeSpecificationHandle)handle).DecodeSignature(SignatureProvider, null), context),
         _ => throw new BadImageFormatException($"{Path}: a {handle.Kind} token where a type was expected"),
     };
 
@@ -132,8 +127,12 @@ internal sealed class ModuleDesc : IDisposable
         return type;
     }
 
-    /// <summary>A method token: a definition here, or a reference to one elsewhere.</summary>
-    public MethodDesc ResolveMethod(EntityHandle handle)
+    /// <summary>
+    /// A method token: a definition here, a reference to one elsewhere (maybe a member of an
+    /// instantiated type, List&lt;int&gt;.Add), or an instantiation of a generic method, with
+    /// generic parameters substituted from the context.
+    /// </summary>
+    public MethodDesc ResolveMethod(EntityHandle handle, GenericContext context = default)
     {
         switch (handle.Kind)
         {
@@ -143,20 +142,24 @@ internal sealed class ModuleDesc : IDisposable
                 var reference = Metadata.GetMemberReference((MemberReferenceHandle)handle);
                 if (reference.GetKind() != MemberReferenceKind.Method)
                     throw new BadImageFormatException($"{Path}: a field reference where a method was expected");
-                var owner = MemberOwner(reference);
+                var owner = MemberOwner(reference, context);
                 string name = Metadata.GetString(reference.Name);
+                // The reference's signature is in terms of the owner's own generic parameters, as the definition's is.
                 var signature = reference.DecodeMethodSignature(SignatureProvider, null);
-                return owner.Methods.FirstOrDefault(m => m.Name == name && SignatureEquals(m.Signature, signature))
+                return owner.Methods.FirstOrDefault(m => m.Name == name && SignatureEquals(m.RawSignature, signature))
                     ?? throw new CompilationException($"{Name} calls {signature.ReturnType} {owner}.{name}({string.Join(", ", signature.ParameterTypes)}), which doesn't exist");
             case HandleKind.MethodSpecification:
-                throw new NotSupportedException("generic methods");
+                var specification = Metadata.GetMethodSpecification((MethodSpecificationHandle)handle);
+                var genericMethod = ResolveMethod(specification.Method, context);
+                var arguments = specification.DecodeSignature(SignatureProvider, null);
+                return Context.GetInstantiatedMethod(genericMethod, [.. arguments.Select(a => Context.Instantiate(a, context))]);
             default:
                 throw new BadImageFormatException($"{Path}: a {handle.Kind} token where a method was expected");
         }
     }
 
-    /// <summary>A field token: a definition here, or a reference to one elsewhere.</summary>
-    public FieldDesc ResolveField(EntityHandle handle)
+    /// <summary>A field token: a definition here, or a reference to one elsewhere (maybe of an instantiated type).</summary>
+    public FieldDesc ResolveField(EntityHandle handle, GenericContext context = default)
     {
         switch (handle.Kind)
         {
@@ -166,10 +169,10 @@ internal sealed class ModuleDesc : IDisposable
                 var reference = Metadata.GetMemberReference((MemberReferenceHandle)handle);
                 if (reference.GetKind() != MemberReferenceKind.Field)
                     throw new BadImageFormatException($"{Path}: a method reference where a field was expected");
-                var owner = MemberOwner(reference);
+                var owner = MemberOwner(reference, context);
                 string name = Metadata.GetString(reference.Name);
                 var type = reference.DecodeFieldSignature(SignatureProvider, null);
-                return owner.Fields.FirstOrDefault(f => f.Name == name && f.FieldType == type)
+                return owner.Fields.FirstOrDefault(f => f.Name == name && f.RawFieldType == type)
                     ?? throw new CompilationException($"{Name} uses {type} {owner}.{name}, which doesn't exist");
             default:
                 throw new BadImageFormatException($"{Path}: a {handle.Kind} token where a field was expected");
@@ -186,8 +189,6 @@ internal sealed class ModuleDesc : IDisposable
             TypeDesc type = constructor.Kind == HandleKind.MethodDefinition
                 ? GetMethod((MethodDefinitionHandle)constructor).OwningType
                 : ResolveType(Metadata.GetMemberReference((MemberReferenceHandle)constructor).Parent);
-            if (type is InstantiatedType instantiated)
-                type = instantiated.Definition;
             if (type is MetadataType { } t && t.Namespace == ns && t.Name == name)
                 return attribute.DecodeValue(SignatureProvider);
         }
@@ -209,10 +210,15 @@ internal sealed class ModuleDesc : IDisposable
 
     public override string ToString() => Name;
 
-    private MetadataType MemberOwner(MemberReference reference) => reference.Parent.Kind switch
+    /// <summary>The type a member reference is to a member of: a definition, or an instantiation (List&lt;int&gt;).</summary>
+    private MetadataType MemberOwner(MemberReference reference, GenericContext context) => reference.Parent.Kind switch
     {
-        HandleKind.TypeDefinition or HandleKind.TypeReference => (MetadataType)ResolveType(reference.Parent),
-        HandleKind.TypeSpecification => throw new NotSupportedException("members of generic types"),
+        HandleKind.TypeDefinition or HandleKind.TypeReference or HandleKind.TypeSpecification => ResolveType(reference.Parent, context) switch
+        {
+            MetadataType type => type,
+            // T[,]'s Get, Set and Address, which the runtime would have to provide.
+            var other => throw new NotSupportedException($"methods of {other}"),
+        },
         var kind => throw new NotSupportedException($"member references whose parent is a {kind}"),
     };
 

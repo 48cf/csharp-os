@@ -86,7 +86,9 @@ try
             var symbols = exports.ToDictionary(e => e.Method, e => e.Symbol);
             var lines = reachability.Methods.Select(m => (
                 Method: m.Method.ToString() + (m.Method.HasBody ? "" : " (no body)"),
-                Why: m.ReachedFrom is { } from ? $"from {from.OwningType}.{from.Name}" : $"root, exported as {symbols[m.Method]}")).ToList();
+                Why: m.ReachedFrom is { } from
+                    ? $"from {from.OwningType}.{from.Name}{(from.Instantiation.IsEmpty ? "" : $"<{string.Join(", ", from.Instantiation)}>")}"
+                    : $"root, exported as {symbols[m.Method]}")).ToList();
             int width = lines.Count == 0 ? 0 : lines.Max(l => l.Method.Length);
             foreach (var (method, why) in lines)
                 Console.WriteLine($"{method.PadRight(width)}  {why}");
