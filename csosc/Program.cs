@@ -1,9 +1,13 @@
 using Csosc;
+using Csosc.CodeGen;
 using Csosc.Compilation;
+using Csosc.LLVM;
 using Csosc.TypeSystem;
 
 const string Usage = """
-    usage: csosc dump <assembly.dll>...    print each assembly's types, fields, methods and IL
+    usage: csosc compile [--target <triple>] -o <output.ll> <assembly.dll>...
+                                           compile to LLVM IR (the target defaults to x86_64-unknown-none-elf)
+           csosc dump <assembly.dll>...    print each assembly's types, fields, methods and IL
            csosc roots <assembly.dll>...   list the [UnmanagedCallersOnly] methods and their symbols
            csosc reachable <assembly.dll>...
                                            list the methods reachable from them, and what reached each
@@ -20,6 +24,37 @@ try
 {
     switch (args[0])
     {
+        case "compile":
+        {
+            string? output = null;
+            string triple = "x86_64-unknown-none-elf";
+            var inputs = new List<string>();
+            for (int i = 1; i < args.Length; i++)
+            {
+                switch (args[i])
+                {
+                    case "-o" when i + 1 < args.Length: output = args[++i]; break;
+                    case "--target" when i + 1 < args.Length: triple = args[++i]; break;
+                    case var option when option.StartsWith('-'):
+                        Console.Error.Write(Usage);
+                        return 2;
+                    default: inputs.Add(args[i]); break;
+                }
+            }
+            if (output == null || inputs.Count == 0)
+            {
+                Console.Error.Write(Usage);
+                return 2;
+            }
+
+            using var context = new TypeSystemContext(inputs);
+            var module = Compiler.Compile(context, Target.FromTriple(triple));
+            module.SourceFileName = Path.GetFileName(inputs[0]);
+            using (var writer = new StreamWriter(output))
+                ModuleWriter.Write(module, writer);
+            return 0;
+        }
+
         case "dump":
             foreach (string path in paths)
             {

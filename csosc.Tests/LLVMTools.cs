@@ -22,6 +22,14 @@ internal static class LLVMTools
         return exitCode;
     }
 
+    /// <summary>Runs the IR's main with lli, which must die from a trap (SIGILL or SIGTRAP), as code does where .NET would throw.</summary>
+    public static void InterpretExpectingTrap(string ir)
+    {
+        var (exitCode, _, stderr) = Run("lli", [], ir);
+        // Killed by a signal: 128 + SIGILL (4) or SIGTRAP (5).
+        Assert.True(exitCode is 132 or 133, $"lli exited with {exitCode} instead of trapping:\n{stderr}\n{ir}");
+    }
+
     private static (int ExitCode, string Stdout, string Stderr) Run(string tool, string[] arguments, string stdin)
     {
         var info = new ProcessStartInfo(tool)

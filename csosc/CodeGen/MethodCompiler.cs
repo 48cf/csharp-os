@@ -1,0 +1,751 @@
+using System.Numerics;
+using System.Reflection.Emit;
+using System.Reflection.Metadata.Ecma335;
+using Csosc.IL;
+using Csosc.LLVM;
+using ILInstruction = Csosc.IL.Instruction;
+using MethodDesc = Csosc.TypeSystem.MethodDesc;
+using TypeDesc = Csosc.TypeSystem.TypeDesc;
+
+namespace Csosc.CodeGen;
+
+/// <summary>
+/// Compiles one method's IL into its LLVM function.
+/// </summary>
+/// <remarks>
+/// IL's arguments and locals become stack slots (allocas) in the entry block; LLVM's mem2reg
+/// pass turns them into registers. The evaluation stack is tracked at compile time, as LLVM
+/// values. Where IL jumps with values still on the stack (c ? a : b leaves one at the join),
+/// they pass through spill slots, one per stack depth and type, which mem2reg cleans up too.
+///
+/// Where .NET would throw (division by zero, int.MinValue / -1), the code traps for now.
+/// </remarks>
+internal sealed class MethodCompiler
+{
+    private readonly CodeGenerator _generator;
+    private readonly TypeLowering _types;
+    private readonly MethodDesc _method;
+    private readonly Function _function;
+    private readonly IRBuilder _builder = new();
+    private readonly List<ILInstruction> _il = [];
+    private readonly Dictionary<int, int> _indexByOffset = [];
+    private readonly HashSet<int> _blockStarts = [];
+    private readonly Dictionary<int, ILBlock> _blocks = [];
+    private readonly Queue<ILBlock> _worklist = new();
+    private readonly Dictionary<(int Depth, LLVMType Type), AllocaInstruction> _spillSlots = [];
+    private readonly List<StackValue> _stack = [];
+    private readonly BasicBlock _entry;
+    private TypeDesc[] _argumentTypes = [];
+    private TypeDesc[] _localTypes = [];
+    private AllocaInstruction[] _argumentSlots = [];
+    private AllocaInstruction[] _localSlots = [];
+    private BasicBlock? _trap;
+    // Set by the volatile. and unaligned. prefixes, for the load or store that follows.
+    private bool _volatile;
+    private bool _unaligned;
+
+    public MethodCompiler(CodeGenerator generator, MethodDesc method, Function function)
+    {
+        _generator = generator;
+        _types = generator.Types;
+        _method = method;
+        _function = function;
+        _entry = function.AppendBlock("entry");
+    }
+
+    private readonly record struct StackValue(Value Value, StackKind Kind);
+
+    /// <summary>A basic block of IL, and the types on the stack when control enters it.</summary>
+    private sealed class ILBlock(int offset, BasicBlock block)
+    {
+        public int Offset { get; } = offset;
+        public BasicBlock Block { get; } = block;
+        public List<(StackKind Kind, LLVMType Type)>? EntryStack { get; set; }
+    }
+
+    public void Compile()
+    {
+        var body = _method.GetBody();
+        if (body.ExceptionRegions.Length > 0)
+            throw new NotSupportedException($"exception handling (try, catch, finally, using, lock; in {_method})");
+
+        _argumentTypes = [.. _method.ArgumentTypes];
+        _localTypes = [.. _method.GetLocalTypes()];
+        _argumentSlots = new AllocaInstruction[_argumentTypes.Length];
+        for (int i = 0; i < _argumentTypes.Length; i++)
+        {
+            var slot = _argumentSlots[i] = EntryAlloca(_types.Storage(_argumentTypes[i]), $"arg{i}");
+            _entry.Append(new StoreInstruction(_function.Arguments[i], slot));
+        }
+        _localSlots = new AllocaInstruction[_localTypes.Length];
+        for (int i = 0; i < _localTypes.Length; i++)
+        {
+            var type = _types.Storage(_localTypes[i]);
+            var slot = _localSlots[i] = EntryAlloca(type, $"loc{i}");
+            if (body.LocalVariablesInitialized)
+                _entry.Append(new StoreInstruction(new ConstantZero(type), slot));
+        }
+
+        _il.AddRange(ILDecoder.Decode(body));
+        for (int i = 0; i < _il.Count; i++)
+            _indexByOffset[_il[i].Offset] = i;
+        FindBlockStarts();
+
+        var first = Block(0);
+        first.EntryStack = [];
+        _worklist.Enqueue(first);
+        while (_worklist.TryDequeue(out var block))
+            Translate(block);
+
+        // The entry block gets allocas until everything is translated, so it's terminated last.
+        _entry.Append(new BranchInstruction(first.Block));
+    }
+
+    private AllocaInstruction EntryAlloca(LLVMType type, string name)
+    {
+        var slot = new AllocaInstruction(type) { Name = name };
+        _entry.Append(slot);
+        return slot;
+    }
+
+    /// <summary>Blocks start at offset 0, at every branch target, and after every instruction that ends one.</summary>
+    private void FindBlockStarts()
+    {
+        _blockStarts.Add(0);
+        for (int i = 0; i < _il.Count; i++)
+        {
+            var instruction = _il[i];
+            switch (instruction.Operand)
+            {
+                case int target when instruction.OpCode.OperandType is OperandType.InlineBrTarget or OperandType.ShortInlineBrTarget:
+                    _blockStarts.Add(target);
+                    break;
+                case int[] targets:
+                    _blockStarts.UnionWith(targets);
+                    break;
+            }
+            if (EndsBlock(instruction.OpCode) && i + 1 < _il.Count)
+                _blockStarts.Add(_il[i + 1].Offset);
+        }
+    }
+
+    private static bool EndsBlock(OpCode op) =>
+        op.FlowControl is FlowControl.Branch or FlowControl.Cond_Branch or FlowControl.Return or FlowControl.Throw
+        || op == OpCodes.Jmp;
+
+    private ILBlock Block(int offset)
+    {
+        if (!_blocks.TryGetValue(offset, out var block))
+        {
+            if (!_indexByOffset.ContainsKey(offset))
+                throw new BadImageFormatException($"{_method} branches to IL_{offset:x4}, which isn't the start of an instruction");
+            _blocks[offset] = block = new ILBlock(offset, _function.AppendBlock($"IL_{offset:x4}"));
+        }
+        return block;
+    }
+
+    private void Translate(ILBlock block)
+    {
+        _builder.PositionAtEnd(block.Block);
+        _stack.Clear();
+        for (int depth = 0; depth < block.EntryStack!.Count; depth++)
+        {
+            var (kind, type) = block.EntryStack[depth];
+            _stack.Add(new StackValue(_builder.Load(type, SpillSlot(depth, type)), kind));
+        }
+
+        for (int index = _indexByOffset[block.Offset]; ; index++)
+        {
+            int next = index + 1 < _il.Count ? _il[index + 1].Offset : -1;
+            if (TranslateInstruction(_il[index], next))
+                return;
+            if (next < 0)
+                throw new BadImageFormatException($"{_method}'s IL runs off its end");
+            if (_blockStarts.Contains(next))
+            {
+                _builder.Br(Successor(next));
+                return;
+            }
+        }
+    }
+
+    /// <summary>
+    /// The block at offset, as a target of a jump from the current one: the stack's current
+    /// values are stored to the spill slots it loads them from.
+    /// </summary>
+    private BasicBlock Successor(int offset)
+    {
+        var block = Block(offset);
+        var state = _stack.Select(v => (v.Kind, v.Value.Type)).ToList();
+        if (block.EntryStack == null)
+        {
+            block.EntryStack = state;
+            _worklist.Enqueue(block);
+        }
+        else if (!block.EntryStack.SequenceEqual(state))
+        {
+            throw new NotSupportedException($"IL_{offset:x4} in {_method} is reached with different types on the stack");
+        }
+        for (int depth = 0; depth < _stack.Count; depth++)
+            _builder.Store(_stack[depth].Value, SpillSlot(depth, _stack[depth].Value.Type));
+        return block.Block;
+    }
+
+    private AllocaInstruction SpillSlot(int depth, LLVMType type)
+    {
+        if (!_spillSlots.TryGetValue((depth, type), out var slot))
+            _spillSlots[(depth, type)] = slot = EntryAlloca(type, $"stack{depth}");
+        return slot;
+    }
+
+    /// <summary>Translates one instruction; returns whether it ended the block.</summary>
+    private bool TranslateInstruction(ILInstruction instruction, int next)
+    {
+        var op = instruction.OpCode;
+        object? operand = instruction.Operand;
+        switch (op.Name)
+        {
+            case "nop":
+                break;
+            case "volatile.":
+                _volatile = true;
+                break;
+            case "unaligned.":
+                _unaligned = true;
+                break;
+            case "tail." or "readonly.":
+                break;
+            case "break":
+                _builder.Call(_generator.GetIntrinsic("llvm.debugtrap", new FunctionType(LLVMType.Void, [])), []);
+                break;
+
+            // Arguments and locals
+            case "ldarg.0" or "ldarg.1" or "ldarg.2" or "ldarg.3":
+                LoadArgument(op.Name[^1] - '0');
+                break;
+            case "ldarg.s" or "ldarg":
+                LoadArgument((int)operand!);
+                break;
+            case "ldarga.s" or "ldarga":
+                Push(_argumentSlots[(int)operand!], StackKind.Ref);
+                break;
+            case "starg.s" or "starg":
+                StoreSlot(_argumentSlots[(int)operand!], _argumentTypes[(int)operand!]);
+                break;
+            case "ldloc.0" or "ldloc.1" or "ldloc.2" or "ldloc.3":
+                LoadLocal(op.Name[^1] - '0');
+                break;
+            case "ldloc.s" or "ldloc":
+                LoadLocal((int)operand!);
+                break;
+            case "ldloca.s" or "ldloca":
+                Push(_localSlots[(int)operand!], StackKind.Ref);
+                break;
+            case "stloc.0" or "stloc.1" or "stloc.2" or "stloc.3":
+                StoreSlot(_localSlots[op.Name[^1] - '0'], _localTypes[op.Name[^1] - '0']);
+                break;
+            case "stloc.s" or "stloc":
+                StoreSlot(_localSlots[(int)operand!], _localTypes[(int)operand!]);
+                break;
+
+            // Constants
+            case "ldnull":
+                Push(new ConstantNull(LLVMType.Ptr), StackKind.Ref);
+                break;
+            case "ldc.i4.m1":
+                Push(ConstantInt.Get(LLVMType.I32, -1), StackKind.Int32);
+                break;
+            case "ldc.i4.0" or "ldc.i4.1" or "ldc.i4.2" or "ldc.i4.3" or "ldc.i4.4" or "ldc.i4.5" or "ldc.i4.6" or "ldc.i4.7" or "ldc.i4.8":
+                Push(ConstantInt.Get(LLVMType.I32, op.Name[^1] - '0'), StackKind.Int32);
+                break;
+            case "ldc.i4.s" or "ldc.i4":
+                Push(ConstantInt.Get(LLVMType.I32, Convert.ToInt64(operand)), StackKind.Int32);
+                break;
+            case "ldc.i8":
+                Push(ConstantInt.Get(LLVMType.I64, (long)operand!), StackKind.Int64);
+                break;
+            case "ldc.r4":
+                Push(new ConstantFloat(LLVMType.Float, (float)operand!), StackKind.Float);
+                break;
+            case "ldc.r8":
+                Push(new ConstantFloat(LLVMType.Double, (double)operand!), StackKind.Float);
+                break;
+
+            // The stack
+            case "dup":
+                var top = Pop();
+                _stack.Add(top);
+                _stack.Add(top);
+                break;
+            case "pop":
+                Pop();
+                break;
+
+            // Arithmetic
+            case "add": Arithmetic(BinaryOp.Add, BinaryOp.FAdd); break;
+            case "sub": Arithmetic(BinaryOp.Sub, BinaryOp.FSub); break;
+            case "mul": Arithmetic(BinaryOp.Mul, BinaryOp.FMul); break;
+            case "div": Division(BinaryOp.SDiv, BinaryOp.FDiv); break;
+            case "div.un": Division(BinaryOp.UDiv, null); break;
+            case "rem": Division(BinaryOp.SRem, BinaryOp.FRem); break;
+            case "rem.un": Division(BinaryOp.URem, null); break;
+            case "and": Arithmetic(BinaryOp.And, null); break;
+            case "or": Arithmetic(BinaryOp.Or, null); break;
+            case "xor": Arithmetic(BinaryOp.Xor, null); break;
+            case "shl": Shift(BinaryOp.Shl); break;
+            case "shr": Shift(BinaryOp.AShr); break;
+            case "shr.un": Shift(BinaryOp.LShr); break;
+            case "neg":
+            {
+                var value = Pop();
+                if (value.Kind == StackKind.Float)
+                    Push(_builder.Binary(BinaryOp.FSub, new ConstantFloat((FloatingPointType)value.Value.Type, -0.0), value.Value), StackKind.Float);
+                else
+                    Push(_builder.Binary(BinaryOp.Sub, ConstantInt.Get(IntegerOf(value), 0), IntegerValue(value)), IntegerKind(value));
+                break;
+            }
+            case "not":
+            {
+                var value = Pop();
+                Push(_builder.Binary(BinaryOp.Xor, IntegerValue(value), ConstantInt.Get(IntegerOf(value), -1)), IntegerKind(value));
+                break;
+            }
+
+            // Conversions
+            case "conv.i1": ConvertToInteger(8, signed: true, StackKind.Int32); break;
+            case "conv.u1": ConvertToInteger(8, signed: false, StackKind.Int32); break;
+            case "conv.i2": ConvertToInteger(16, signed: true, StackKind.Int32); break;
+            case "conv.u2": ConvertToInteger(16, signed: false, StackKind.Int32); break;
+            case "conv.i4": ConvertToInteger(32, signed: true, StackKind.Int32); break;
+            case "conv.u4": ConvertToInteger(32, signed: false, StackKind.Int32); break;
+            case "conv.i8": ConvertToInteger(64, signed: true, StackKind.Int64); break;
+            case "conv.u8": ConvertToInteger(64, signed: false, StackKind.Int64); break;
+            case "conv.i": ConvertToInteger(_types.NativeInt.Bits, signed: true, StackKind.NativeInt); break;
+            case "conv.u": ConvertToInteger(_types.NativeInt.Bits, signed: false, StackKind.NativeInt); break;
+            case "conv.r4": ConvertToFloat(LLVMType.Float, unsigned: false); break;
+            case "conv.r8": ConvertToFloat(LLVMType.Double, unsigned: false); break;
+            case "conv.r.un": ConvertToFloat(LLVMType.Double, unsigned: true); break;
+
+            // Comparisons
+            case "ceq": CompareToInt("eq", unordered: false); break;
+            case "cgt": CompareToInt("gt", unordered: false); break;
+            case "cgt.un": CompareToInt("gt", unordered: true); break;
+            case "clt": CompareToInt("lt", unordered: false); break;
+            case "clt.un": CompareToInt("lt", unordered: true); break;
+
+            // Control flow
+            case "br" or "br.s":
+                _builder.Br(Successor((int)operand!));
+                return true;
+            case "brtrue" or "brtrue.s" or "brfalse" or "brfalse.s":
+            {
+                var value = Pop();
+                Value isTrue = value.Kind == StackKind.Ref
+                    ? _builder.ICmp(IntPredicate.Ne, value.Value, new ConstantNull(LLVMType.Ptr))
+                    : _builder.ICmp(IntPredicate.Ne, IntegerValue(value), ConstantInt.Get(IntegerOf(value), 0));
+                var target = Successor((int)operand!);
+                var fallThrough = Successor(next);
+                if (op.Name.StartsWith("brtrue", StringComparison.Ordinal))
+                    _builder.CondBr(isTrue, target, fallThrough);
+                else
+                    _builder.CondBr(isTrue, fallThrough, target);
+                return true;
+            }
+            case "beq" or "beq.s": return CompareAndBranch("eq", false, (int)operand!, next);
+            case "bne.un" or "bne.un.s": return CompareAndBranch("ne", true, (int)operand!, next);
+            case "bge" or "bge.s": return CompareAndBranch("ge", false, (int)operand!, next);
+            case "bge.un" or "bge.un.s": return CompareAndBranch("ge", true, (int)operand!, next);
+            case "bgt" or "bgt.s": return CompareAndBranch("gt", false, (int)operand!, next);
+            case "bgt.un" or "bgt.un.s": return CompareAndBranch("gt", true, (int)operand!, next);
+            case "ble" or "ble.s": return CompareAndBranch("le", false, (int)operand!, next);
+            case "ble.un" or "ble.un.s": return CompareAndBranch("le", true, (int)operand!, next);
+            case "blt" or "blt.s": return CompareAndBranch("lt", false, (int)operand!, next);
+            case "blt.un" or "blt.un.s": return CompareAndBranch("lt", true, (int)operand!, next);
+            case "switch":
+            {
+                var value = Coerce(Pop(), LLVMType.I32);
+                var targets = (int[])operand!;
+                var instruction32 = _builder.Switch(value, Successor(next));
+                for (int i = 0; i < targets.Length; i++)
+                    instruction32.AddCase(ConstantInt.Get(LLVMType.I32, i), Successor(targets[i]));
+                return true;
+            }
+            case "ret":
+            {
+                var returnType = _types.Storage(_method.Signature.ReturnType);
+                if (returnType is VoidType)
+                    _builder.RetVoid();
+                else
+                    _builder.Ret(Coerce(Pop(), returnType));
+                return true;
+            }
+
+            // Calls
+            case "call" or "callvirt":
+                // The scanner already rejected callvirt to anything overridable, so it's a direct call.
+                // TODO: callvirt also checks `this` for null, which needs exceptions to report.
+                Call(_method.Module.ResolveMethod(MetadataTokens.EntityHandle((int)operand!)));
+                break;
+            case "ldftn":
+                Push(_generator.GetFunction(_method.Module.ResolveMethod(MetadataTokens.EntityHandle((int)operand!))), StackKind.Ref);
+                break;
+
+            // Memory through pointers
+            case "ldind.i1": LoadIndirect(LLVMType.I8, Extension.Sign, StackKind.Int32); break;
+            case "ldind.u1": LoadIndirect(LLVMType.I8, Extension.Zero, StackKind.Int32); break;
+            case "ldind.i2": LoadIndirect(LLVMType.I16, Extension.Sign, StackKind.Int32); break;
+            case "ldind.u2": LoadIndirect(LLVMType.I16, Extension.Zero, StackKind.Int32); break;
+            case "ldind.i4" or "ldind.u4": LoadIndirect(LLVMType.I32, Extension.None, StackKind.Int32); break;
+            case "ldind.i8": LoadIndirect(LLVMType.I64, Extension.None, StackKind.Int64); break;
+            case "ldind.i": LoadIndirect(_types.NativeInt, Extension.None, StackKind.NativeInt); break;
+            case "ldind.r4": LoadIndirect(LLVMType.Float, Extension.None, StackKind.Float); break;
+            case "ldind.r8": LoadIndirect(LLVMType.Double, Extension.None, StackKind.Float); break;
+            case "ldind.ref": LoadIndirect(LLVMType.Ptr, Extension.None, StackKind.Ref); break;
+            case "stind.i1": StoreIndirect(LLVMType.I8); break;
+            case "stind.i2": StoreIndirect(LLVMType.I16); break;
+            case "stind.i4": StoreIndirect(LLVMType.I32); break;
+            case "stind.i8": StoreIndirect(LLVMType.I64); break;
+            case "stind.i": StoreIndirect(_types.NativeInt); break;
+            case "stind.r4": StoreIndirect(LLVMType.Float); break;
+            case "stind.r8": StoreIndirect(LLVMType.Double); break;
+            case "stind.ref": StoreIndirect(LLVMType.Ptr); break;
+
+            case "newobj":
+                throw new NotSupportedException($"creating objects (newobj, in {_method})");
+            case "ldfld" or "ldflda" or "stfld":
+                throw new NotSupportedException($"instance fields ({op.Name}, in {_method})");
+            case "ldsfld" or "ldsflda" or "stsfld":
+                throw new NotSupportedException($"static fields ({op.Name}, in {_method})");
+            case "leave" or "leave.s" or "endfinally" or "throw" or "rethrow":
+                throw new NotSupportedException($"exceptions ({op.Name}, in {_method})");
+            default:
+                throw new NotSupportedException($"the {op.Name} instruction (in {_method})");
+        }
+        return false;
+    }
+
+    private void Push(Value value, StackKind kind) => _stack.Add(new StackValue(value, kind));
+
+    private StackValue Pop()
+    {
+        if (_stack.Count == 0)
+            throw new BadImageFormatException($"{_method} pops from an empty stack");
+        var value = _stack[^1];
+        _stack.RemoveAt(_stack.Count - 1);
+        return value;
+    }
+
+    private void LoadArgument(int index) => LoadSlot(_argumentSlots[index], _argumentTypes[index]);
+
+    private void LoadLocal(int index) => LoadSlot(_localSlots[index], _localTypes[index]);
+
+    private void LoadSlot(AllocaInstruction slot, TypeDesc type) =>
+        _stack.Add(ToStack(_builder.Load(_types.Storage(type), slot), type));
+
+    private void StoreSlot(AllocaInstruction slot, TypeDesc type) =>
+        _builder.Store(Coerce(Pop(), _types.Storage(type)), slot);
+
+    /// <summary>A value of the type, as it is on the stack: narrower integers widened to 32 bits.</summary>
+    private StackValue ToStack(Value value, TypeDesc type)
+    {
+        if (value.Type is IntegerType { Bits: < 32 })
+            value = _builder.Cast(_types.Extension(type) == Extension.Sign ? CastOp.SExt : CastOp.ZExt, value, LLVMType.I32);
+        return new StackValue(value, _types.Kind(type));
+    }
+
+    /// <summary>
+    /// A stack value as the given LLVM type: integers truncated or sign-extended (as IL does
+    /// when storing an int32 into a native int location), between pointers and integers, and
+    /// between float and double.
+    /// </summary>
+    private Value Coerce(StackValue stackValue, LLVMType target)
+    {
+        var value = stackValue.Value;
+        switch (value.Type, target)
+        {
+            case var (from, to) when from.Equals(to):
+                return value;
+            case (IntegerType from, IntegerType to):
+                return _builder.Cast(from.Bits > to.Bits ? CastOp.Trunc : CastOp.SExt, value, to);
+            case (IntegerType, PointerType):
+                return _builder.Cast(CastOp.IntToPtr, Coerce(stackValue, _types.NativeInt), target);
+            case (PointerType, IntegerType):
+                return Coerce(new StackValue(_builder.Cast(CastOp.PtrToInt, value, _types.NativeInt), StackKind.NativeInt), target);
+            case (FloatingPointType from, FloatingPointType to):
+                return _builder.Cast(from.Bits < to.Bits ? CastOp.FPExt : CastOp.FPTrunc, value, to);
+            default:
+                throw new NotSupportedException($"using a {stackValue.Kind} ({value.Type}) as a {target} (in {_method})");
+        }
+    }
+
+    /// <summary>An integer stack value; a Ref is converted to a native int.</summary>
+    private Value IntegerValue(StackValue value) => value.Kind switch
+    {
+        StackKind.Int32 or StackKind.Int64 or StackKind.NativeInt => value.Value,
+        StackKind.Ref => Coerce(value, _types.NativeInt),
+        _ => throw new NotSupportedException($"integer operations on a {value.Kind} (in {_method})"),
+    };
+
+    private IntegerType IntegerOf(StackValue value) => (IntegerType)IntegerValue(value).Type;
+
+    private static StackKind IntegerKind(StackValue value) => value.Kind == StackKind.Ref ? StackKind.NativeInt : value.Kind;
+
+    /// <summary>Two integer operands brought to a common type: native int if either is one (or a Ref), else the wider.</summary>
+    private (Value Left, Value Right, StackKind Kind) Unify(StackValue left, StackValue right)
+    {
+        var kinds = new[] { IntegerKind(left), IntegerKind(right) };
+        var kind = kinds.Contains(StackKind.NativeInt) ? StackKind.NativeInt : kinds.Contains(StackKind.Int64) ? StackKind.Int64 : StackKind.Int32;
+        var type = _types.StackType(kind);
+        return (Coerce(new StackValue(IntegerValue(left), kind), type), Coerce(new StackValue(IntegerValue(right), kind), type), kind);
+    }
+
+    /// <summary>Two float operands brought to a common type: double if either is one.</summary>
+    private (Value Left, Value Right) UnifyFloats(StackValue left, StackValue right)
+    {
+        if (left.Kind != StackKind.Float || right.Kind != StackKind.Float)
+            throw new BadImageFormatException($"{_method} mixes a float with a {(left.Kind == StackKind.Float ? right.Kind : left.Kind)}");
+        LLVMType type = left.Value.Type.Equals(LLVMType.Double) || right.Value.Type.Equals(LLVMType.Double) ? LLVMType.Double : LLVMType.Float;
+        return (Coerce(left, type), Coerce(right, type));
+    }
+
+    private void Arithmetic(BinaryOp integerOp, BinaryOp? floatOp)
+    {
+        var right = Pop();
+        var left = Pop();
+        if (left.Kind == StackKind.Float || right.Kind == StackKind.Float)
+        {
+            var (l, r) = UnifyFloats(left, right);
+            Push(_builder.Binary(floatOp ?? throw new BadImageFormatException($"{integerOp} of floats in {_method}"), l, r), StackKind.Float);
+            return;
+        }
+
+        // Pointer arithmetic: a pointer plus or minus an integer is a pointer, the difference of two pointers an integer.
+        if (integerOp is BinaryOp.Add or BinaryOp.Sub && (left.Kind == StackKind.Ref || right.Kind == StackKind.Ref)
+            && !(left.Kind == StackKind.Ref && right.Kind == StackKind.Ref && integerOp == BinaryOp.Add))
+        {
+            if (left.Kind == StackKind.Ref && right.Kind == StackKind.Ref)
+            {
+                var (l, r, kind) = Unify(left, right);
+                Push(_builder.Binary(BinaryOp.Sub, l, r), kind);
+                return;
+            }
+            bool pointerOnLeft = left.Kind == StackKind.Ref;
+            var (pointer, offset) = pointerOnLeft ? (left, right) : (right, left);
+            if (integerOp == BinaryOp.Sub && !pointerOnLeft)
+                throw new BadImageFormatException($"{_method} subtracts a pointer from an integer");
+            Value bytes = Coerce(new StackValue(IntegerValue(offset), IntegerKind(offset)), _types.NativeInt);
+            if (integerOp == BinaryOp.Sub)
+                bytes = _builder.Binary(BinaryOp.Sub, ConstantInt.Get(_types.NativeInt, 0), bytes);
+            Push(_builder.GetElementPtr(LLVMType.I8, pointer.Value, [bytes]), StackKind.Ref);
+            return;
+        }
+
+        var (a, b, resultKind) = Unify(left, right);
+        Push(_builder.Binary(integerOp, a, b), resultKind);
+    }
+
+    /// <summary>div, rem and their unsigned forms, trapping where .NET would throw.</summary>
+    private void Division(BinaryOp integerOp, BinaryOp? floatOp)
+    {
+        var right = Pop();
+        var left = Pop();
+        if (left.Kind == StackKind.Float || right.Kind == StackKind.Float)
+        {
+            var (l, r) = UnifyFloats(left, right);
+            Push(_builder.Binary(floatOp ?? throw new BadImageFormatException($"{integerOp} of floats in {_method}"), l, r), StackKind.Float);
+            return;
+        }
+
+        var (a, b, kind) = Unify(left, right);
+        var type = (IntegerType)a.Type;
+        // DivideByZeroException
+        if (b is not ConstantInt { Value.IsZero: false })
+            TrapIf(_builder.ICmp(IntPredicate.Eq, b, ConstantInt.Get(type, 0)));
+        // OverflowException: MinValue / -1 doesn't fit (and rem would overflow computing it)
+        bool signed = integerOp is BinaryOp.SDiv or BinaryOp.SRem;
+        if (signed && !(b is ConstantInt divisor && divisor.Value != -1))
+        {
+            var isMin = _builder.ICmp(IntPredicate.Eq, a, ConstantInt.Get(type, BigInteger.MinusOne << (type.Bits - 1)));
+            var isMinusOne = _builder.ICmp(IntPredicate.Eq, b, ConstantInt.Get(type, -1));
+            TrapIf(_builder.Binary(BinaryOp.And, isMin, isMinusOne));
+        }
+        Push(_builder.Binary(integerOp, a, b), kind);
+    }
+
+    /// <summary>
+    /// shl, shr and shr.un. The amount is masked to the operand's width, as .NET does; LLVM's
+    /// result for wider shifts would be poison.
+    /// </summary>
+    private void Shift(BinaryOp op)
+    {
+        var amount = Pop();
+        var value = Pop();
+        var type = IntegerOf(value);
+        var bits = _builder.Binary(BinaryOp.And,
+            Coerce(new StackValue(IntegerValue(amount), IntegerKind(amount)), type), ConstantInt.Get(type, type.Bits - 1));
+        Push(_builder.Binary(op, IntegerValue(value), bits), IntegerKind(value));
+    }
+
+    /// <summary>
+    /// conv.i1 to conv.u: integers truncate or extend; floats convert saturating (NaN is 0), as
+    /// .NET does since .NET 9. Results narrower than 32 bits are widened back for the stack.
+    /// </summary>
+    private void ConvertToInteger(int bits, bool signed, StackKind resultKind)
+    {
+        var value = Pop();
+        var type = IntegerType.Get(bits);
+        Value result;
+        if (value.Kind == StackKind.Float)
+        {
+            var source = (FloatingPointType)value.Value.Type;
+            string name = $"llvm.fpto{(signed ? "si" : "ui")}.sat.i{bits}.f{source.Bits}";
+            result = _builder.Call(_generator.GetIntrinsic(name, new FunctionType(type, [source])), [value.Value]);
+        }
+        else
+        {
+            var integer = IntegerValue(value);
+            int from = ((IntegerType)integer.Type).Bits;
+            result = from == bits ? integer
+                : from > bits ? _builder.Cast(CastOp.Trunc, integer, type)
+                : _builder.Cast(signed ? CastOp.SExt : CastOp.ZExt, integer, type);
+        }
+        if (bits < 32)
+            result = _builder.Cast(signed ? CastOp.SExt : CastOp.ZExt, result, LLVMType.I32);
+        Push(result, resultKind);
+    }
+
+    private void ConvertToFloat(FloatingPointType type, bool unsigned)
+    {
+        var value = Pop();
+        if (value.Kind == StackKind.Float)
+            Push(unsigned ? value.Value : Coerce(value, type), StackKind.Float);
+        else
+            Push(_builder.Cast(unsigned ? CastOp.UIToFP : CastOp.SIToFP, IntegerValue(value), type), StackKind.Float);
+    }
+
+    /// <summary>
+    /// Compares the top two values. For integers, `unordered` means unsigned; for floats, that
+    /// the comparison is true when either is NaN (ECMA-335's .un forms).
+    /// </summary>
+    private Value Compare(string comparison, bool unordered)
+    {
+        var right = Pop();
+        var left = Pop();
+        if (left.Kind == StackKind.Float || right.Kind == StackKind.Float)
+        {
+            var (l, r) = UnifyFloats(left, right);
+            var predicate = (comparison, unordered) switch
+            {
+                ("eq", _) => FloatPredicate.Oeq,
+                ("ne", _) => FloatPredicate.Une,
+                ("gt", false) => FloatPredicate.Ogt,
+                ("gt", true) => FloatPredicate.Ugt,
+                ("ge", false) => FloatPredicate.Oge,
+                ("ge", true) => FloatPredicate.Uge,
+                ("lt", false) => FloatPredicate.Olt,
+                ("lt", true) => FloatPredicate.Ult,
+                ("le", false) => FloatPredicate.Ole,
+                _ => FloatPredicate.Ule,
+            };
+            return _builder.FCmp(predicate, l, r);
+        }
+
+        var intPredicate = (comparison, unordered) switch
+        {
+            ("eq", _) => IntPredicate.Eq,
+            ("ne", _) => IntPredicate.Ne,
+            ("gt", false) => IntPredicate.Sgt,
+            ("gt", true) => IntPredicate.Ugt,
+            ("ge", false) => IntPredicate.Sge,
+            ("ge", true) => IntPredicate.Uge,
+            ("lt", false) => IntPredicate.Slt,
+            ("lt", true) => IntPredicate.Ult,
+            ("le", false) => IntPredicate.Sle,
+            _ => IntPredicate.Ule,
+        };
+        if (left.Kind == StackKind.Ref && right.Kind == StackKind.Ref)
+            return _builder.ICmp(intPredicate, left.Value, right.Value);
+        var (a, b, _) = Unify(left, right);
+        return _builder.ICmp(intPredicate, a, b);
+    }
+
+    private void CompareToInt(string comparison, bool unordered) =>
+        Push(_builder.Cast(CastOp.ZExt, Compare(comparison, unordered), LLVMType.I32), StackKind.Int32);
+
+    private bool CompareAndBranch(string comparison, bool unordered, int target, int next)
+    {
+        var condition = Compare(comparison, unordered);
+        _builder.CondBr(condition, Successor(target), Successor(next));
+        return true;
+    }
+
+    private void Call(MethodDesc target)
+    {
+        var argumentTypes = target.ArgumentTypes;
+        var arguments = new Value[argumentTypes.Length];
+        for (int i = arguments.Length - 1; i >= 0; i--)
+            arguments[i] = Coerce(Pop(), _types.Storage(argumentTypes[i]));
+        var call = _builder.Call(_generator.GetFunction(target), [.. arguments]);
+        if (call.Type is not VoidType)
+            _stack.Add(ToStack(call, target.Signature.ReturnType));
+    }
+
+    private Value Address(StackValue address) => address.Kind switch
+    {
+        StackKind.Ref => address.Value,
+        StackKind.NativeInt or StackKind.Int32 or StackKind.Int64 => Coerce(address, LLVMType.Ptr),
+        _ => throw new BadImageFormatException($"{_method} uses a {address.Kind} as an address"),
+    };
+
+    private int? TakeAlignment()
+    {
+        bool unaligned = _unaligned;
+        _unaligned = false;
+        return unaligned ? 1 : null;
+    }
+
+    private bool TakeVolatile()
+    {
+        bool isVolatile = _volatile;
+        _volatile = false;
+        return isVolatile;
+    }
+
+    private void LoadIndirect(LLVMType type, Extension extension, StackKind kind)
+    {
+        var address = Address(Pop());
+        Value value = _builder.Load(type, address, TakeAlignment(), TakeVolatile());
+        if (type is IntegerType { Bits: < 32 })
+            value = _builder.Cast(extension == Extension.Sign ? CastOp.SExt : CastOp.ZExt, value, LLVMType.I32);
+        Push(value, kind);
+    }
+
+    private void StoreIndirect(LLVMType type)
+    {
+        var value = Pop();
+        var address = Address(Pop());
+        _builder.Store(Coerce(value, type), address, TakeAlignment(), TakeVolatile());
+    }
+
+    /// <summary>Continues in a new block when the condition is false; traps when it's true.</summary>
+    private void TrapIf(Value condition)
+    {
+        var continuation = _function.AppendBlock();
+        _builder.CondBr(condition, TrapBlock(), continuation);
+        _builder.PositionAtEnd(continuation);
+    }
+
+    private BasicBlock TrapBlock()
+    {
+        if (_trap == null)
+        {
+            var current = _builder.Block!;
+            _trap = _function.AppendBlock("trap");
+            _builder.PositionAtEnd(_trap);
+            _builder.Call(_generator.GetIntrinsic("llvm.trap", new FunctionType(LLVMType.Void, [])), []);
+            _builder.Unreachable();
+            _builder.PositionAtEnd(current);
+        }
+        return _trap;
+    }
+}

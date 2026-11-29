@@ -1,0 +1,229 @@
+using System.Runtime.InteropServices;
+using Csosc.CodeGen;
+using Csosc.Compilation;
+using Csosc.LLVM;
+using Csosc.TypeSystem;
+
+namespace Csosc.Tests.CodeGen;
+
+/// <summary>
+/// Compiles C# programs end to end and runs them with lli. Each program exports its entry as
+/// main; the test checks its return value (lli's exit code, so 0 to 255).
+/// </summary>
+public class CodeGenTests
+{
+    private const string Prelude = """
+        using System.Runtime.InteropServices;
+
+        static unsafe partial class Program
+        {
+            [UnmanagedCallersOnly(EntryPoint = "main")]
+            static int Main() => Run();
+        }
+
+        """;
+
+    [Fact]
+    public void ReturnsAConstant() => AssertReturns(42, "static int Run() => 42;");
+
+    [Fact]
+    public void IntegerArithmetic() => AssertReturns(7 * 6 + 100 / 7 - 100 % 7 + (0x5A & 0x0F | 0x30 ^ 0x10), """
+        static int Run() => Calc(7, 6, 100);
+        static int Calc(int a, int b, int c) => a * b + c / a - c % a + (0x5A & 0x0F | 0x30 ^ 0x10);
+        """);
+
+    [Fact]
+    public void LoopsAndLocals() => AssertReturns(55, """
+        static int Run()
+        {
+            int sum = 0;
+            for (int i = 1; i <= 10; i++)
+                sum += i;
+            return sum;
+        }
+        """);
+
+    [Fact]
+    public void Recursion() => AssertReturns(55, """
+        static int Run() => Fibonacci(10);
+        static int Fibonacci(int n) => n < 2 ? n : Fibonacci(n - 1) + Fibonacci(n - 2);
+        """);
+
+    [Fact]
+    public void LongArithmetic() => AssertReturns(32 + 1, """
+        static int Run()
+        {
+            long x = 1L << Forty();
+            ulong big = ulong.MaxValue;
+            return (int)(x >> 35) + (int)(big >> 63);
+        }
+        static int Forty() => 40;
+        """);
+
+    [Fact]
+    public void UnsignedComparisonAndDivision() => AssertReturns(1 + 7, """
+        static int Run()
+        {
+            uint a = Max();
+            int greater = a > 5u ? 1 : 0;   // unsigned compare: 0xFFFFFFFF is large, not -1
+            return greater + (int)((a / 2u) >> 28);
+        }
+        static uint Max() => 0xFFFFFFFF;
+        """);
+
+    [Fact]
+    public void SmallIntegersWrapAndExtend() => AssertReturns(4 + 1 + 1, """
+        static int Run()
+        {
+            byte b = Byte();
+            b += 10;                        // wraps to 4
+            sbyte s = SByte();              // -1 must stay negative when widened
+            short sh = (short)Big();        // 65535 truncates to -1
+            return b + (s < 0 ? 1 : 0) + (sh == -1 ? 1 : 0);
+        }
+        static byte Byte() => 250;
+        static sbyte SByte() => -1;
+        static int Big() => 65535;
+        """);
+
+    [Fact]
+    public void BoolsAndChars() => AssertReturns('A' + 1 + 1, """
+        static int Run()
+        {
+            char c = Letter();
+            bool yes = IsUpper(c);
+            return c + 1 + (yes ? 1 : 0);
+        }
+        static char Letter() => 'A';
+        static bool IsUpper(char c) => c >= 'A' && c <= 'Z';
+        """);
+
+    [Fact]
+    public void Switch() => AssertReturns(10 + 20 + 30 + 99, """
+        static int Run() => Pick(0) + Pick(1) + Pick(2) + Pick(7);
+        static int Pick(int n)
+        {
+            switch (n)
+            {
+                case 0: return 10;
+                case 1: return 20;
+                case 2: return 30;
+                default: return 99;
+            }
+        }
+        """);
+
+    [Fact]
+    public void ValuesLeftOnTheStackAcrossBranches() => AssertReturns(3 + 40, """
+        static int Run() => Add(Choose(true), Choose(false));
+        static int Choose(bool which) => which ? 3 : 40;   // the join point receives a value on the stack
+        static int Add(int a, int b) => a + b;
+        """);
+
+    [Fact]
+    public void FloatingPoint() => AssertReturns(10 + 3 + 1, """
+        static int Run()
+        {
+            double d = Half(5);
+            float f = (float)d;
+            return (int)(d * 4) + (int)(f + 0.75f) + (d > 2.0 ? 1 : 0);
+        }
+        static double Half(int n) => n / 2.0;
+        """);
+
+    [Fact]
+    public void FloatToIntConversionsSaturate() => AssertReturns(1 + 1 + 1, """
+        static int Run()
+        {
+            double nan = Zero() / Zero();
+            double huge = 1e20 * One();
+            return ((int)nan == 0 ? 1 : 0) + ((int)huge == int.MaxValue ? 1 : 0) + ((int)-huge == int.MinValue ? 1 : 0);
+        }
+        static double Zero() => 0.0;
+        static double One() => 1.0;
+        """);
+
+    [Fact]
+    public void PointersAndRefs() => AssertReturns(7 + 7 + 11, """
+        static int Run()
+        {
+            int x = 5;
+            int* p = &x;
+            *p = 7;                         // stores through a pointer to a local
+
+            long bytes = 0x0102030405060708;
+            byte* b = (byte*)&bytes;
+            int second = b[1];              // pointer arithmetic: 7, little-endian
+
+            int counter = 10;
+            Increment(ref counter);
+            return x + second + counter;
+        }
+        static void Increment(ref int value) => value++;
+        """);
+
+    [Fact]
+    public void ShiftAmountsAreMaskedLikeDotNet() => AssertReturns(2 + 1, """
+        static int Run() => (1 << Amount(33)) + (int)(1L << Amount(64));   // 33 & 31 = 1; 64 & 63 = 0
+        static int Amount(int n) => n;
+        """);
+
+    [Fact]
+    public void DivisionByZeroTraps() => AssertTraps("""
+        static int Run() => Divide(1, Zero());
+        static int Divide(int a, int b) => a / b;
+        static int Zero() => 0;
+        """);
+
+    [Fact]
+    public void DividingMinValueByMinusOneTraps() => AssertTraps("""
+        static int Run() => Divide(int.MinValue, MinusOne());
+        static int Divide(int a, int b) => a / b;
+        static int MinusOne() => -1;
+        """);
+
+    [Fact]
+    public void UnsupportedFeaturesSaySo()
+    {
+        var error = Assert.Throws<NotSupportedException>(() => CompileToIR("""
+            static int s_value;
+            static int Run() => s_value;
+            """));
+        Assert.Contains("static fields", error.Message);
+    }
+
+    [Fact]
+    public void SmallIntegerExportsAreExtendedForTheCABI()
+    {
+        string ir = CompileToIR("""
+            static int Run() => 0;
+
+            [UnmanagedCallersOnly(EntryPoint = "narrow")]
+            static byte Narrow(sbyte a, ushort b) => (byte)(a + b);
+            """);
+        Assert.Contains("define zeroext i8 @narrow(i8 signext %0, i16 zeroext %1)", ir);
+    }
+
+    private static void AssertReturns(int expected, string program) =>
+        Assert.Equal(expected, LLVMTools.Interpret(CompileToIR(program)));
+
+    private static void AssertTraps(string program) => LLVMTools.InterpretExpectingTrap(CompileToIR(program));
+
+    /// <summary>Compiles the program for the host, so lli can run it, and has LLVM verify the IR.</summary>
+    private static string CompileToIR(string program)
+    {
+        string source = Prelude + "static unsafe partial class Program\n{\n" + program + "\n}\n";
+        using var context = new TypeSystemContext([TestAssemblies.Compile("Program", source), TestAssemblies.CoreLib]);
+        string ir = ModuleWriter.Write(Compiler.Compile(context, Target.FromTriple(HostTriple)));
+        LLVMTools.Verify(ir);
+        return ir;
+    }
+
+    private static string HostTriple => RuntimeInformation.OSArchitecture switch
+    {
+        System.Runtime.InteropServices.Architecture.X64 => "x86_64-pc-linux-gnu",
+        System.Runtime.InteropServices.Architecture.Arm64 => "aarch64-unknown-linux-gnu",
+        System.Runtime.InteropServices.Architecture.RiscV64 => "riscv64-unknown-linux-gnu",
+        var other => throw new PlatformNotSupportedException($"no csosc target for a {other} host"),
+    };
+}

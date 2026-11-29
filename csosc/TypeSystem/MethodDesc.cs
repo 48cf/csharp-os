@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using System.Reflection;
 using System.Reflection.Metadata;
 
@@ -39,6 +40,30 @@ internal sealed class MethodDesc
 
     public MethodBodyBlock GetBody() =>
         HasBody ? Module.GetMethodBody(_definition.RelativeVirtualAddress) : throw new InvalidOperationException($"{this} has no body");
+
+    /// <summary>
+    /// The arguments as IL numbers them (ldarg 0, 1, ...): for an instance method, `this` comes
+    /// first, as a ref to the owning type if that's a value type.
+    /// </summary>
+    public ImmutableArray<TypeDesc> ArgumentTypes
+    {
+        get
+        {
+            if (IsStatic)
+                return Signature.ParameterTypes;
+            TypeDesc self = OwningType.IsValueType ? Module.Context.GetByRefType(OwningType) : OwningType;
+            return Signature.ParameterTypes.Insert(0, self);
+        }
+    }
+
+    /// <summary>The types of the method body's locals (ldloc 0, 1, ...).</summary>
+    public ImmutableArray<TypeDesc> GetLocalTypes()
+    {
+        var body = GetBody();
+        return body.LocalSignature.IsNil
+            ? []
+            : Module.Metadata.GetStandaloneSignature(body.LocalSignature).DecodeLocalSignature(Module.SignatureProvider, null);
+    }
 
     /// <summary>The decoded arguments of this method's attribute Namespace.Name, if it has one.</summary>
     public CustomAttributeValue<TypeDesc>? GetCustomAttribute(string ns, string name) =>
