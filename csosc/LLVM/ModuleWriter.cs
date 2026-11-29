@@ -205,6 +205,7 @@ internal sealed class ModuleWriter
         // Hexadecimal is always exact. Floats are spelled as the double with the same value.
         ConstantFloat f => $"0x{BitConverter.DoubleToInt64Bits(((FloatingPointType)f.Type).Bits == 32 ? (float)f.Value : f.Value):X16}",
         ConstantNull => "null",
+        ConstantIntToPtr c => $"inttoptr ({Typed(c.Value)} to {c.Type})",
         ConstantZero => "zeroinitializer",
         Undef => "undef",
         Poison => "poison",

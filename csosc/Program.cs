@@ -82,8 +82,7 @@ try
         case "reachable":
         {
             using var context = new TypeSystemContext(paths);
-            var exports = UnmanagedEntryPoints.Find(context);
-            var reachability = ReachabilityScanner.Scan(context, exports.Select(e => e.Method));
+            var (exports, reachability, _, preinitializer) = Compiler.Analyze(context, Target.FromTriple("x86_64-unknown-none-elf"));
             var symbols = exports.ToDictionary(e => e.Method, e => e.Symbol);
             var lines = reachability.Methods.Select(m => (
                 Method: m.Method.ToString() + (m.Method.HasBody ? "" : " (no body)"),
@@ -93,6 +92,12 @@ try
                 Console.WriteLine($"{method.PadRight(width)}  {why}");
             if (reachability.ConstructedTypes.Count > 0)
                 Console.WriteLine($"\nconstructed types: {string.Join(", ", reachability.ConstructedTypes)}");
+            var withConstructors = reachability.StaticsUsed.Where(t => t.StaticConstructor != null).ToList();
+            var atCompileTime = withConstructors.Where(preinitializer.IsPreinitialized).ToList();
+            if (atCompileTime.Count > 0)
+                Console.WriteLine($"\nstatic constructors run at compile time: {string.Join(", ", atCompileTime)}");
+            foreach (var type in withConstructors.Except(atCompileTime))
+                Console.WriteLine($"static constructor of {type} runs at run time: {preinitializer.GetFailure(type)}");
             return 0;
         }
 

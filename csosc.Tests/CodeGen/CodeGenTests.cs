@@ -239,6 +239,118 @@ public class CodeGenTests
         """);
 
     [Fact]
+    public void SimpleStaticConstructorsRunAtCompileTime()
+    {
+        string ir = CompileToIR("""
+            static int s_answer = 40 + Two();
+            static int Two() => 2;
+            static int Run() => s_answer;
+            """);
+        Assert.Contains("@Program.s_answer = internal global i32 42", ir);
+        Assert.DoesNotContain("<run cctor>", ir);
+        Assert.DoesNotContain("Program..cctor", ir);
+        Assert.Equal(42, LLVMTools.Interpret(ir));
+    }
+
+    [Fact]
+    public void LoopsCallsAndStructsRunAtCompileTime()
+    {
+        string ir = CompileToIR("""
+            struct Point
+            {
+                public int X, Y;
+                public Point(int x, int y) { X = x; Y = y; }
+            }
+
+            static readonly Point s_origin = new Point(3, 4);
+            static readonly int s_sum = SumTo(10);
+            static readonly double s_half = 0.5 * Two();
+
+            static int SumTo(int n)
+            {
+                int sum = 0;
+                for (int i = 1; i <= n; i++)
+                    sum += i;
+                return sum;
+            }
+            static int Two() => 2;
+
+            static int Run() => s_origin.X * 10 + s_origin.Y + s_sum + (int)s_half;
+            """);
+        Assert.Contains("@Program.s_origin = internal global [8 x i8] c\"\\03\\00\\00\\00\\04\\00\\00\\00\"", ir);
+        Assert.Contains("@Program.s_sum = internal global i32 55", ir);
+        Assert.DoesNotContain("<run cctor>", ir);
+        Assert.Equal(34 + 55 + 1, LLVMTools.Interpret(ir));
+    }
+
+    [Fact]
+    public void PointerConstantsRunAtCompileTime()
+    {
+        string ir = CompileToIR("""
+            static byte* s_vga = (byte*)0xB8000;
+            static int Run() => (int)((nuint)s_vga >> 12);
+            """);
+        Assert.Contains("inttoptr (i64 753664 to ptr)", ir);
+        Assert.Equal(0xB8, LLVMTools.Interpret(ir));
+    }
+
+    [Fact]
+    public void ReadonlyStaticsOfPreinitializedTypesCanBeRead()
+    {
+        string ir = CompileToIR("""
+            static class B { public static readonly int Y = 10; }
+            static class A { public static readonly int X = B.Y * 2; }
+            static int Run() => A.X;
+            """);
+        Assert.DoesNotContain("<run cctor>", ir);
+        Assert.Equal(20, LLVMTools.Interpret(ir));
+    }
+
+    [Fact]
+    public void ReadingAnotherTypesChangeableStaticKeepsTheConstructorAtRunTime()
+    {
+        // Run at compile time, Late.Value would be 1; it must see s_counter as it is at first use.
+        string ir = CompileToIR("""
+            public static int s_counter;
+            static class Late { public static int Value = Program.s_counter + 1; }
+            static int Run()
+            {
+                s_counter = 5;
+                return Late.Value;
+            }
+            """);
+        Assert.Contains("<run cctor>", ir);
+        Assert.Equal(6, LLVMTools.Interpret(ir));
+    }
+
+    [Fact]
+    public void StaticConstructorsThatWouldThrowRunAtRunTime() => AssertTraps("""
+        static class Bad
+        {
+            public static int Value = One() / Zero();
+            static int One() => 1;
+            static int Zero() => 0;
+        }
+        static int Run() => Bad.Value;
+        """);
+
+    [Fact]
+    public void StaticConstructorsThatRunTooLongRunAtRunTime()
+    {
+        string ir = CompileToIR("""
+            static class Forever
+            {
+                public static int X = Loop();
+                static int Loop() { while (true) { } }
+            }
+            static int Run() => Zero() == 1 ? Forever.X : 3;
+            static int Zero() => 0;
+            """);
+        Assert.Contains("<run cctor>", ir);
+        Assert.Equal(3, LLVMTools.Interpret(ir));
+    }
+
+    [Fact]
     public void StructsAreValues() => AssertReturns(30 + 21 + 20 + 30, """
         struct Point
         {

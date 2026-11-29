@@ -1,3 +1,5 @@
+using System.Buffers.Binary;
+using System.Numerics;
 using Csosc.Compilation;
 using Csosc.LLVM;
 using FieldDesc = Csosc.TypeSystem.FieldDesc;
@@ -15,11 +17,14 @@ internal sealed class CodeGenerator
     private readonly Dictionary<FieldDesc, GlobalVariable> _staticFields = [];
     private readonly Dictionary<MetadataType, Function> _staticConstructorChecks = [];
 
-    private CodeGenerator(TypeSystemContext context, Target target)
+    private readonly Preinitializer _preinitializer;
+
+    private CodeGenerator(TypeSystemContext context, Target target, TypeLowering types, Preinitializer preinitializer)
     {
         Context = context;
         Target = target;
-        Types = new TypeLowering(context, target);
+        Types = types;
+        _preinitializer = preinitializer;
         Module = new Module { TargetTriple = target.Triple, DataLayout = target.DataLayout };
     }
 
@@ -28,10 +33,11 @@ internal sealed class CodeGenerator
     public TypeLowering Types { get; }
     public Module Module { get; }
 
-    public static Module Generate(TypeSystemContext context, Target target, IReadOnlyList<ExportedMethod> exports, Reachability reachability)
+    public static Module Generate(TypeSystemContext context, Target target, Analysis analysis)
     {
-        var generator = new CodeGenerator(context, target);
-        var symbols = exports.ToDictionary(e => e.Method, e => e.Symbol);
+        var generator = new CodeGenerator(context, target, analysis.Types, analysis.Preinitializer);
+        var reachability = analysis.Reachability;
+        var symbols = analysis.Exports.ToDictionary(e => e.Method, e => e.Symbol);
         // Declare every function first, so calls can refer to functions not compiled yet.
         foreach (var reached in reachability.Methods)
             generator.Declare(reached.Method, symbols.GetValueOrDefault(reached.Method));
@@ -70,9 +76,7 @@ internal sealed class CodeGenerator
         global = Module.AddGlobalVariable($"{field.OwningType}.{field.Name}", type);
         global.Linkage = Linkage.Internal;
         global.Alignment = Types.AlignmentOf(field.FieldType);
-        global.Initializer = field.RelativeVirtualAddress == 0
-            ? new ConstantZero(type)
-            : InitialData(field, type);
+        global.Initializer = FromBytes(_preinitializer.InitialValue(field), type);
         return _staticFields[field] = global;
     }
 
@@ -84,7 +88,7 @@ internal sealed class CodeGenerator
     /// <remarks>TODO: not thread-safe; .NET runs a static constructor once even with several threads racing to it.</remarks>
     public Function? GetStaticConstructorCheck(MetadataType type)
     {
-        if (type.StaticConstructor is not { } constructor)
+        if (type.StaticConstructor is not { } constructor || _preinitializer.IsPreinitialized(type))
             return null;
         if (_staticConstructorChecks.TryGetValue(type, out var check))
             return check;
@@ -111,15 +115,19 @@ internal sealed class CodeGenerator
         return _staticConstructorChecks[type] = check;
     }
 
-    /// <summary>A field's initial value from its data in the assembly: Roslyn puts constant array contents there.</summary>
-    private Constant InitialData(FieldDesc field, LLVMType type)
+    /// <summary>A constant of the LLVM type with the given (little-endian) bytes.</summary>
+    private Constant FromBytes(byte[] bytes, LLVMType type)
     {
-        byte[] bytes = field.Module.GetData(field.RelativeVirtualAddress, Types.SizeOf(field.FieldType));
+        if (bytes.All(b => b == 0))
+            return new ConstantZero(type);
         return type switch
         {
             ArrayType => new ConstantBytes([.. bytes]),
-            IntegerType integer => ConstantInt.Get(integer, new System.Numerics.BigInteger(bytes, isUnsigned: true, isBigEndian: false)),
-            _ => throw new NotSupportedException($"initial data for a {field.FieldType} field ({field})"),
+            IntegerType integer => ConstantInt.Get(integer, new BigInteger(bytes, isUnsigned: true, isBigEndian: false)),
+            FloatingPointType { Bits: 32 } single => new ConstantFloat(single, BinaryPrimitives.ReadSingleLittleEndian(bytes)),
+            FloatingPointType @double => new ConstantFloat(@double, BinaryPrimitives.ReadDoubleLittleEndian(bytes)),
+            PointerType pointer => new ConstantIntToPtr(ConstantInt.Get(Types.NativeInt, BinaryPrimitives.ReadInt64LittleEndian(bytes)), pointer),
+            _ => throw new InvalidOperationException($"no constant of type {type} from bytes"),
         };
     }
 

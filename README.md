@@ -11,7 +11,9 @@ An operating system written in C#, compiled ahead of time to native code through
   - `Compilation/`: finds the `[UnmanagedCallersOnly]` methods compilation starts from, and
     everything reachable from them (only reachable code gets compiled)
   - `CodeGen/`: compiles the reachable methods' IL to LLVM IR (`MethodCompiler`), and maps .NET
-    types to LLVM ones (`TypeLowering`); `Target` is the triple and data layout
+    types to LLVM ones (`TypeLowering`); `Target` is the triple and data layout. `Preinitializer`
+    runs static constructors at compile time where nothing could tell, so their results are the
+    statics' initial values; `csosc reachable` says which ones it couldn't run, and why
   - `IL/`: decodes IL into instructions
   - `LLVM/`: a typed model of LLVM IR (types, constants, globals, functions, blocks,
     instructions) that code generation builds, and `ModuleWriter`, the one place that writes it

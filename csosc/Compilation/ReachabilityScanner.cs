@@ -18,6 +18,8 @@ internal sealed class Reachability
     public required IReadOnlyCollection<FieldDesc> Fields { get; init; }
     /// <summary>Types the IL names directly: newarr, box, castclass, sizeof, ldtoken, ...</summary>
     public required IReadOnlyCollection<TypeDesc> Types { get; init; }
+    /// <summary>Types whose static fields, static methods or constructors are used.</summary>
+    public required IReadOnlyCollection<MetadataType> StaticsUsed { get; init; }
 }
 
 /// <summary>
@@ -35,11 +37,21 @@ internal sealed class ReachabilityScanner
     private readonly HashSet<FieldDesc> _fields = [];
     private readonly HashSet<TypeDesc> _types = [];
 
-    private ReachabilityScanner(TypeSystemContext context) => _runtime = new RuntimeMethods(context);
+    private readonly Func<MetadataType, bool> _isPreinitialized;
 
-    public static Reachability Scan(TypeSystemContext context, IEnumerable<MethodDesc> roots)
+    private ReachabilityScanner(TypeSystemContext context, Func<MetadataType, bool> isPreinitialized)
     {
-        var scanner = new ReachabilityScanner(context);
+        _runtime = new RuntimeMethods(context);
+        _isPreinitialized = isPreinitialized;
+    }
+
+    /// <summary>
+    /// Scans from the roots. isPreinitialized tells which types' static constructors run at
+    /// compile time, so aren't reachable (by default, none).
+    /// </summary>
+    public static Reachability Scan(TypeSystemContext context, IEnumerable<MethodDesc> roots, Func<MetadataType, bool>? isPreinitialized = null)
+    {
+        var scanner = new ReachabilityScanner(context, isPreinitialized ?? (_ => false));
         foreach (var root in roots)
             scanner.Reach(root, from: null);
         while (scanner._queue.TryDequeue(out var method))
@@ -50,6 +62,7 @@ internal sealed class ReachabilityScanner
             ConstructedTypes = scanner._constructedTypes,
             Fields = scanner._fields,
             Types = scanner._types,
+            StaticsUsed = scanner._staticsUsed,
         };
     }
 
@@ -65,10 +78,10 @@ internal sealed class ReachabilityScanner
         _queue.Enqueue(method);
     }
 
-    /// <summary>The type's static members are in use, so its static constructor may run.</summary>
+    /// <summary>The type's static members are in use, so its static constructor may run (unless it ran at compile time).</summary>
     private void UseStatics(MetadataType type, MethodDesc from)
     {
-        if (_staticsUsed.Add(type) && type.StaticConstructor is { } constructor)
+        if (_staticsUsed.Add(type) && type.StaticConstructor is { } constructor && !_isPreinitialized(type))
             Reach(constructor, from);
     }
 

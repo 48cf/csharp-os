@@ -65,6 +65,12 @@ internal sealed class ConstantFloat : Constant
 /// <summary>null, of a pointer type.</summary>
 internal sealed class ConstantNull(PointerType type) : Constant(type);
 
+/// <summary>inttoptr (iN value to ptr): a constant address, such as a memory-mapped device's.</summary>
+internal sealed class ConstantIntToPtr(ConstantInt value, PointerType type) : Constant(type)
+{
+    public ConstantInt Value { get; } = value;
+}
+
 /// <summary>zeroinitializer: all zero bits, of any type.</summary>
 internal sealed class ConstantZero(LLVMType type) : Constant(type);
 
