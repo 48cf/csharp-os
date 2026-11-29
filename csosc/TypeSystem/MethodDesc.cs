@@ -9,6 +9,7 @@ internal sealed class MethodDesc
 {
     private readonly MethodDefinition _definition;
     private MethodSignature<TypeDesc>? _signature;
+    private bool? _isIntrinsic;
 
     public MethodDesc(MetadataType owningType, MethodDefinitionHandle handle)
     {
@@ -36,6 +37,9 @@ internal sealed class MethodDesc
     /// <summary>A virtual method that starts a new vtable slot rather than overriding a base class's (C#'s virtual, abstract and new virtual).</summary>
     public bool IsNewSlot => (Attributes & MethodAttributes.VtableLayoutMask) == MethodAttributes.NewSlot;
     public bool IsGenericDefinition => _definition.GetGenericParameters().Count > 0;
+
+    /// <summary>[Intrinsic]: csosc implements the method itself, rather than compiling its IL.</summary>
+    public bool IsIntrinsic => _isIntrinsic ??= GetCustomAttribute("System.Runtime.CompilerServices", "IntrinsicAttribute") != null;
 
     /// <summary>False for abstract methods and for ones implemented outside IL (internalcall, pinvoke).</summary>
     public bool HasBody => _definition.RelativeVirtualAddress != 0;

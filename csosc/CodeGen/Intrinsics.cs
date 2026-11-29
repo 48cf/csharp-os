@@ -1,0 +1,110 @@
+using Csosc.LLVM;
+using Csosc.TypeSystem;
+using LLVMType = Csosc.LLVM.LLVMType;
+
+namespace Csosc.CodeGen;
+
+/// <summary>The [Intrinsic] methods csosc knows, and what they compile to.</summary>
+internal static class Intrinsics
+{
+    /// <summary>An instruction as LLVM inline assembly (AT&amp;T syntax; $0, $1, ... are the operands).</summary>
+    public sealed record Assembly(string Asm, string Constraints, Architecture Architecture);
+
+    /// <summary>Csos.Hardware.Arch.IsX86_64 and the like: their value on the architecture, or null for any other method.</summary>
+    public static bool? ArchitectureConstant(MethodDesc method, Architecture architecture)
+    {
+        if (!method.IsIntrinsic || method.OwningType.ToString() != "Csos.Hardware.Arch")
+            return null;
+        return method.Name switch
+        {
+            "get_IsX86_64" => architecture == Architecture.X86_64,
+            "get_IsAArch64" => architecture == Architecture.AArch64,
+            "get_IsRiscV64" => architecture == Architecture.RiscV64,
+            _ => null,
+        };
+    }
+
+    /// <summary>The instruction an intrinsic is, by its type and name (Csos.Hardware.X64.Port.In8, ...).</summary>
+    public static Assembly? AssemblyFor(MethodDesc method) => $"{method.OwningType}.{method.Name}" switch
+    {
+        // Constraints list outputs, then inputs in the method's parameter order (Out8(port, value):
+        // $0 is the port). ~{memory}: the compiler mustn't move memory accesses across them
+        // (memory-mapped and port I/O are often ordered with respect to each other).
+        "Csos.Hardware.X64.Port.In8" => X64("inb $1, $0", "={al},{dx},~{memory}"),
+        "Csos.Hardware.X64.Port.In16" => X64("inw $1, $0", "={ax},{dx},~{memory}"),
+        "Csos.Hardware.X64.Port.In32" => X64("inl $1, $0", "={eax},{dx},~{memory}"),
+        "Csos.Hardware.X64.Port.Out8" => X64("outb $1, $0", "{dx},{al},~{memory}"),
+        "Csos.Hardware.X64.Port.Out16" => X64("outw $1, $0", "{dx},{ax},~{memory}"),
+        "Csos.Hardware.X64.Port.Out32" => X64("outl $1, $0", "{dx},{eax},~{memory}"),
+        "Csos.Hardware.X64.Cpu.Halt" => X64("hlt", "~{memory}"),
+        "Csos.Hardware.X64.Cpu.DisableInterrupts" => X64("cli", "~{memory}"),
+        "Csos.Hardware.X64.Cpu.EnableInterrupts" => X64("sti", "~{memory}"),
+        "Csos.Hardware.X64.Cpu.Pause" => X64("pause", ""),
+        "Csos.Hardware.X64.Cpu.ReadCr0" => X64("mov %cr0, $0", "=r,~{memory}"),
+        "Csos.Hardware.X64.Cpu.ReadCr2" => X64("mov %cr2, $0", "=r,~{memory}"),
+        "Csos.Hardware.X64.Cpu.ReadCr3" => X64("mov %cr3, $0", "=r,~{memory}"),
+        "Csos.Hardware.X64.Cpu.ReadCr4" => X64("mov %cr4, $0", "=r,~{memory}"),
+        "Csos.Hardware.X64.Cpu.WriteCr0" => X64("mov $0, %cr0", "r,~{memory}"),
+        "Csos.Hardware.X64.Cpu.WriteCr3" => X64("mov $0, %cr3", "r,~{memory}"),
+        "Csos.Hardware.X64.Cpu.WriteCr4" => X64("mov $0, %cr4", "r,~{memory}"),
+        _ => null,
+    };
+
+    private static Assembly X64(string asm, string constraints) => new(asm, constraints, Architecture.X86_64);
+}
+
+internal sealed partial class MethodCompiler
+{
+    /// <summary>Emits a call to an intrinsic as the code it stands for.</summary>
+    private void CallIntrinsic(MethodDesc target)
+    {
+        if (Intrinsics.ArchitectureConstant(target, _generator.Target.Architecture) is { } value)
+        {
+            Push(ConstantInt.Get(LLVMType.I32, value ? 1 : 0), StackKind.Int32);
+            return;
+        }
+        if (target.OwningType.ToString() == "System.Threading.Volatile")
+        {
+            CallVolatile(target);
+            return;
+        }
+        if (Intrinsics.AssemblyFor(target) is not { } assembly)
+            throw new CompilationException($"{target} is marked [Intrinsic], but csosc doesn't know it");
+        if (assembly.Architecture != _generator.Target.Architecture)
+            throw new CompilationException(
+                $"{_method} uses {target}, which is {assembly.Architecture} only, compiling for {_generator.Target.Architecture} " +
+                "(check Csos.Hardware.Arch first: the branch not taken isn't compiled)");
+
+        var argumentTypes = target.ArgumentTypes;
+        var arguments = new Value[argumentTypes.Length];
+        for (int i = arguments.Length - 1; i >= 0; i--)
+            arguments[i] = Coerce(Pop(), _types.Storage(argumentTypes[i]));
+        var returnType = target.Signature.ReturnType;
+        var type = new FunctionType(_types.Storage(returnType), [.. arguments.Select(a => a.Type)]);
+        var call = _builder.Call(type, new InlineAsm(type, assembly.Asm, assembly.Constraints, hasSideEffects: true), [.. arguments]);
+        if (call.Type is not VoidType)
+            _stack.Add(ToStack(call, returnType));
+    }
+
+    /// <summary>Volatile.Read(ref x) and Volatile.Write(ref x, value): a volatile load or store.</summary>
+    private void CallVolatile(MethodDesc target)
+    {
+        var parameters = target.Signature.ParameterTypes;
+        if (target.Name == "Read" && parameters.Length == 1)
+        {
+            var type = target.Signature.ReturnType;
+            var address = Address(Pop());
+            _stack.Add(ToStack(_builder.Load(_types.Storage(type), address, isVolatile: true), type));
+        }
+        else if (target.Name == "Write" && parameters.Length == 2)
+        {
+            var value = Pop();
+            var address = Address(Pop());
+            _builder.Store(Coerce(value, _types.Storage(parameters[1])), address, isVolatile: true);
+        }
+        else
+        {
+            throw new CompilationException($"{target} is marked [Intrinsic], but csosc doesn't know it");
+        }
+    }
+}

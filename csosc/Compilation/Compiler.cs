@@ -15,7 +15,7 @@ internal static class Compiler
         var types = new TypeLowering(context, target);
         var preinitializer = new Preinitializer(context, types);
         var exports = UnmanagedEntryPoints.Find(context);
-        var reachability = ReachabilityScanner.Scan(context, exports.Select(e => e.Method), preinitializer.IsPreinitialized);
+        var reachability = ReachabilityScanner.Scan(context, exports.Select(e => e.Method), preinitializer.IsPreinitialized, target.Architecture);
         return new Analysis(exports, reachability, types, preinitializer);
     }
 

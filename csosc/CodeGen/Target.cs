@@ -19,6 +19,9 @@ internal sealed class Target
     public Architecture Architecture { get; }
     /// <summary>What clang uses for the architecture; LLVM rejects a module whose layout doesn't match its target.</summary>
     public string DataLayout { get; }
+    /// <summary>No operating system underneath (the triple's OS is none): code for a kernel.</summary>
+    public bool IsFreestanding => Triple.Split('-') is [_, _, "none", ..] or [_, "none", ..];
+
     /// <summary>The width of pointers and native ints (nint, nuint).</summary>
     public int PointerBits => 64;
 

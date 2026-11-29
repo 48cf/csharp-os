@@ -107,6 +107,7 @@ internal sealed class CodeGenerator
 
         check = Module.AddFunction($"{type}.<run cctor>", new FunctionType(LLVMType.Void, []));
         check.Linkage = Linkage.Internal;
+        AddFunctionAttributes(check);
         var entry = check.AppendBlock("entry");
         var run = check.AppendBlock("run");
         var done = check.AppendBlock("done");
@@ -251,6 +252,7 @@ internal sealed class CodeGenerator
         var function = Module.AddFunction(name, type);
         // Everything is in this one module, so only the exports need to be visible outside it.
         function.Linkage = exportedAs == null ? Linkage.Internal : Linkage.External;
+        AddFunctionAttributes(function);
         int first = 0;
         if (returnsThroughPointer)
         {
@@ -264,6 +266,24 @@ internal sealed class CodeGenerator
         for (int i = 0; i < argumentTypes.Length; i++)
             AddExtension(function.Arguments[first + i].Attributes, argumentTypes[i]);
         _functions[method] = function;
+    }
+
+    /// <summary>
+    /// Attributes every compiled function gets:
+    /// <list type="bullet">
+    /// <item>nounwind: nothing throws yet (TODO: drop it once exceptions unwind).</item>
+    /// <item>"no-builtins": LLVM mustn't turn loops into calls to memcpy and the like, which
+    /// Csos.Runtime implements with loops (as clang's -ffreestanding does).</item>
+    /// <item>noredzone, in an x86-64 kernel: interrupts arrive on the kernel's own stack, so
+    /// nothing may live below the stack pointer.</item>
+    /// </list>
+    /// </summary>
+    private void AddFunctionAttributes(Function function)
+    {
+        function.Attributes.Add("nounwind");
+        function.Attributes.Add("\"no-builtins\"");
+        if (Target.IsFreestanding && Target.Architecture == Architecture.X86_64)
+            function.Attributes.Add("noredzone");
     }
 
     /// <summary>

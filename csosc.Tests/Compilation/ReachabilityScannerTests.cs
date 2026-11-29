@@ -96,7 +96,8 @@ public class ReachabilityScannerTests
         Assert.Equal(
             ["int Program.Main()", "void* Csos.Runtime.Objects.New(Csos.Runtime.TypeInfo*)", "void Point..ctor(int)", "int Point.GetX()",
              "void* Csos.Runtime.Heap.Alloc(nuint)", "void object..ctor()"],
-            reachability.Methods.Select(m => m.Method.ToString()));
+            // Csos.Runtime's memcpy and friends are exported, so roots of their own.
+            reachability.Methods.Where(m => m.Method.OwningType.ToString() != "Csos.Runtime.Memory").Select(m => m.Method.ToString()));
         Assert.Equal(["Point"], reachability.ConstructedTypes.Select(t => t.ToString()));
         Assert.Contains(reachability.Fields, f => f.Name == "_x");
     }

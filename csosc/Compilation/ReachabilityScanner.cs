@@ -1,6 +1,7 @@
 using System.Reflection.Emit;
 using System.Reflection.Metadata;
 using System.Reflection.Metadata.Ecma335;
+using Csosc.CodeGen;
 using Csosc.IL;
 using Csosc.TypeSystem;
 
@@ -40,20 +41,24 @@ internal sealed class ReachabilityScanner
     private readonly HashSet<TypeDesc> _types = [];
 
     private readonly Func<MetadataType, bool> _isPreinitialized;
+    private readonly Architecture? _architecture;
 
-    private ReachabilityScanner(TypeSystemContext context, Func<MetadataType, bool> isPreinitialized)
+    private ReachabilityScanner(TypeSystemContext context, Func<MetadataType, bool> isPreinitialized, Architecture? architecture)
     {
         _runtime = new RuntimeMethods(context);
         _isPreinitialized = isPreinitialized;
+        _architecture = architecture;
     }
 
     /// <summary>
     /// Scans from the roots. isPreinitialized tells which types' static constructors run at
-    /// compile time, so aren't reachable (by default, none).
+    /// compile time, so aren't reachable (by default, none). Given the architecture, branches on
+    /// Arch.IsX86_64 and the like only follow the side taken on it.
     /// </summary>
-    public static Reachability Scan(TypeSystemContext context, IEnumerable<MethodDesc> roots, Func<MetadataType, bool>? isPreinitialized = null)
+    public static Reachability Scan(TypeSystemContext context, IEnumerable<MethodDesc> roots,
+        Func<MetadataType, bool>? isPreinitialized = null, Architecture? architecture = null)
     {
-        var scanner = new ReachabilityScanner(context, isPreinitialized ?? (_ => false));
+        var scanner = new ReachabilityScanner(context, isPreinitialized ?? (_ => false), architecture);
         foreach (var root in roots)
             scanner.Reach(root, from: null);
         while (scanner._queue.TryDequeue(out var method))
@@ -120,14 +125,72 @@ internal sealed class ReachabilityScanner
             Reach(implementation, from);
     }
 
+    /// <summary>Scans the instructions control can reach in the method.</summary>
     private void ScanMethod(MethodDesc method)
     {
         // Abstract methods, and methods implemented outside IL, have nothing to scan.
         if (!method.HasBody)
             return;
 
+        var body = method.GetBody();
+        var il = ILDecoder.Decode(body);
+        var indexByOffset = new Dictionary<int, int>();
+        for (int i = 0; i < il.Count; i++)
+            indexByOffset[il[i].Offset] = i;
+        var branchTargets = new HashSet<int>(il.SelectMany(BranchTargets));
+
+        var pending = new Stack<int>();
+        pending.Push(0);
+        foreach (var region in body.ExceptionRegions)
+        {
+            pending.Push(indexByOffset[region.HandlerOffset]);
+            if (region.Kind == System.Reflection.Metadata.ExceptionRegionKind.Filter)
+                pending.Push(indexByOffset[region.FilterOffset]);
+        }
+        var visited = new HashSet<int>();
+        while (pending.TryPop(out int index))
+        {
+            if (index >= il.Count || !visited.Add(index))
+                continue;
+            ScanInstruction(method, il[index]);
+            foreach (int target in Successors(method, il, index, branchTargets))
+                pending.Push(target == -1 ? index + 1 : indexByOffset[target]);
+        }
+    }
+
+    private static IEnumerable<int> BranchTargets(Instruction instruction) => instruction.Operand switch
+    {
+        int[] targets => targets,
+        int target when instruction.OpCode.OperandType is OperandType.InlineBrTarget or OperandType.ShortInlineBrTarget => [target],
+        _ => [],
+    };
+
+    /// <summary>The offsets control can go to after the instruction; -1 is the next instruction.</summary>
+    private IEnumerable<int> Successors(MethodDesc method, List<Instruction> il, int index, HashSet<int> branchTargets)
+    {
+        var instruction = il[index];
+        var op = instruction.OpCode;
+        if (op.FlowControl is FlowControl.Return or FlowControl.Throw || op == OpCodes.Jmp)
+            return [];
+        if (op.FlowControl == FlowControl.Branch)
+            return BranchTargets(instruction);
+        if (op.FlowControl != FlowControl.Cond_Branch)
+            return [-1];
+
+        // if (Arch.IsX86_64): only the side taken on this architecture. (Only when nothing else
+        // jumps to the branch, which could bring another value.)
+        bool isBrTrue = op == OpCodes.Brtrue || op == OpCodes.Brtrue_S;
+        if ((isBrTrue || op == OpCodes.Brfalse || op == OpCodes.Brfalse_S) && index > 0 && !branchTargets.Contains(instruction.Offset)
+            && _architecture is { } architecture && il[index - 1].OpCode == OpCodes.Call
+            && Intrinsics.ArchitectureConstant(method.Module.ResolveMethod(Token(il[index - 1])), architecture) is { } value)
+            return value == isBrTrue ? BranchTargets(instruction) : [-1];
+
+        return BranchTargets(instruction).Append(-1);
+    }
+
+    private void ScanInstruction(MethodDesc method, Instruction instruction)
+    {
         var module = method.Module;
-        foreach (var instruction in ILDecoder.Decode(method.GetBody()))
         {
             var op = instruction.OpCode;
             switch (op.OperandType)
@@ -146,7 +209,9 @@ internal sealed class ReachabilityScanner
                         CallVirtually(VirtualMethods.SlotDefinition(target), method);
                         break;
                     }
-                    Reach(target, method);
+                    // An intrinsic has no IL: csosc emits it inline wherever it's called.
+                    if (!target.IsIntrinsic)
+                        Reach(target, method);
                     break;
 
                 case OperandType.InlineField:

@@ -26,7 +26,7 @@ namespace Csosc.CodeGen;
 ///
 /// Where .NET would throw (division by zero, int.MinValue / -1), the code traps for now.
 /// </remarks>
-internal sealed class MethodCompiler
+internal sealed partial class MethodCompiler
 {
     private readonly CodeGenerator _generator;
     private readonly TypeLowering _types;
@@ -376,12 +376,19 @@ internal sealed class MethodCompiler
             case "brtrue" or "brtrue.s" or "brfalse" or "brfalse.s":
             {
                 var value = Pop();
+                bool onTrue = op.Name.StartsWith("brtrue", StringComparison.Ordinal);
+                // A constant condition (Arch.IsX86_64): only the side taken is compiled.
+                if (value.Value is ConstantInt constant)
+                {
+                    _builder.Br(Successor(constant.Value.IsZero != onTrue ? (int)operand! : next));
+                    return true;
+                }
                 Value isTrue = value.Kind == StackKind.Ref
                     ? _builder.ICmp(IntPredicate.Ne, value.Value, new ConstantNull(LLVMType.Ptr))
                     : _builder.ICmp(IntPredicate.Ne, IntegerValue(value), ConstantInt.Get(IntegerOf(value), 0));
                 var target = Successor((int)operand!);
                 var fallThrough = Successor(next);
-                if (op.Name.StartsWith("brtrue", StringComparison.Ordinal))
+                if (onTrue)
                     _builder.CondBr(isTrue, target, fallThrough);
                 else
                     _builder.CondBr(isTrue, fallThrough, target);
@@ -427,6 +434,11 @@ internal sealed class MethodCompiler
             {
                 // TODO: callvirt also checks `this` for null, which needs exceptions to report.
                 var target = ResolveMethod(operand);
+                if (target.IsIntrinsic)
+                {
+                    CallIntrinsic(target);
+                    break;
+                }
                 bool dispatch = op.Name == "callvirt" && target.IsVirtual && !target.IsFinal && !target.OwningType.IsSealed;
                 Call(target, null, dispatch);
                 break;

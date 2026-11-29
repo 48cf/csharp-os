@@ -581,6 +581,66 @@ public class CodeGenTests
     }
 
     [Fact]
+    public void ArchitectureChecksCompileOnlyTheSideTaken()
+    {
+        const string program = """
+            static int Run()
+            {
+                if (Csos.Hardware.Arch.IsX86_64)
+                    Csos.Hardware.X64.Port.Out8(0x80, 1);   // x86-64 only: may not be compiled for aarch64
+                if (Csos.Hardware.Arch.IsAArch64)
+                    return AArch64Only();
+                return 0;
+            }
+            static int AArch64Only() => 64;
+            """;
+
+        string x64 = CompileToIRFor("x86_64-pc-linux-gnu", program);
+        Assert.Contains("asm sideeffect \"outb $1, $0\"", x64);
+        Assert.DoesNotContain("AArch64Only", x64);   // not even reached
+
+        string arm = CompileToIRFor("aarch64-unknown-linux-gnu", program);
+        Assert.DoesNotContain("outb", arm);
+        Assert.Contains("AArch64Only", arm);
+    }
+
+    [Fact]
+    public void IntrinsicsForAnotherArchitectureAreAnError()
+    {
+        var error = Assert.Throws<CompilationException>(() => CompileToIRFor("aarch64-unknown-linux-gnu", """
+            static int Run()
+            {
+                Csos.Hardware.X64.Cpu.Halt();
+                return 0;
+            }
+            """));
+        Assert.Contains("X86_64 only", error.Message);
+    }
+
+    [Fact]
+    public void VolatileReadsAndWrites()
+    {
+        string ir = CompileToIR("""
+            static int Run()
+            {
+                int x = 5;
+                System.Threading.Volatile.Write(ref x, 7);
+                return System.Threading.Volatile.Read(ref x);
+            }
+            """);
+        Assert.Contains("store volatile i32 7", ir);
+        Assert.Contains("load volatile i32", ir);
+        Assert.Equal(7, LLVMTools.Interpret(ir));
+    }
+
+    [Fact]
+    public void KernelFunctionsHaveNoRedZone()
+    {
+        string ir = CompileToIRFor("x86_64-unknown-none-elf", "static int Run() => 1;");
+        Assert.Matches(@"define internal i32 @""Program.Run\(\)""\(\) nounwind ""no-builtins"" noredzone", ir);
+    }
+
+    [Fact]
     public void SmallIntegerExportsAreExtendedForTheCABI()
     {
         string ir = CompileToIR("""
@@ -598,12 +658,14 @@ public class CodeGenTests
     private static void AssertTraps(string program) => LLVMTools.InterpretExpectingTrap(CompileToIR(program));
 
     /// <summary>Compiles the program for the host, so lli can run it, and has LLVM verify the IR.</summary>
-    private static string CompileToIR(string program, params string[] references)
+    private static string CompileToIR(string program, params string[] references) => CompileToIRFor(HostTriple, program, references);
+
+    private static string CompileToIRFor(string triple, string program, params string[] references)
     {
         string source = Prelude + "static unsafe partial class Program\n{\n" + program + "\n}\n";
         string[] all = [.. references.Prepend(TestAssemblies.Runtime).Distinct()];
         using var context = new TypeSystemContext([TestAssemblies.Compile("Program", source, all), TestAssemblies.CoreLib, .. all]);
-        string ir = ModuleWriter.Write(Compiler.Compile(context, Target.FromTriple(HostTriple)));
+        string ir = ModuleWriter.Write(Compiler.Compile(context, Target.FromTriple(triple)));
         LLVMTools.Verify(ir);
         return ir;
     }
