@@ -1,0 +1,7 @@
+<Project>
+  <PropertyGroup>
+    <!-- Every project builds into build/ (build/bin/NAME/debug/, build/obj/NAME/...) instead of its own bin/ and obj/. -->
+    <ArtifactsPath>$(MSBuildThisFileDirectory)build</ArtifactsPath>
+    <LangVersion>latest</LangVersion>
+  </PropertyGroup>
+</Project>

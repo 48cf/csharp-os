@@ -1,0 +1,7 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- The runtime: what code compiled by csosc calls into (allocation, later the GC, casts and
+       exception dispatch). Written in C# that must never allocate on the GC heap itself. -->
+  <ItemGroup>
+    <ProjectReference Include="../Csos.CoreLib/Csos.CoreLib.csproj" />
+  </ItemGroup>
+</Project>

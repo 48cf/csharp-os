@@ -1,0 +1,7 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- A library: csosc enters the kernel through its [UnmanagedCallersOnly] methods, not through
+       a .NET entry point. -->
+  <ItemGroup>
+    <ProjectReference Include="../Csos.CoreLib/Csos.CoreLib.csproj" />
+  </ItemGroup>
+</Project>

@@ -1,0 +1,33 @@
+<Project>
+  <Import Project="$([MSBuild]::GetPathOfFileAbove('Directory.Build.props', '$(MSBuildThisFileDirectory)../'))" />
+
+  <!--
+    Everything under src/ runs on csos, not on .NET. Roslyn compiles it to IL against
+    Csos.CoreLib instead of the real framework, and csosc compiles that IL to native code.
+  -->
+  <PropertyGroup>
+    <!-- The SDK needs a target framework, but nothing from it is referenced. -->
+    <TargetFramework>net10.0</TargetFramework>
+    <DisableImplicitFrameworkReferences>true</DisableImplicitFrameworkReferences>
+    <NoStdLib>true</NoStdLib>
+    <NoCompilerStandardLib>true</NoCompilerStandardLib>
+    <!-- Without mscorlib Roslyn can't infer the metadata version to stamp into the assembly. -->
+    <RuntimeMetadataVersion>v4.0.30319</RuntimeMetadataVersion>
+
+    <!-- These generate code that uses framework types Csos.CoreLib doesn't have. -->
+    <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
+    <GenerateTargetFrameworkAttribute>false</GenerateTargetFrameworkAttribute>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <Nullable>disable</Nullable>
+
+    <!-- Not a .NET app: no apphost, runtimeconfig.json or .deps.json. -->
+    <UseAppHost>false</UseAppHost>
+    <GenerateRuntimeConfigurationFiles>false</GenerateRuntimeConfigurationFiles>
+    <GenerateDependencyFile>false</GenerateDependencyFile>
+    <ProduceReferenceAssembly>false</ProduceReferenceAssembly>
+
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <!-- csosc reads this IL, so give it Roslyn's optimized IL in every configuration. -->
+    <Optimize>true</Optimize>
+  </PropertyGroup>
+</Project>

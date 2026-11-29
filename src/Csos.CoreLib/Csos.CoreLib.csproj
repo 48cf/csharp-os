@@ -1,0 +1,4 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- The core library: System.Object, the primitive types, String, Array and the attributes
+       Roslyn needs. It references nothing; every other assembly under src/ references it. -->
+</Project>
