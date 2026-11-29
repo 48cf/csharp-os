@@ -3,5 +3,6 @@
        a .NET entry point. -->
   <ItemGroup>
     <ProjectReference Include="../Csos.CoreLib/Csos.CoreLib.csproj" />
+    <ProjectReference Include="../Csos.Runtime/Csos.Runtime.csproj" />
   </ItemGroup>
 </Project>

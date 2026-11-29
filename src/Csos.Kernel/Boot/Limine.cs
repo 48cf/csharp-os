@@ -1,0 +1,119 @@
+using System.Runtime.InteropServices;
+using System.Threading;
+
+namespace Csos.Kernel.Boot;
+
+/// <summary>
+/// The Limine boot protocol (https://github.com/limine-bootloader/limine-protocol). The kernel
+/// asks the bootloader for things with requests: structs with magic IDs anywhere in its image,
+/// which the bootloader finds by scanning it, and answers by pointing their Response at a
+/// response before entering the kernel.
+/// </summary>
+/// <remarks>
+/// The requests are static fields whose static constructor csosc runs at compile time, so they
+/// are initialized data in the kernel image, as the bootloader needs. The bootloader writes
+/// them behind the compiler's back, so they're only read volatile.
+/// </remarks>
+internal static unsafe class Limine
+{
+    /// <summary>The base revision of the protocol the kernel follows.</summary>
+    public const ulong Revision = 3;
+
+    private static BaseRevisionTag s_baseRevision = new(Revision);
+    private static Request s_framebuffer = new(0x9d5827dcd881dd75, 0xa3148604f6fab11b);
+    private static Request s_hhdm = new(0x48dcf1cb8ad2b852, 0x63984e959a98244b);
+    private static Request s_memoryMap = new(0x67cf3d9d378a806f, 0xe304acdfc50c3c62);
+
+    /// <summary>Whether the bootloader follows the base revision the kernel asked for (it then zeroes the tag's last field).</summary>
+    public static bool BaseRevisionSupported => Volatile.Read(ref s_baseRevision.Revision) == 0;
+
+    public static FramebufferResponse* Framebuffers => (FramebufferResponse*)s_framebuffer.Response;
+
+    /// <summary>The higher half direct map: all physical memory, mapped at Offset.</summary>
+    public static HhdmResponse* Hhdm => (HhdmResponse*)s_hhdm.Response;
+
+    public static MemoryMapResponse* MemoryMap => (MemoryMapResponse*)s_memoryMap.Response;
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct BaseRevisionTag(ulong revision)
+    {
+        public ulong Magic0 = 0xf9562b2d5c95a6c8;
+        public ulong Magic1 = 0x6a7b384944536bdc;
+        public ulong Revision = revision;
+    }
+
+    /// <summary>A request: the common magic, then the request's own ID, its revision, and the bootloader's response.</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    private struct Request(ulong id2, ulong id3)
+    {
+        public ulong Id0 = 0xc7b1dd30df4c8b88;
+        public ulong Id1 = 0x0a82e883a194f07b;
+        public ulong Id2 = id2;
+        public ulong Id3 = id3;
+        public ulong Revision = 0;
+        public volatile void* Response = null;
+    }
+}
+
+[StructLayout(LayoutKind.Sequential)]
+internal unsafe struct FramebufferResponse
+{
+    public ulong Revision;
+    public ulong FramebufferCount;
+    public Framebuffer** Framebuffers;
+}
+
+[StructLayout(LayoutKind.Sequential)]
+internal unsafe struct Framebuffer
+{
+    public void* Address;
+    public ulong Width;
+    public ulong Height;
+    /// <summary>Bytes per row.</summary>
+    public ulong Pitch;
+    /// <summary>Bits per pixel.</summary>
+    public ushort Bpp;
+    public byte MemoryModel;
+    public byte RedMaskSize;
+    public byte RedMaskShift;
+    public byte GreenMaskSize;
+    public byte GreenMaskShift;
+    public byte BlueMaskSize;
+    public byte BlueMaskShift;
+}
+
+[StructLayout(LayoutKind.Sequential)]
+internal struct HhdmResponse
+{
+    public ulong Revision;
+    public ulong Offset;
+}
+
+[StructLayout(LayoutKind.Sequential)]
+internal unsafe struct MemoryMapResponse
+{
+    public ulong Revision;
+    public ulong EntryCount;
+    public MemoryMapEntry** Entries;
+}
+
+[StructLayout(LayoutKind.Sequential)]
+internal struct MemoryMapEntry
+{
+    public ulong Base;
+    public ulong Length;
+    public MemoryType Type;
+}
+
+internal enum MemoryType : ulong
+{
+    Usable = 0,
+    Reserved = 1,
+    AcpiReclaimable = 2,
+    AcpiNvs = 3,
+    BadMemory = 4,
+    BootloaderReclaimable = 5,
+    ExecutableAndModules = 6,
+    Framebuffer = 7,
+    ReservedMapped = 8,
+}

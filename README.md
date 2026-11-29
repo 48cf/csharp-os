@@ -22,14 +22,18 @@ An operating system written in C#, compiled ahead of time to native code through
 - `src/`: everything that runs on csos. It's compiled to IL against `Csos.CoreLib` instead of the
   .NET framework (`src/Directory.Build.props`):
   - `Csos.CoreLib`: the core library (`System.Object`, primitive types, `String`, `Array`, attributes)
-  - `Csos.Runtime`: what compiled code calls into: allocation, and later the GC, casts and exceptions
-  - `Csos.Kernel`: the kernel
+  - `Csos.Runtime`: what compiled code calls into: allocation, type checks, `memcpy` and friends;
+    and `Csos.Hardware`, the CPU's instructions as intrinsics (port I/O, `hlt`, control registers)
+  - `Csos.Kernel`: the kernel: the Limine boot protocol (`Boot/`), drivers (`Drivers/`)
+- `platform/x86_64/`: what isn't C#: the entry stub that turns on SSE (`entry.S`), the linker
+  script and Limine's configuration
+- `tools/boot-test.sh`: boots an image in QEMU without a display and waits for a line on the serial port
 - `csosc.Tests/`: csosc's tests. Test programs are C# compiled in memory against Csos.CoreLib's
   sources; the LLVM tests check csosc's output with LLVM's `opt` and run it with `lli`
 
 ## Pipeline
 
-    src/**/*.cs --Roslyn--> *.dll (IL) --csosc--> LLVM IR --clang/ld.lld--> kernel
+    src/**/*.cs --Roslyn--> *.dll (IL) --csosc--> LLVM IR --clang--> kernel.o --ld.lld--> kernel.elf --Limine--> boots
 
 csosc handles integers, floats, pointers, structs (with `[StructLayout]` and `[FieldOffset]`),
 static fields and static constructors, objects and virtual calls, casts, boxing, string literals,
@@ -47,10 +51,13 @@ methods. Each is exported under its `EntryPoint`, or, without one, under `Namesp
 
 ## Building
 
-Needs the .NET 10 SDK, and LLVM (clang, and `opt` and `lli` for the tests).
+Needs the .NET 10 SDK, LLVM (clang, ld.lld, and `opt` and `lli` for the tests), and xorriso and
+QEMU to boot. The first `make iso` downloads Limine's binary release into `build/limine`.
 
     make        # build csosc and the IL under build/bin/
-    make kernel # compile the kernel to build/kernel.ll and build/kernel.o (TARGET=aarch64-unknown-none-elf, ...)
+    make kernel # compile and link the kernel: build/kernel.ll, build/kernel.elf
+    make run    # boot it in QEMU (the serial port on stdio)
+    make boot-test  # boot it without a display, and check it gets to "csos: boot ok"
     make dump   # print the kernel's, runtime's and core library's IL
     make roots  # list the [UnmanagedCallersOnly] methods and the symbols they're exported as
     make reachable  # list every method csosc would compile, and what reached it
