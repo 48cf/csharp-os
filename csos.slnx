@@ -1,5 +1,6 @@
 <Solution>
   <Project Path="csosc/csosc.csproj" />
+  <Project Path="csosc.Tests/csosc.Tests.csproj" />
   <Folder Name="/src/">
     <Project Path="src/Csos.CoreLib/Csos.CoreLib.csproj" />
     <Project Path="src/Csos.Runtime/Csos.Runtime.csproj" />
