@@ -24,10 +24,17 @@ public unsafe struct TypeInfo
     /// <summary>The number of entries in the vtable that follows this struct.</summary>
     public uint VTableLength;
 
-    private uint _reserved;
+    /// <summary>The number of entries in Interfaces.</summary>
+    public uint InterfaceCount;
 
     /// <summary>For an array type, its element type's TypeInfo (a value type's boxed one); null for arrays of pointers and other types.</summary>
     public TypeInfo* ElementType;
+
+    /// <summary>
+    /// The interfaces the type implements (all of them: its base classes' and base interfaces'
+    /// too), each with the type's methods for it.
+    /// </summary>
+    public InterfaceEntry* Interfaces;
 
     // The vtable follows: VTableLength function pointers, one per virtual method slot. A slot
     // whose method is never called virtually is null.
@@ -50,4 +57,14 @@ public enum TypeInfoFlags : ushort
     IsValueType = 1,
     /// <summary>An array type: its length, then its elements, follow the header.</summary>
     IsArray = 2,
+    /// <summary>An interface: only ever a cast target or an interface map's key, never an object's type.</summary>
+    IsInterface = 4,
+}
+
+/// <summary>An interface a type implements, and the type's methods for it, in the order the interface declares them.</summary>
+[StructLayout(LayoutKind.Sequential)]
+public unsafe struct InterfaceEntry
+{
+    public TypeInfo* Interface;
+    public void** Methods;
 }

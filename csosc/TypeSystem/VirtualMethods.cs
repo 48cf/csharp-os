@@ -51,6 +51,56 @@ internal static class VirtualMethods
         return slots;
     }
 
+    /// <summary>An interface's slots: its instance methods (abstract, or with a default body), in declaration order.</summary>
+    public static IReadOnlyList<MethodDesc> InterfaceSlots(MetadataType interfaceType) =>
+        [.. interfaceType.Methods.Where(m => m.IsVirtual && !m.IsStatic)];
+
+    /// <summary>
+    /// Every interface the type implements: its own, its base classes', and their base interfaces.
+    /// </summary>
+    public static IReadOnlyList<MetadataType> AllInterfaces(MetadataType type)
+    {
+        var all = new List<MetadataType>();
+        void Add(MetadataType interfaceType)
+        {
+            if (all.Contains(interfaceType))
+                return;
+            all.Add(interfaceType);
+            foreach (var baseInterface in interfaceType.Interfaces)
+                Add(baseInterface);
+        }
+        for (var t = type; t != null; t = BaseClass(t))
+        {
+            foreach (var interfaceType in t.Interfaces)
+                Add(interfaceType);
+        }
+        return all;
+    }
+
+    /// <summary>
+    /// The method that implements the interface method for objects of the type: an explicit
+    /// implementation, else a public method with its name and signature (the most derived class
+    /// first), else the interface method's own default body. Null if there's none.
+    /// </summary>
+    public static MethodDesc? FindInterfaceImplementation(MetadataType type, MethodDesc interfaceMethod)
+    {
+        for (var t = type; t != null; t = BaseClass(t))
+        {
+            foreach (var (body, declaration) in t.MethodImplementations)
+            {
+                if (declaration == interfaceMethod)
+                    return body;
+            }
+            foreach (var method in t.Methods)
+            {
+                if (method.IsVirtual && !method.IsStatic && (method.Attributes & System.Reflection.MethodAttributes.MemberAccessMask) == System.Reflection.MethodAttributes.Public
+                    && method.Name == interfaceMethod.Name && SameSignature(method.Signature, interfaceMethod.Signature))
+                    return method;
+            }
+        }
+        return interfaceMethod.HasBody ? interfaceMethod : null;
+    }
+
     /// <summary>Whether the type is the other or derives from it.</summary>
     public static bool DerivesFrom(MetadataType type, MetadataType other)
     {

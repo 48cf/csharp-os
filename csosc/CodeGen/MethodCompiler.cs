@@ -24,7 +24,9 @@ namespace Csosc.CodeGen;
 /// A struct on the stack is a pointer to a temporary copy of it, and struct arguments are
 /// passed as pointers to such copies; LLVM's SROA pass takes small ones apart into registers.
 ///
-/// Where .NET would throw (division by zero, int.MinValue / -1), the code traps for now.
+/// Where .NET would throw (division by zero, int.MinValue / -1, throw itself), the code traps
+/// for now. So nothing is ever caught, and catch blocks are never entered; finally blocks run
+/// when leave exits their try block, after which endfinally goes on to where leave was going.
 /// </remarks>
 internal sealed partial class MethodCompiler
 {
@@ -48,6 +50,7 @@ internal sealed partial class MethodCompiler
     private Value[] _argumentSlots = [];
     private AllocaInstruction[] _localSlots = [];
     private BasicBlock? _trap;
+    private List<FinallyRegion> _finallyRegions = [];
     // Set by the volatile. and unaligned. prefixes, for the load or store that follows.
     private bool _volatile;
     private bool _unaligned;
@@ -64,6 +67,24 @@ internal sealed partial class MethodCompiler
     /// <summary>A value on the evaluation stack. Type is the struct's, for a ValueType.</summary>
     private readonly record struct StackValue(Value Value, StackKind Kind, TypeDesc? Type = null);
 
+    /// <summary>
+    /// A try block with a finally handler. Each way out of the try block (a leave to somewhere,
+    /// through this and maybe other finally blocks) is a continuation; leave stores its number in
+    /// Next, and the handler's endfinally switches on it.
+    /// </summary>
+    private sealed class FinallyRegion(int tryStart, int tryEnd, int handlerStart, int handlerEnd, AllocaInstruction next)
+    {
+        public int TryStart { get; } = tryStart;
+        public int TryEnd { get; } = tryEnd;
+        public int HandlerStart { get; } = handlerStart;
+        public int HandlerEnd { get; } = handlerEnd;
+        public AllocaInstruction Next { get; } = next;
+        public List<BasicBlock> Continuations { get; } = [];
+        public List<SwitchInstruction> EndFinallys { get; } = [];
+        public bool TryContains(int offset) => offset >= TryStart && offset < TryEnd;
+        public bool HandlerContains(int offset) => offset >= HandlerStart && offset < HandlerEnd;
+    }
+
     /// <summary>A basic block of IL, and the types on the stack when control enters it.</summary>
     private sealed class ILBlock(int offset, BasicBlock block)
     {
@@ -75,8 +96,11 @@ internal sealed partial class MethodCompiler
     public void Compile()
     {
         var body = _method.GetBody();
-        if (body.ExceptionRegions.Length > 0)
-            throw new NotSupportedException($"exception handling (try, catch, finally, using, lock; in {_method})");
+        // Innermost first, as metadata orders them.
+        _finallyRegions = [.. body.ExceptionRegions
+            .Where(r => r.Kind == System.Reflection.Metadata.ExceptionRegionKind.Finally)
+            .Select((r, i) => new FinallyRegion(r.TryOffset, r.TryOffset + r.TryLength, r.HandlerOffset, r.HandlerOffset + r.HandlerLength,
+                EntryAlloca(LLVMType.I32, $"finally{i}.next")))];
 
         _argumentTypes = [.. _method.ArgumentTypes];
         _localTypes = [.. _method.GetLocalTypes()];
@@ -666,8 +690,33 @@ internal sealed partial class MethodCompiler
             case "sizeof":
                 Push(ConstantInt.Get(LLVMType.I32, _types.SizeOf(ResolveType(operand))), StackKind.Int32);
                 break;
-            case "leave" or "leave.s" or "endfinally" or "throw" or "rethrow":
-                throw new NotSupportedException($"exceptions ({op.Name}, in {_method})");
+            // Exceptions: thrown ones trap for now, so only leave runs finally blocks.
+            case "throw" or "rethrow":
+                _builder.Br(TrapBlock());
+                return true;
+            case "leave" or "leave.s":
+            {
+                int target = (int)operand!;
+                _stack.Clear(); // leave empties the evaluation stack
+                var exited = _finallyRegions.Where(r => r.TryContains(instruction.Offset) && !r.TryContains(target)).ToList();
+                _builder.Br(LeaveThrough(exited, 0, target));
+                return true;
+            }
+            case "endfinally":
+            {
+                var region = _finallyRegions.FirstOrDefault(r => r.HandlerContains(instruction.Offset))
+                    ?? throw new NotSupportedException($"endfinally outside a finally block (a fault block's, in {_method})");
+                var unreachable = _function.AppendBlock();
+                var current = _builder.Block!;
+                _builder.PositionAtEnd(unreachable);
+                _builder.Unreachable();
+                _builder.PositionAtEnd(current);
+                var endFinally = _builder.Switch(_builder.Load(LLVMType.I32, region.Next), unreachable);
+                for (int i = 0; i < region.Continuations.Count; i++)
+                    endFinally.AddCase(ConstantInt.Get(LLVMType.I32, i), region.Continuations[i]);
+                region.EndFinallys.Add(endFinally);
+                return true;
+            }
             default:
                 throw new NotSupportedException($"the {op.Name} instruction (in {_method})");
         }
@@ -1025,7 +1074,9 @@ internal sealed partial class MethodCompiler
             arguments[0] = self;
 
         var type = _generator.SignatureOf(target);
-        Value callee = dispatch ? VirtualMethod(arguments[0], target) : _generator.GetFunction(target);
+        Value callee = !dispatch ? _generator.GetFunction(target)
+            : target.OwningType.IsInterface ? InterfaceMethod(arguments[0], target)
+            : VirtualMethod(arguments[0], target);
         var returnType = target.Signature.ReturnType;
         if (_generator.ReturnsThroughPointer(target))
         {
@@ -1050,6 +1101,18 @@ internal sealed partial class MethodCompiler
         return _builder.Load(LLVMType.Ptr, entry);
     }
 
+    /// <summary>The object's method for an interface method, from its type's interface map.</summary>
+    private Value InterfaceMethod(Value self, MethodDesc method)
+    {
+        var interfaceType = method.OwningType;
+        int slot = VirtualMethods.InterfaceSlots(interfaceType).ToList().IndexOf(method);
+        var find = _generator.GetFunction(_generator.Runtime.FindInterfaceMethod($"calling {method} in {_method}"));
+        var function = _builder.Call(find, [self, _generator.GetTypeInfo(interfaceType), ConstantInt.Get(LLVMType.I32, slot)]);
+        // The object's type doesn't implement the interface: can't happen in verifiable code.
+        TrapIf(_builder.ICmp(IntPredicate.Eq, function, new ConstantNull(LLVMType.Ptr)));
+        return function;
+    }
+
     /// <summary>A new object of the type (its header set, its fields zero), trapping if the heap is full.</summary>
     private Value NewObject(MetadataType type)
     {
@@ -1071,10 +1134,9 @@ internal sealed partial class MethodCompiler
     private Value BoxedValue(Value boxed) =>
         _builder.GetElementPtr(LLVMType.I8, boxed, [ConstantInt.Get(_types.NativeInt, _types.ObjectHeaderSize)]);
 
-    /// <summary>The type isinst, castclass and unbox check against: a class, an array type, or a value type's boxed form.</summary>
+    /// <summary>The type isinst, castclass and unbox check against: a class, an interface, an array type, or a value type's boxed form.</summary>
     private TypeDesc CastTarget(TypeDesc type, string instruction) => type switch
     {
-        MetadataType { IsInterface: true } => throw new NotSupportedException($"{instruction} to an interface ({type}, in {_method})"),
         MetadataType or Csosc.TypeSystem.ArrayType { IsSzArray: true } => type,
         _ => throw new NotSupportedException($"{instruction} to {type} (in {_method})"),
     };
@@ -1179,6 +1241,37 @@ internal sealed partial class MethodCompiler
         var value = Pop();
         var address = Address(Pop());
         _builder.Store(Coerce(value, type), address, TakeAlignment(), TakeVolatile());
+    }
+
+    /// <summary>
+    /// Where leave goes to reach target: through each exited finally block (innermost first),
+    /// then the target. Each finally block is entered with Next set to the continuation that
+    /// goes on from it.
+    /// </summary>
+    private BasicBlock LeaveThrough(List<FinallyRegion> exited, int index, int target)
+    {
+        if (index == exited.Count)
+            return Successor(target);
+
+        var region = exited[index];
+        var continuation = LeaveThrough(exited, index + 1, target);
+        int number = region.Continuations.IndexOf(continuation);
+        if (number < 0)
+        {
+            number = region.Continuations.Count;
+            region.Continuations.Add(continuation);
+            foreach (var endFinally in region.EndFinallys)
+                endFinally.AddCase(ConstantInt.Get(LLVMType.I32, number), continuation);
+        }
+
+        var current = _builder.Block;
+        var enter = _function.AppendBlock();
+        _builder.PositionAtEnd(enter);
+        _builder.Store(ConstantInt.Get(LLVMType.I32, number), region.Next);
+        _builder.Br(Successor(region.HandlerStart));
+        if (current != null)
+            _builder.PositionAtEnd(current);
+        return enter;
     }
 
     /// <summary>Continues in a new block when the condition is false; traps when it's true.</summary>

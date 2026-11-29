@@ -197,15 +197,59 @@ public class CodeGenTests
     public void UnsupportedFeaturesSaySo()
     {
         var error = Assert.Throws<NotSupportedException>(() => CompileToIR("""
-            static int s_value;
-            static int Run()
-            {
-                try { return 1; }
-                finally { s_value = 2; }
-            }
+            static int Run() => Twice(1);
+            static T Twice<T>(T value) => value;
             """));
-        Assert.Contains("exception handling", error.Message);
+        Assert.Contains("generic", error.Message);
     }
+
+    [Fact]
+    public void FinallyBlocksRunOnTheWayOut() => AssertReturns(1 + (20 + 200 + 3 + 4000) % 256, """
+        static int s_log;
+
+        static int Run()
+        {
+            s_log = 0;
+            int result = Early();                   // a return from inside try runs the finally block first
+            Nested();
+            return result + s_log % 256;
+        }
+
+        static int Early()
+        {
+            try { return 1; }
+            finally { s_log += 20; }
+        }
+
+        static void Nested()
+        {
+            for (int i = 0; i < 3; i++)
+            {
+                try
+                {
+                    try
+                    {
+                        if (i == 1)
+                            continue;               // leaves both try blocks: both finally blocks run
+                        s_log += 100;
+                    }
+                    finally { s_log += 1; }         // every iteration, also the one that continues
+                }
+                finally { if (i == 2) s_log += 4000; }
+            }
+        }
+        """);
+
+    [Fact]
+    public void ThrowTraps() => AssertTraps("""
+        class Problem : System.Object { }
+        static int Run()
+        {
+            try { Fail(); return 1; }
+            catch { return 2; }                     // nothing is caught yet: throwing traps
+        }
+        static void Fail() => throw null;
+        """);
 
     [Fact]
     public void StaticFields() => AssertReturns(7, """
@@ -662,6 +706,106 @@ public class CodeGenTests
     public void NegativeArrayLengthsTrap() => AssertTraps("""
         static int Run() => new int[MinusOne()].Length;
         static int MinusOne() => -1;
+        """);
+
+    [Fact]
+    public void InterfaceCalls() => AssertReturns(9 + 6 + 100 + 4 + 7, """
+        interface IShape
+        {
+            int Area();
+            int Sides() => 0;                       // a default implementation
+        }
+
+        class Square : IShape
+        {
+            private int _side;
+            public Square(int side) { _side = side; }
+            public int Area() => _side * _side;     // implicit
+            public int Sides() => 4;
+        }
+
+        class Triangle : IShape
+        {
+            int IShape.Area() => 6;                 // explicit; Sides comes from the interface
+        }
+
+        class BigSquare : Square                    // inherits Square's implementation
+        {
+            public BigSquare() : base(10) { }
+        }
+
+        struct Septagon : IShape                    // a struct, called boxed through a stub
+        {
+            public int Area() => 0;
+            public int Sides() => 7;
+        }
+
+        static int Total(IShape shape) => shape.Area() + shape.Sides();
+
+        static int Run()
+        {
+            IShape big = new BigSquare();
+            return Total(new Square(3)) - 4 + Total(new Triangle()) + big.Area() + big.Sides() + Total(new Septagon());
+        }
+        """);
+
+    [Fact]
+    public void InterfaceInheritanceAndCasts() => AssertReturns(1 + 1 + 10 + 1 + 1, """
+        interface INamed { int Name(); }
+        interface IAnimal : INamed { int Legs(); }
+        class Dog : IAnimal
+        {
+            public int Name() => 1;
+            public int Legs() => 4;
+        }
+        class Rock { }
+
+        static int Run()
+        {
+            object dog = new Dog();
+            object rock = new Rock();
+            int result = dog is IAnimal ? 1 : 0;
+            result += dog is INamed ? 1 : 0;          // through IAnimal's base interface
+            result += rock is INamed ? 0 : 10;
+            result += ((INamed)dog).Name() + (rock as IAnimal == null ? 1 : 0);
+            return result;
+        }
+        """);
+
+    [Fact]
+    public void InvalidInterfaceCastsTrap() => AssertTraps("""
+        interface INamed { int Name(); }
+        class Rock { }
+        static int Run() => ((INamed)(object)new Rock()).Name();
+        """);
+
+    [Fact]
+    public void Foreach() => AssertReturns(15 + 6, """
+        class Countdown : System.Collections.IEnumerable
+        {
+            private readonly int _from;
+            public Countdown(int from) { _from = from; }
+            public System.Collections.IEnumerator GetEnumerator() => new Enumerator(_from);
+
+            private class Enumerator : System.Collections.IEnumerator
+            {
+                private int _current;
+                public Enumerator(int from) { _current = from + 1; }
+                public object Current => _current;
+                public bool MoveNext() => --_current > 0;
+                public void Reset() { }
+            }
+        }
+
+        static int Run()
+        {
+            int sum = 0;
+            foreach (int n in new Countdown(5))      // through IEnumerable and IEnumerator, unboxing each
+                sum += n;
+            foreach (int n in new[] { 1, 2, 3 })     // over an array: a plain loop
+                sum += n;
+            return sum;
+        }
         """);
 
     [Fact]

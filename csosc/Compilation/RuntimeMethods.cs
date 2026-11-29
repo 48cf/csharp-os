@@ -13,6 +13,7 @@ internal sealed class RuntimeMethods(TypeSystemContext context)
     private MethodDesc? _isInstanceOf;
     private MethodDesc? _newArray;
     private MethodDesc? _canStore;
+    private MethodDesc? _findInterfaceMethod;
 
     /// <summary>Csos.Runtime.Heap.Alloc: raw memory.</summary>
     public MethodDesc Allocate(string neededFor) => _allocate ??= Find("Csos.Runtime", "Heap", "Alloc", neededFor);
@@ -28,6 +29,9 @@ internal sealed class RuntimeMethods(TypeSystemContext context)
 
     /// <summary>Csos.Runtime.Arrays.CanStore(array, object): whether an array of references can hold the object (stelem.ref).</summary>
     public MethodDesc CanStore(string neededFor) => _canStore ??= Find("Csos.Runtime", "Arrays", "CanStore", neededFor);
+
+    /// <summary>Csos.Runtime.Objects.FindInterfaceMethod(object, TypeInfo*, int): an object's method for an interface's slot.</summary>
+    public MethodDesc FindInterfaceMethod(string neededFor) => _findInterfaceMethod ??= Find("Csos.Runtime", "Objects", "FindInterfaceMethod", neededFor);
 
     private MethodDesc Find(string ns, string typeName, string methodName, string neededFor)
     {

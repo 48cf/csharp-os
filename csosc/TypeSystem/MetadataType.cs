@@ -81,6 +81,21 @@ internal sealed class MetadataType : TypeDesc
     public bool IsGenericDefinition => _definition.GetGenericParameters().Count > 0;
 
     public IEnumerable<MethodDesc> Methods => _definition.GetMethods().Select(Module.GetMethod);
+
+    /// <summary>The interfaces the type itself declares it implements (for an interface, its base interfaces).</summary>
+    public IEnumerable<MetadataType> Interfaces => _definition.GetInterfaceImplementations().Select(handle =>
+        Module.ResolveType(Module.Metadata.GetInterfaceImplementation(handle).Interface) as MetadataType
+            ?? throw new NotSupportedException($"generic interfaces ({this} implements one)"));
+
+    /// <summary>
+    /// The type's explicit overrides (MethodImpl rows): which of its methods implements which
+    /// interface (or base class) method. C# emits them for explicit interface implementations.
+    /// </summary>
+    public IEnumerable<(MethodDesc Body, MethodDesc Declaration)> MethodImplementations => _definition.GetMethodImplementations().Select(handle =>
+    {
+        var implementation = Module.Metadata.GetMethodImplementation(handle);
+        return (Module.ResolveMethod(implementation.MethodBody), Module.ResolveMethod(implementation.MethodDeclaration));
+    });
     public IEnumerable<FieldDesc> Fields => _definition.GetFields().Select(Module.GetField);
 
     public MetadataType? GetNestedType(string name)

@@ -176,21 +176,25 @@ public class ReachabilityScannerTests
     }
 
     [Fact]
-    public void InterfaceCallsAreNotSupportedYet()
+    public void InterfaceCallsReachOnlyTheImplementationsOfConstructedTypes()
     {
         using var context = Load(Usings + """
             static class Program
             {
                 [UnmanagedCallersOnly]
                 static int Main() => Make().Area();
-                static IShape Make() => null;
+                static IShape Make() => new Square();
             }
 
-            interface IShape { int Area(); }
-            """);
+            interface IShape { int Area(); int NeverCalled(); }
+            class Square : IShape { public int Area() => 4; public int NeverCalled() => 0; }
+            class Circle : IShape { public int Area() => 3; public int NeverCalled() => 0; }   // never constructed
+            """, TestAssemblies.Runtime);
 
-        var error = Assert.Throws<NotSupportedException>(() => Scan(context));
-        Assert.Contains("interface calls", error.Message);
+        var methods = Scan(context).Methods.Select(m => m.Method.ToString()).ToList();
+        Assert.Contains("int Square.Area()", methods);
+        Assert.DoesNotContain("int Circle.Area()", methods);
+        Assert.DoesNotContain("int Square.NeverCalled()", methods);
     }
 
     private static List<string> ReachableMethods(string program, params string[] references)

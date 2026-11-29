@@ -20,9 +20,10 @@ internal sealed class CodeGenerator
     private readonly Dictionary<MetadataType, Function> _staticConstructorChecks = [];
     private readonly Dictionary<TypeDesc, GlobalVariable> _typeInfos = [];
     private readonly Dictionary<string, GlobalVariable> _stringLiterals = [];
+    private readonly Dictionary<MethodDesc, Function> _unboxingStubs = [];
 
     /// <summary>Where a TypeInfo's vtable starts (Csos.Runtime.TypeInfo's size).</summary>
-    public const int TypeInfoVTableOffset = 32;
+    public const int TypeInfoVTableOffset = 40;
 
     /// <summary>Csos.Runtime.Arrays' idea of where an array's length is.</summary>
     private const int RuntimeArrayLengthOffset = 8;
@@ -137,15 +138,19 @@ internal sealed class CodeGenerator
         if (_typeInfos.TryGetValue(type, out var info))
             return info;
 
-        // The class whose vtable the type has, and what goes in the TypeInfo's fields.
-        MetadataType vtableClass;
+        // The class whose vtable and interfaces the type has (none for an interface), and what
+        // goes in the TypeInfo's fields.
+        MetadataType? vtableClass;
         Constant baseType;
         int baseSize, componentSize, flags;
         Constant elementType = new ConstantNull(LLVMType.Ptr);
         switch (type)
         {
             case MetadataType { IsInterface: true }:
-                throw new NotSupportedException($"interfaces ({type})");
+                vtableClass = null;
+                baseType = new ConstantNull(LLVMType.Ptr);
+                (baseSize, componentSize, flags) = (0, 0, 4);
+                break;
             case MetadataType metadataType:
                 vtableClass = metadataType;
                 baseType = VirtualMethods.BaseClass(metadataType) is { } b ? GetTypeInfo(b) : new ConstantNull(LLVMType.Ptr);
@@ -169,9 +174,10 @@ internal sealed class CodeGenerator
                 throw new NotSupportedException($"objects of type {type}");
         }
 
-        var slots = VirtualMethods.Slots(vtableClass);
+        var slots = vtableClass == null ? [] : VirtualMethods.Slots(vtableClass);
         var vtableType = new ArrayType(LLVMType.Ptr, slots.Count);
-        var structType = new StructType([LLVMType.Ptr, LLVMType.I32, LLVMType.I16, LLVMType.I16, LLVMType.I32, LLVMType.I32, LLVMType.Ptr, vtableType]);
+        var structType = new StructType([
+            LLVMType.Ptr, LLVMType.I32, LLVMType.I16, LLVMType.I16, LLVMType.I32, LLVMType.I32, LLVMType.Ptr, LLVMType.Ptr, vtableType]);
         info = Module.AddGlobalVariable($"{type}.<TypeInfo>", structType);
         info.Linkage = Linkage.Internal;
         info.IsConstant = true;
@@ -179,21 +185,93 @@ internal sealed class CodeGenerator
         _typeInfos[type] = info;
 
         // A slot gets its method for this type only if the method was found reachable (it's called virtually).
-        var vtable = slots.Select(slot =>
-            VirtualMethods.FindImplementation(vtableClass, slot) is { IsAbstract: false } implementation && _functions.TryGetValue(implementation, out var function)
-                ? (Constant)function
-                : new ConstantNull(LLVMType.Ptr));
+        bool boxed = vtableClass is { IsValueType: true };
+        var vtable = slots.Select(slot => MethodPointer(vtableClass != null ? VirtualMethods.FindImplementation(vtableClass, slot) : null, boxed));
+        var interfaces = vtableClass == null ? [] : VirtualMethods.AllInterfaces(vtableClass);
         info.Initializer = new ConstantStruct(structType, [
             baseType,
             ConstantInt.Get(LLVMType.I32, baseSize),
             ConstantInt.Get(LLVMType.I16, componentSize),
             ConstantInt.Get(LLVMType.I16, flags),
             ConstantInt.Get(LLVMType.I32, slots.Count),
-            ConstantInt.Get(LLVMType.I32, 0),
+            ConstantInt.Get(LLVMType.I32, interfaces.Count),
             elementType,
+            InterfaceMap(type, vtableClass, interfaces),
             new ConstantArray(LLVMType.Ptr, [.. vtable]),
         ]);
         return info;
+    }
+
+    /// <summary>
+    /// The type's interface map: for each interface, its TypeInfo and the table of the type's
+    /// methods for its slots. Null if it implements none.
+    /// </summary>
+    private Constant InterfaceMap(TypeDesc type, MetadataType? implementingClass, IReadOnlyList<MetadataType> interfaces)
+    {
+        if (implementingClass == null || interfaces.Count == 0)
+            return new ConstantNull(LLVMType.Ptr);
+
+        bool boxed = implementingClass.IsValueType;
+        var entryType = new StructType([LLVMType.Ptr, LLVMType.Ptr]);
+        var entries = interfaces.Select(interfaceType =>
+        {
+            var methods = VirtualMethods.InterfaceSlots(interfaceType)
+                .Select(slot => MethodPointer(VirtualMethods.FindInterfaceImplementation(implementingClass, slot), boxed));
+            var table = Module.AddGlobalVariable($"{type}.<{interfaceType} methods>", new ArrayType(LLVMType.Ptr, VirtualMethods.InterfaceSlots(interfaceType).Count));
+            table.Linkage = Linkage.Internal;
+            table.IsConstant = true;
+            table.Initializer = new ConstantArray(LLVMType.Ptr, [.. methods]);
+            return (Constant)new ConstantStruct(entryType, [GetTypeInfo(interfaceType), table]);
+        }).ToList();
+
+        var map = Module.AddGlobalVariable($"{type}.<interfaces>", new ArrayType(entryType, entries.Count));
+        map.Linkage = Linkage.Internal;
+        map.IsConstant = true;
+        map.Alignment = Types.PointerSize;
+        map.Initializer = new ConstantArray(entryType, [.. entries]);
+        return map;
+    }
+
+    /// <summary>
+    /// What a vtable or interface method table holds for a method: its function if it was found
+    /// reachable, else null. In a boxed value type's tables, a value type's method is reached
+    /// through a stub that skips the box's header.
+    /// </summary>
+    private Constant MethodPointer(MethodDesc? method, bool boxed)
+    {
+        if (method is not { IsAbstract: false } || !_functions.TryGetValue(method, out var function))
+            return new ConstantNull(LLVMType.Ptr);
+        return boxed && method.OwningType.IsValueType ? GetUnboxingStub(method) : function;
+    }
+
+    /// <summary>
+    /// A function that calls a value type's instance method on a boxed value: `this` arrives
+    /// pointing at the box, and the method wants it pointing at the value, after the header.
+    /// </summary>
+    private Function GetUnboxingStub(MethodDesc method)
+    {
+        if (_unboxingStubs.TryGetValue(method, out var stub))
+            return stub;
+
+        var target = _functions[method];
+        stub = Module.AddFunction(target.Name + ".<unboxing stub>", target.FunctionType);
+        stub.Linkage = Linkage.Internal;
+        AddFunctionAttributes(stub);
+        stub.ReturnAttributes.AddRange(target.ReturnAttributes);
+        for (int i = 0; i < target.Arguments.Length; i++)
+            stub.Arguments[i].Attributes.AddRange(target.Arguments[i].Attributes);
+
+        var builder = new IRBuilder();
+        builder.PositionAtEnd(stub.AppendBlock());
+        int self = ReturnsThroughPointer(method) ? 1 : 0;
+        var arguments = stub.Arguments.Select(a => (Value)a).ToArray();
+        arguments[self] = builder.GetElementPtr(LLVMType.I8, stub.Arguments[self], [ConstantInt.Get(Types.NativeInt, Types.ObjectHeaderSize)]);
+        var call = builder.Call(target, [.. arguments]);
+        if (call.Type is VoidType)
+            builder.RetVoid();
+        else
+            builder.Ret(call);
+        return _unboxingStubs[method] = stub;
     }
 
     /// <summary>The offsets of an array's length and first element, as System.Array lays them out.</summary>

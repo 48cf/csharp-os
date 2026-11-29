@@ -120,6 +120,13 @@ internal sealed class ReachabilityScanner
 
     private void ReachImplementation(MetadataType type, MethodDesc slot, MethodDesc from)
     {
+        if (slot.OwningType.IsInterface)
+        {
+            if (VirtualMethods.AllInterfaces(type).Contains(slot.OwningType)
+                && VirtualMethods.FindInterfaceImplementation(type, slot) is { IsAbstract: false } interfaceImplementation)
+                Reach(interfaceImplementation, from);
+            return;
+        }
         if (VirtualMethods.DerivesFrom(type, slot.OwningType)
             && VirtualMethods.FindImplementation(type, slot) is { IsAbstract: false } implementation)
             Reach(implementation, from);
@@ -206,8 +213,8 @@ internal sealed class ReachabilityScanner
                     else if ((op == OpCodes.Callvirt || op == OpCodes.Ldvirtftn) && IsOverridable(target))
                     {
                         if (target.OwningType.IsInterface)
-                            throw new NotSupportedException($"interface calls ({method} calls {target})");
-                        // Whichever override the object's type has: found as types get constructed.
+                            Reach(_runtime.FindInterfaceMethod($"calling {target} in {method}"), method);
+                        // Whichever override (or interface implementation) the object's type has: found as types get constructed.
                         CallVirtually(VirtualMethods.SlotDefinition(target), method);
                         break;
                     }
