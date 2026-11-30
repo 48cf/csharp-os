@@ -192,12 +192,12 @@ public static unsafe class Heap
     {
         size = size == 0 ? 16 : AlignUp(size, 16);
         if (_allocatedSinceCollection + size > _collectionThreshold)
-            GC.Collect();
+            GC.CollectLocked();
 
         void* memory = TryAlloc(size, out nuint allocated);
         if (memory == null && GC.CanCollect)
         {
-            GC.Collect();
+            GC.CollectLocked();
             memory = TryAlloc(size, out allocated);
         }
         if (memory == null)

@@ -91,6 +91,13 @@ public static unsafe class GC
     public static void Collect()
     {
         bool locked = Heap.Lock();
+        CollectLocked();
+        Heap.Unlock(locked);
+    }
+
+    /// <summary>Collect's work, with the heap's lock held (allocating finds the heap full while it holds it).</summary>
+    internal static void CollectLocked()
+    {
         if (CanCollect)
         {
             _collecting = true;
@@ -98,7 +105,6 @@ public static unsafe class GC
             Heap.Sweep();
             _collecting = false;
         }
-        Heap.Unlock(locked);
     }
 
     /// <summary>Saves the registers in this frame, then marks: so the stack scan, from a frame below this one, sees them.</summary>
