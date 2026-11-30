@@ -21,10 +21,13 @@ namespace Csos.Unwinder;
 /// unwinding to it, stopping at each landing pad on the way. A landing pad is entered by
 /// loading the registers of its frame, as the walk worked them out, and jumping to it.
 ///
-/// x86-64 only, so far: on other architectures, every exception is unhandled.
+/// For x86-64 and AArch64: on other architectures, every exception is unhandled.
 /// </remarks>
 public static unsafe class Unwinder
 {
+    /// <summary>Whether there's a Context.Save and Context.Resume for the architecture.</summary>
+    private static bool Supported => Arch.IsX86_64 || Arch.IsAArch64;
+
     /// <summary>What every personality routine is: _Unwind_Personality_Fn.</summary>
     private static UnwindReasonCode CallPersonality(UnwindContext* context, UnwindActions actions, UnwindException* exception)
     {
@@ -41,7 +44,7 @@ public static unsafe class Unwinder
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static UnwindReasonCode RaiseException(UnwindException* exception)
     {
-        if (!Arch.IsX86_64)
+        if (!Supported)
             return UnwindReasonCode.FatalPhase1Error;
         UnwindContext here;
         Capture(&here);
@@ -84,7 +87,7 @@ public static unsafe class Unwinder
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static void Resume(UnwindException* exception)
     {
-        if (Arch.IsX86_64)
+        if (Supported)
         {
             UnwindContext frame;
             Capture(&frame);
@@ -128,7 +131,7 @@ public static unsafe class Unwinder
         *context = default;
         ulong* registers = UnwindContext.RegistersOf(context);
         Context.Save(registers);
-        context->IP = (nuint)registers[Registers.Count - 1];
+        context->IP = (nuint)registers[Registers.ReturnAddress];
     }
 
     /// <summary>
@@ -148,7 +151,7 @@ public static unsafe class Unwinder
         frame->IsSignalFrame = info.IsSignalFrame;
         frame->Lsda = info.Lsda;
         frame->Personality = info.Personality;
-        frame->ReturnAddressRegister = info.ReturnAddressRegister;
+        frame->ReturnAddressRegister = Registers.Slot(info.ReturnAddressRegister);
 
         *state = default;
         if (!FrameState.Execute(state, info.CieInstructions, info.CieInstructionsEnd, info.FunctionStart, ~(nuint)0, &info))
@@ -157,8 +160,8 @@ public static unsafe class Unwinder
         if (!FrameState.Execute(state, info.FdeInstructions, info.FdeInstructionsEnd, info.FunctionStart, pc, &info))
             return false;
 
-        int cfaRegister = state->Row.CfaRegister;
-        if (cfaRegister < 0 || cfaRegister >= Registers.Count || info.ReturnAddressRegister >= Registers.Count)
+        int cfaRegister = Registers.Slot(state->Row.CfaRegister);
+        if (cfaRegister < 0 || frame->ReturnAddressRegister < 0)
             return false;
         frame->Cfa = (nuint)((nint)UnwindContext.RegistersOf(frame)[cfaRegister] + state->Row.CfaOffset);
         frame->ArgsSize = state->ArgsSize;
@@ -184,9 +187,10 @@ public static unsafe class Unwinder
                     caller[i] = (ulong)((nint)cfa + rules[i].Value);
                     break;
                 case RuleKind.Register:
-                    if (rules[i].Value < 0 || rules[i].Value >= Registers.Count)
+                    int source = Registers.Slot((int)rules[i].Value);
+                    if (source < 0)
                         return false;
-                    caller[i] = registers[rules[i].Value];
+                    caller[i] = registers[source];
                     break;
                 case RuleKind.Undefined:
                     // No return address: the stack ends here (entry.S says so for _start).
@@ -213,7 +217,7 @@ public static unsafe class Unwinder
     private static void Install(UnwindContext* frame)
     {
         ulong* registers = UnwindContext.RegistersOf(frame);
-        registers[Registers.Count - 1] = frame->IP;
+        registers[Registers.ReturnAddress] = frame->IP;
         Context.Resume(registers);
     }
 
@@ -226,7 +230,7 @@ public static unsafe class Unwinder
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static UnwindReasonCode Backtrace(delegate* unmanaged<UnwindContext*, void*, UnwindReasonCode> trace, void* argument)
     {
-        if (!Arch.IsX86_64)
+        if (!Supported)
             return UnwindReasonCode.FatalPhase1Error;
         UnwindContext frame;
         Capture(&frame);
@@ -283,10 +287,12 @@ public static unsafe class Unwinder
     [UnmanagedCallersOnly(EntryPoint = "_Unwind_GetCFA")]
     private static nuint GetCFA(UnwindContext* context) => context->Cfa;
 
+    /// <summary>The slot of a register personality routines ask for by DWARF number.</summary>
     private static int CheckRegister(int register)
     {
-        if (register < 0 || register >= Registers.Count)
+        int slot = Registers.Slot(register);
+        if (slot < 0)
             Environment.FailFast("_Unwind_GetGR or _Unwind_SetGR of a register the unwinder doesn't track");
-        return register;
+        return slot;
     }
 }

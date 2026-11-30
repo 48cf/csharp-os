@@ -41,8 +41,7 @@ internal static unsafe partial class Program
         }
         CheckHeap();
         CheckGarbageCollection();
-        if (Arch.IsX86_64)
-            CheckExceptions();  // Csos.Unwinder is x86-64 only, so far
+        CheckExceptions();
         CheckLibrary();
         if (Arch.IsX86_64)
         {

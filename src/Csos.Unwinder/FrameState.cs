@@ -14,7 +14,7 @@ internal enum RuleKind : byte
     Offset,
     /// <summary>Is CFA + Value.</summary>
     ValueOffset,
-    /// <summary>Is in register Value.</summary>
+    /// <summary>Is in register Value (a DWARF register number).</summary>
     Register,
 }
 
@@ -31,13 +31,13 @@ internal struct RuleArray
     private long _first;
 }
 
-/// <summary>A row of the CFI table: at some point in a function, how to find the CFA and each register.</summary>
+/// <summary>A row of the CFI table: at some point in a function, how to find the CFA and each register (by slot).</summary>
 [StructLayout(LayoutKind.Sequential)]
 internal struct Row
 {
     /// <summary>A Rule for each register.</summary>
     public RuleArray Rules;
-    /// <summary>The CFA is CfaRegister's value plus CfaOffset.</summary>
+    /// <summary>The CFA is CfaRegister's value (a DWARF register number) plus CfaOffset.</summary>
     public int CfaRegister;
     public nint CfaOffset;
 }
@@ -182,16 +182,18 @@ internal unsafe struct FrameState
     /// <summary>Sets a register's rule; registers the unwinder doesn't track (none that calls preserve) are left out.</summary>
     private static void Set(Rule* rules, int register, RuleKind kind, nint value)
     {
-        if (register < 0 || register >= Registers.Count)
+        int slot = Registers.Slot(register);
+        if (slot < 0)
             return;
-        rules[register].Kind = kind;
-        rules[register].Value = value;
+        rules[slot].Kind = kind;
+        rules[slot].Value = value;
     }
 
     private static void Restore(FrameState* state, int register)
     {
-        if (register < 0 || register >= Registers.Count)
+        int slot = Registers.Slot(register);
+        if (slot < 0)
             return;
-        RulesOf(&state->Row)[register] = RulesOf(&state->Initial)[register];
+        RulesOf(&state->Row)[slot] = RulesOf(&state->Initial)[slot];
     }
 }

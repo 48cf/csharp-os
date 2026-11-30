@@ -185,14 +185,14 @@ public partial class CodeGenTests
         static int Amount(int n) => n;
         """);
 
-    [Theory, InlineData(Unwinder.Libgcc), InlineData(Unwinder.Csos)]
+    [Theory, InlineData(Unwinder.Libgcc), InlineData(Unwinder.Csos), InlineData(Unwinder.CsosAArch64)]
     public void DivisionByZeroThrows(Unwinder unwinder) => AssertThrows(unwinder, "System.DivideByZeroException", """
         static int Test() => Divide(1, Zero());
         static int Divide(int a, int b) => a / b;
         static int Zero() => 0;
         """);
 
-    [Theory, InlineData(Unwinder.Libgcc), InlineData(Unwinder.Csos)]
+    [Theory, InlineData(Unwinder.Libgcc), InlineData(Unwinder.Csos), InlineData(Unwinder.CsosAArch64)]
     public void DividingMinValueByMinusOneThrows(Unwinder unwinder) => AssertThrows(unwinder, "System.OverflowException", """
         static int Test() => Divide(int.MinValue, MinusOne());
         static int Divide(int a, int b) => a / b;
@@ -251,7 +251,7 @@ public partial class CodeGenTests
         }
         """);
 
-    [Theory, InlineData(Unwinder.Libgcc), InlineData(Unwinder.Csos)]
+    [Theory, InlineData(Unwinder.Libgcc), InlineData(Unwinder.Csos), InlineData(Unwinder.CsosAArch64)]
     public void ExceptionsUnwindToTheirCatchClause(Unwinder unwinder) => AssertReturns(unwinder, (1 + 20 + 300 + 4000) % 256, """
         class AppException : System.Exception
         {
@@ -286,7 +286,7 @@ public partial class CodeGenTests
         }
         """);
 
-    [Theory, InlineData(Unwinder.Libgcc), InlineData(Unwinder.Csos)]
+    [Theory, InlineData(Unwinder.Libgcc), InlineData(Unwinder.Csos), InlineData(Unwinder.CsosAArch64)]
     public void FinallyBlocksRunWhileUnwinding(Unwinder unwinder) => AssertReturns(unwinder, 1234 % 256, """
         static int s_log;
 
@@ -317,7 +317,7 @@ public partial class CodeGenTests
         static void Log(int step) => s_log = s_log * 10 + step;
         """);
 
-    [Theory, InlineData(Unwinder.Libgcc), InlineData(Unwinder.Csos)]
+    [Theory, InlineData(Unwinder.Libgcc), InlineData(Unwinder.Csos), InlineData(Unwinder.CsosAArch64)]
     public void UsingDisposesOnTheWayOutAndWhileUnwinding(Unwinder unwinder) => AssertReturns(unwinder, 12345 % 256, """
         static int s_log;
 
@@ -361,7 +361,7 @@ public partial class CodeGenTests
         static void Log(int step) => s_log = s_log * 10 + step;
         """);
 
-    [Theory, InlineData(Unwinder.Libgcc), InlineData(Unwinder.Csos)]
+    [Theory, InlineData(Unwinder.Libgcc), InlineData(Unwinder.Csos), InlineData(Unwinder.CsosAArch64)]
     public void ExceptionsInHandlersAndFinallyBlocks(Unwinder unwinder) => AssertReturns(unwinder, (1 + 20 + 300) % 256, """
         class First : System.Exception { }
         class Second : System.Exception { }
@@ -400,7 +400,7 @@ public partial class CodeGenTests
         }
         """);
 
-    [Theory, InlineData(Unwinder.Libgcc), InlineData(Unwinder.Csos)]
+    [Theory, InlineData(Unwinder.Libgcc), InlineData(Unwinder.Csos), InlineData(Unwinder.CsosAArch64)]
     public void RethrowKeepsTheException(Unwinder unwinder) => AssertReturns(unwinder, 7 + 7 + 1, """
         class Coded : System.Exception
         {
@@ -422,7 +422,7 @@ public partial class CodeGenTests
         }
         """);
 
-    [Theory, InlineData(Unwinder.Libgcc), InlineData(Unwinder.Csos)]
+    [Theory, InlineData(Unwinder.Libgcc), InlineData(Unwinder.Csos), InlineData(Unwinder.CsosAArch64)]
     public void Filters(Unwinder unwinder) => AssertReturns(unwinder, (10 + 200 + 3000 + 40000 + 7) % 256, """
         class Coded : System.Exception
         {
@@ -459,7 +459,7 @@ public partial class CodeGenTests
         }
         """);
 
-    [Theory, InlineData(Unwinder.Libgcc), InlineData(Unwinder.Csos)]
+    [Theory, InlineData(Unwinder.Libgcc), InlineData(Unwinder.Csos), InlineData(Unwinder.CsosAArch64)]
     public void AFilterThatThrowsSaysNo(Unwinder unwinder) => AssertReturns(unwinder, 2, """
         static int Run()
         {
@@ -471,7 +471,7 @@ public partial class CodeGenTests
         static bool Fails() => throw new System.InvalidOperationException();
         """);
 
-    [Theory, InlineData(Unwinder.Libgcc), InlineData(Unwinder.Csos)]
+    [Theory, InlineData(Unwinder.Libgcc), InlineData(Unwinder.Csos), InlineData(Unwinder.CsosAArch64)]
     public void FaultBlocksRunOnlyForExceptions(Unwinder unwinder) => AssertReturns(unwinder, 1 + 2 + 10 + 1 + 100 + 10, """
         static int s_log;
 
@@ -503,7 +503,7 @@ public partial class CodeGenTests
         }
         """);
 
-    [Theory, InlineData(Unwinder.Libgcc), InlineData(Unwinder.Csos)]
+    [Theory, InlineData(Unwinder.Libgcc), InlineData(Unwinder.Csos), InlineData(Unwinder.CsosAArch64)]
     public void ThrowingManyTimes(Unwinder unwinder) => AssertReturns(unwinder, 1000 % 256, """
         static int Run()
         {
@@ -518,7 +518,7 @@ public partial class CodeGenTests
         }
         """);
 
-    [Theory, InlineData(Unwinder.Libgcc), InlineData(Unwinder.Csos)]
+    [Theory, InlineData(Unwinder.Libgcc), InlineData(Unwinder.Csos), InlineData(Unwinder.CsosAArch64)]
     public void CatchAll(Unwinder unwinder) => AssertReturns(unwinder, 3, """
         static int Run()
         {
@@ -532,7 +532,7 @@ public partial class CodeGenTests
         static void Fail() => throw new System.NotSupportedException();
         """);
 
-    [Theory, InlineData(Unwinder.Libgcc), InlineData(Unwinder.Csos)]
+    [Theory, InlineData(Unwinder.Libgcc), InlineData(Unwinder.Csos), InlineData(Unwinder.CsosAArch64)]
     public void NullReferencesThrow(Unwinder unwinder) => AssertReturns(unwinder, 1 + 2 + 4 + 8 + 16 + 32 + 64, """
         class Box { public int Value; public virtual int Get() => Value; public int Plain() => 5; }
         interface IThing { int Do(); }
@@ -554,13 +554,13 @@ public partial class CodeGenTests
         static T Null<T>() where T : class => null;
         """);
 
-    [Theory, InlineData(Unwinder.Libgcc), InlineData(Unwinder.Csos)]
+    [Theory, InlineData(Unwinder.Libgcc), InlineData(Unwinder.Csos), InlineData(Unwinder.CsosAArch64)]
     public void ThrowingNullThrowsNullReferenceException(Unwinder unwinder) => AssertThrows(unwinder, "System.NullReferenceException", """
         static int Test() => throw Null();
         static System.Exception Null() => null;
         """);
 
-    [Theory, InlineData(Unwinder.Libgcc), InlineData(Unwinder.Csos)]
+    [Theory, InlineData(Unwinder.Libgcc), InlineData(Unwinder.Csos), InlineData(Unwinder.CsosAArch64)]
     public void RunningOutOfMemoryThrows(Unwinder unwinder) => AssertReturns(unwinder, 1, """
         class Big { public long A, B, C, D, E, F, G; public Big Next; }
 
@@ -580,7 +580,7 @@ public partial class CodeGenTests
         }
         """);
 
-    [Theory, InlineData(Unwinder.Libgcc), InlineData(Unwinder.Csos)]
+    [Theory, InlineData(Unwinder.Libgcc), InlineData(Unwinder.Csos), InlineData(Unwinder.CsosAArch64)]
     public void UnhandledExceptionsStopTheProgram(Unwinder unwinder) => AssertTraps(unwinder, """
         static int Run()
         {
@@ -592,7 +592,7 @@ public partial class CodeGenTests
         static void Fail() => throw new System.NotSupportedException();
         """);
 
-    [Theory, InlineData(Unwinder.Libgcc), InlineData(Unwinder.Csos)]
+    [Theory, InlineData(Unwinder.Libgcc), InlineData(Unwinder.Csos), InlineData(Unwinder.CsosAArch64)]
     public void TheUnhandledExceptionHandlerGetsTheException(Unwinder unwinder) => AssertReturns(unwinder, 42, """
         [DllImport("*", EntryPoint = "exit")]
         static extern void Exit(int status);
@@ -606,7 +606,7 @@ public partial class CodeGenTests
         static void OnUnhandled(System.Exception e) => Exit(e.Message.Length == 4 && e is System.NotSupportedException ? 42 : 1);
         """);
 
-    [Theory, InlineData(Unwinder.Libgcc), InlineData(Unwinder.Csos)]
+    [Theory, InlineData(Unwinder.Libgcc), InlineData(Unwinder.Csos), InlineData(Unwinder.CsosAArch64)]
     public void RegistersSurviveUnwinding(Unwinder unwinder) => AssertReturns(unwinder, 42, """
         class Coded : System.Exception
         {
@@ -649,7 +649,7 @@ public partial class CodeGenTests
         }
         """);
 
-    [Theory, InlineData(Unwinder.Libgcc), InlineData(Unwinder.Csos)]
+    [Theory, InlineData(Unwinder.Libgcc), InlineData(Unwinder.Csos), InlineData(Unwinder.CsosAArch64)]
     public void UnwindingThroughManyFrames(Unwinder unwinder) => AssertReturns(unwinder, 200 % 256, """
         static int s_finallyRuns;
 
@@ -838,7 +838,7 @@ public partial class CodeGenTests
         Assert.Equal(6, LLVMTools.Interpret(ir));
     }
 
-    [Theory, InlineData(Unwinder.Libgcc), InlineData(Unwinder.Csos)]
+    [Theory, InlineData(Unwinder.Libgcc), InlineData(Unwinder.Csos), InlineData(Unwinder.CsosAArch64)]
     public void StaticConstructorsThatWouldThrowRunAtRunTime(Unwinder unwinder) => AssertThrows(unwinder, "System.DivideByZeroException", """
         static class Bad
         {
@@ -1028,7 +1028,7 @@ public partial class CodeGenTests
         }
         """);
 
-    [Theory, InlineData(Unwinder.Libgcc), InlineData(Unwinder.Csos)]
+    [Theory, InlineData(Unwinder.Libgcc), InlineData(Unwinder.Csos), InlineData(Unwinder.CsosAArch64)]
     public void InvalidCastsThrow(Unwinder unwinder) => AssertThrows(unwinder, "System.InvalidCastException", """
         class Animal { }
         class Dog : Animal { }
@@ -1057,7 +1057,7 @@ public partial class CodeGenTests
         }
         """);
 
-    [Theory, InlineData(Unwinder.Libgcc), InlineData(Unwinder.Csos)]
+    [Theory, InlineData(Unwinder.Libgcc), InlineData(Unwinder.Csos), InlineData(Unwinder.CsosAArch64)]
     public void UnboxingTheWrongTypeThrows(Unwinder unwinder) => AssertThrows(unwinder, "System.InvalidCastException", """
         static int Test()
         {
@@ -1143,7 +1143,7 @@ public partial class CodeGenTests
         }
         """);
 
-    [Theory, InlineData(Unwinder.Libgcc), InlineData(Unwinder.Csos)]
+    [Theory, InlineData(Unwinder.Libgcc), InlineData(Unwinder.Csos), InlineData(Unwinder.CsosAArch64)]
     public void StoringTheWrongTypeIntoACovariantArrayThrows(Unwinder unwinder) => AssertThrows(unwinder, "System.ArrayTypeMismatchException", """
         static int Test()
         {
@@ -1153,19 +1153,19 @@ public partial class CodeGenTests
         }
         """);
 
-    [Theory, InlineData(Unwinder.Libgcc), InlineData(Unwinder.Csos)]
+    [Theory, InlineData(Unwinder.Libgcc), InlineData(Unwinder.Csos), InlineData(Unwinder.CsosAArch64)]
     public void IndexingOutOfRangeThrows(Unwinder unwinder) => AssertThrows(unwinder, "System.IndexOutOfRangeException", """
         static int Test() => Get(new int[10], 10);
         static int Get(int[] array, int index) => array[index];
         """);
 
-    [Theory, InlineData(Unwinder.Libgcc), InlineData(Unwinder.Csos)]
+    [Theory, InlineData(Unwinder.Libgcc), InlineData(Unwinder.Csos), InlineData(Unwinder.CsosAArch64)]
     public void NegativeIndicesThrow(Unwinder unwinder) => AssertThrows(unwinder, "System.IndexOutOfRangeException", """
         static int Test() => Get(new int[10], -1);
         static int Get(int[] array, int index) => array[index];
         """);
 
-    [Theory, InlineData(Unwinder.Libgcc), InlineData(Unwinder.Csos)]
+    [Theory, InlineData(Unwinder.Libgcc), InlineData(Unwinder.Csos), InlineData(Unwinder.CsosAArch64)]
     public void NegativeArrayLengthsThrow(Unwinder unwinder) => AssertThrows(unwinder, "System.OverflowException", """
         static int Test() => new int[MinusOne()].Length;
         static int MinusOne() => -1;
@@ -1235,7 +1235,7 @@ public partial class CodeGenTests
         }
         """);
 
-    [Theory, InlineData(Unwinder.Libgcc), InlineData(Unwinder.Csos)]
+    [Theory, InlineData(Unwinder.Libgcc), InlineData(Unwinder.Csos), InlineData(Unwinder.CsosAArch64)]
     public void InvalidInterfaceCastsThrow(Unwinder unwinder) => AssertThrows(unwinder, "System.InvalidCastException", """
         interface INamed { int Name(); }
         class Rock { }
@@ -1779,6 +1779,8 @@ public partial class CodeGenTests
         Libgcc,
         /// <summary>Csos.Unwinder: the program is built into a native executable, the way the kernel is, and run.</summary>
         Csos,
+        /// <summary>Csos.Unwinder, with the program built for aarch64 (and run under QEMU's user mode on a host of another architecture).</summary>
+        CsosAArch64,
     }
 
     private static void AssertReturns(Unwinder unwinder, int expected, string program)
@@ -1786,7 +1788,7 @@ public partial class CodeGenTests
         if (unwinder == Unwinder.Libgcc)
             AssertReturns(expected, program);
         else
-            Assert.Equal(expected, LLVMTools.RunNative(CompileToIR(program, TestAssemblies.Unwinder)));
+            Assert.Equal(expected, RunNative(unwinder, program));
     }
 
     private static void AssertTraps(Unwinder unwinder, string program)
@@ -1794,7 +1796,14 @@ public partial class CodeGenTests
         if (unwinder == Unwinder.Libgcc)
             AssertTraps(program);
         else
-            Assert.True(LLVMTools.RunNative(CompileToIR(program, TestAssemblies.Unwinder)) is 132 or 133, "the program didn't trap");
+            Assert.True(RunNative(unwinder, program) is 132 or 133, "the program didn't trap");
+    }
+
+    /// <summary>Builds the program with Csos.Unwinder, for the host or for aarch64, and runs it.</summary>
+    private static int RunNative(Unwinder unwinder, string program)
+    {
+        string triple = unwinder == Unwinder.CsosAArch64 ? "aarch64-unknown-linux-gnu" : HostTriple;
+        return LLVMTools.RunNative(CompileToIRFor(triple, program, TestAssemblies.Unwinder), triple);
     }
 
     /// <summary>Runs the program's Test(), which must throw an exception of the type (or one derived from it).</summary>

@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Runtime.InteropServices;
 
 namespace Csosc.Tests;
 
@@ -31,29 +32,60 @@ internal static class LLVMTools
     }
 
     /// <summary>
-    /// Builds the IR (for the host, with Csos.Unwinder) into a static Linux executable without
-    /// a C library, the way the kernel is built: clang -O2, then ld.lld with a linker script that
-    /// keeps the unwind tables. Runs it and returns its exit code (128 + the signal, if one kills it).
+    /// Builds the IR (with Csos.Unwinder, for x86_64-pc-linux-gnu or aarch64-unknown-linux-gnu)
+    /// into a static Linux executable without a C library, the way the kernel is built: clang
+    /// -O2, then ld.lld with a linker script that keeps the unwind tables. Runs it, under QEMU's
+    /// user mode if it's for another architecture than the host's, and returns its exit code
+    /// (128 + the signal, if one kills it).
     /// </summary>
-    public static int RunNative(string ir)
+    public static int RunNative(string ir, string triple)
     {
+        var architecture = ArchitectureOf(triple);
+        string start = architecture switch
+        {
+            Architecture.X64 => X64Start,
+            Architecture.Arm64 => AArch64Start,
+            _ => throw new PlatformNotSupportedException($"no _start for {triple}"),
+        };
         string directory = TestAssemblies.NewDirectory();
         string Path(string name) => System.IO.Path.Combine(directory, name);
         File.WriteAllText(Path("program.ll"), ir);
-        File.WriteAllText(Path("start.S"), NativeStart);
+        File.WriteAllText(Path("start.S"), start);
         File.WriteAllText(Path("link.ld"), NativeLinkerScript);
-        RunTool("clang", ["--target=x86_64-pc-linux-gnu", "-O2", "-c", Path("program.ll"), "-o", Path("program.o")]);
-        RunTool("clang", ["--target=x86_64-pc-linux-gnu", "-c", Path("start.S"), "-o", Path("start.o")]);
+        RunTool("clang", [$"--target={triple}", "-O2", "-c", Path("program.ll"), "-o", Path("program.o")]);
+        RunTool("clang", [$"--target={triple}", "-c", Path("start.S"), "-o", Path("start.o")]);
         RunTool("ld.lld", ["-static", "-nostdlib", "--eh-frame-hdr", "-T", Path("link.ld"), Path("start.o"), Path("program.o"), "-o", Path("program")]);
-        var (exitCode, _, _) = Run(Path("program"), [], null);
+        var (exitCode, _, _) = architecture == RuntimeInformation.OSArchitecture
+            ? Run(Path("program"), [], null)
+            : Run(QemuUser(triple), [Path("program")], null);
         return exitCode;
+    }
+
+    /// <summary>The architecture an LLVM triple is for, by its first component.</summary>
+    private static Architecture ArchitectureOf(string triple) => triple.Split('-')[0] switch
+    {
+        "x86_64" => Architecture.X64,
+        "aarch64" => Architecture.Arm64,
+        "riscv64" => Architecture.RiscV64,
+        var other => throw new PlatformNotSupportedException($"no architecture for {other}"),
+    };
+
+    /// <summary>
+    /// QEMU's user mode for Linux programs of the triple's architecture: qemu-aarch64, say, or
+    /// the static build some distributions name qemu-aarch64-static.
+    /// </summary>
+    private static string QemuUser(string triple)
+    {
+        string qemu = "qemu-" + triple.Split('-')[0];
+        bool onPath = Environment.GetEnvironmentVariable("PATH")!.Split(':').Any(d => File.Exists(System.IO.Path.Combine(d, qemu)));
+        return onPath ? qemu : qemu + "-static";
     }
 
     /// <summary>
     /// _start calls main and exits with what it returns; its CFI says the stack ends there. exit
     /// is for tests that call it (there's no C library).
     /// </summary>
-    private const string NativeStart = """
+    private const string X64Start = """
             .text
             .globl _start
             .type _start, @function
@@ -73,6 +105,28 @@ internal static class LLVMTools
         exit:
             mov $231, %eax
             syscall
+        """;
+
+    /// <summary>The same for aarch64: the kernel starts it with sp 16-byte aligned.</summary>
+    private const string AArch64Start = """
+            .text
+            .globl _start
+            .type _start, @function
+        _start:
+            .cfi_startproc
+            .cfi_undefined x30
+            mov x29, xzr
+            mov x30, xzr
+            bl main
+            mov x8, #94     // exit_group
+            svc #0
+            .cfi_endproc
+
+            .globl exit
+            .type exit, @function
+        exit:
+            mov x8, #94
+            svc #0
         """;
 
     /// <summary>Each kind of section on its own pages; __eh_frame_hdr_start is where Csos.Unwinder finds the unwind tables.</summary>

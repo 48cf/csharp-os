@@ -70,7 +70,8 @@ An operating system written in C#, compiled ahead of time to native code through
 - `csosc.Tests/`: csosc's tests. Test programs are C# compiled in memory against Csos.CoreLib's
   sources; the LLVM tests check csosc's output with LLVM's `opt` and run it with `lli`. Exception
   tests also build it into a static Linux executable with Csos.Unwinder, the way the kernel is
-  built, and run that
+  built, and run that: for the host, and for aarch64 (under QEMU's user mode, `qemu-aarch64`, on
+  another host)
 
 ## Pipeline
 
@@ -88,7 +89,7 @@ frame that does. Calls inside a `try` block are invokes, whose landing pad does 
 catch clauses by type, filters, `finally` and fault blocks. Where .NET's instructions throw
 (using null, dividing by zero, indexing out of range, a failed cast, ...), compiled code checks
 and calls a throw helper. Under lli, the host's libgcc does the unwinding; in the kernel,
-`Csos.Unwinder` does, with the unwind tables the linker script keeps (x86-64 only, so far). An
+`Csos.Unwinder` does, with the unwind tables the linker script keeps (on x86-64 and AArch64). An
 exception nothing catches goes to `Exceptions.UnhandledExceptionHandler`: the kernel prints its
 message and halts. Unlike .NET, a filter runs in the second phase, after the
 `finally` blocks inside its `try` block (so those have run even if nothing catches the
@@ -285,15 +286,15 @@ linker to find: in C under lli, in assembly, or exported by another csos assembl
 ## Building
 
 Needs the .NET 10 SDK, LLVM (clang, ld.lld, and `opt` and `lli` for the tests), ACPICA's tools
-(`iasl` for the tests, `acpixtract` for `make acpi-dump`), and xorriso and QEMU to boot (with its
+(`iasl` for the tests, `acpixtract` for `make acpi-dump`), QEMU's user mode for aarch64 for the tests, and xorriso and QEMU to boot (with its
 SeaBIOS for microvm, `bios-microvm.bin`, for `make boot-test`; and for arm, `qemu-system-aarch64`
 and AAVMF, EDK2's UEFI for it). The first `make iso` downloads Limine's binary release into
 `build/limine`.
 
 `ARCH` says which architecture the kernel is built and booted for: `x86_64` (the default) or
 `aarch64`, as in `make ARCH=aarch64 run`. On arm, QEMU's `virt` machine boots it by UEFI, which
-passes the kernel QEMU's device tree; so far it gets as far as the heap and the collector,
-with the PL011 the device tree's `/chosen` names as its console, but no interrupts or devices.
+passes the kernel QEMU's device tree; so far it gets as far as the heap, the collector and
+exceptions, with the PL011 the device tree's `/chosen` names as its console, but no interrupts or devices.
 
     make        # build csosc and the IL under build/bin/
     make kernel # compile and link the kernel: build/$ARCH/kernel.ll, build/$ARCH/kernel.elf

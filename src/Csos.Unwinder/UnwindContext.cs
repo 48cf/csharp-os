@@ -1,13 +1,40 @@
 using System.Runtime.InteropServices;
+using Csos.Hardware;
 
 namespace Csos.Unwinder;
 
-/// <summary>The registers the unwinder tracks, by DWARF register number. x86-64 only, so far.</summary>
+/// <summary>
+/// The registers the unwinder tracks, each in a slot of the register arrays: the ones calls
+/// preserve, the stack pointer, the return address, and the two that pass a landing pad the
+/// exception. The slot is the DWARF register number, but for AArch64's d8 to d15.
+/// </summary>
+/// <remarks>
+/// x86-64: rax 0, rdx 1, rcx 2, rbx 3, rsi 4, rdi 5, rbp 6, rsp 7, r8 to r15 8 to 15, and 16 for
+/// the return address (a column of its own). AArch64: x0 to x30 0 to 30 (x30 is the link
+/// register, which is the return address's column), sp 31, and d8 to d15 (DWARF 72 to 79, the
+/// low halves of v8 to v15, which calls preserve) in slots 32 to 39.
+/// </remarks>
 internal static class Registers
 {
-    /// <summary>rax 0, rdx 1, rcx 2, rbx 3, rsi 4, rdi 5, rbp 6, rsp 7, r8 to r15 8 to 15, and the return address 16.</summary>
-    public const int Count = 17;
-    public const int StackPointer = 7;
+    /// <summary>Slots in the register arrays: as many as AArch64 needs (x86-64 uses the first 17).</summary>
+    public const int Count = 40;
+
+    public static int StackPointer => Arch.IsX86_64 ? 7 : 31;
+
+    /// <summary>The slot Context.Save puts the address it saved at in, and Context.Resume jumps to: the return address's column.</summary>
+    public static int ReturnAddress => Arch.IsX86_64 ? 16 : 30;
+
+    /// <summary>The slot of a DWARF register number; -1 for registers the unwinder doesn't track (ones calls don't preserve).</summary>
+    public static int Slot(int dwarf)
+    {
+        if (dwarf < 0)
+            return -1;
+        if (Arch.IsX86_64)
+            return dwarf <= 16 ? dwarf : -1;
+        if (dwarf <= 31)
+            return dwarf;
+        return dwarf is >= 72 and <= 79 ? dwarf - 40 : -1;
+    }
 }
 
 /// <summary>A value for each of the registers the unwinder tracks, by DWARF register number.</summary>
@@ -36,7 +63,7 @@ internal unsafe struct UnwindContext
     public void* Personality;
     /// <summary>The bytes of arguments pushed for the call (DW_CFA_GNU_args_size), which a landing pad expects popped.</summary>
     public nuint ArgsSize;
-    /// <summary>Which column of the frame's CFI rules is its return address.</summary>
+    /// <summary>The slot of the register its CFI says the return address is in.</summary>
     public int ReturnAddressRegister;
     /// <summary>Whether IP is where the frame was interrupted (an instruction), rather than a return address (just past a call).</summary>
     public bool IPIsExact;
