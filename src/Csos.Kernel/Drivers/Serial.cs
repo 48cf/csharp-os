@@ -6,8 +6,8 @@ namespace Csos.Kernel.Drivers;
 
 /// <summary>
 /// The serial port the kernel logs to: on x86-64, the first one (COM1, a 16550 UART at its I/O
-/// ports); elsewhere, the console the firmware names (a PL011's registers, from the device tree's
-/// /chosen), from once the kernel has found it (<see cref="UsePl011"/>). Until then, what's
+/// ports); elsewhere, the console the firmware names (from the device tree's /chosen: a PL011's
+/// registers, or a 16550's, memory-mapped), from once the kernel has found it. Until then, what's
 /// written waits in a buffer (the first 16 KiB of it), and comes out then. QEMU shows it with
 /// -serial stdio.
 /// </summary>
@@ -28,6 +28,12 @@ internal static unsafe class Serial
     private const uint Pl011TransmitFull = 1 << 5;
 
     private static uint* s_pl011;
+    // A memory-mapped 16550: its registers, each 1 << s_shift bytes after the last, s_width wide.
+    private static byte* s_ns16550;
+    private static int s_ns16550Shift, s_ns16550Width;
+
+    /// <summary>Whether there's a console to write to (else what's written waits).</summary>
+    private static bool HasConsole => Arch.IsX86_64 || s_pl011 != null || s_ns16550 != null;
 
     /// <summary>What's written before there's a console: no allocating, it's before the heap.</summary>
     [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential, Size = EarlySize)]
@@ -55,6 +61,25 @@ internal static unsafe class Serial
     public static void UsePl011(void* registers)
     {
         s_pl011 = (uint*)registers;
+        Flush();
+    }
+
+    /// <summary>
+    /// Logs to the memory-mapped 16550 whose registers (mapped uncached) are here, 1 &lt;&lt;
+    /// shift bytes apart and width bytes wide (the device tree's reg-shift and reg-io-width), as
+    /// the firmware set it up; starting with what's been written so far.
+    /// </summary>
+    public static void Use16550(void* registers, int shift, int width)
+    {
+        s_ns16550Shift = shift;
+        s_ns16550Width = width;
+        s_ns16550 = (byte*)registers;
+        Flush();
+    }
+
+    /// <summary>Writes out what was written before there was a console.</summary>
+    private static void Flush()
+    {
         fixed (EarlyBuffer* early = &s_early)
         {
             for (int i = 0; i < s_earlyLength; i++)
@@ -65,7 +90,7 @@ internal static unsafe class Serial
 
     public static void Write(char c)
     {
-        if (!Arch.IsX86_64 && s_pl011 == null)
+        if (!HasConsole)
         {
             if (s_earlyLength < EarlySize)
             {
@@ -87,12 +112,33 @@ internal static unsafe class Serial
                 Cpu.Pause();
             Port.Out8(Data, (byte)c);
         }
-        else
+        else if (s_pl011 != null)
         {
             while ((Volatile.Read(ref s_pl011[Pl011Flags / 4]) & Pl011TransmitFull) != 0)
                 Cpu.Pause();
             Volatile.Write(ref s_pl011[Pl011Data / 4], c);
         }
+        else
+        {
+            while ((Read16550(LineStatus - Com1) & TransmitterEmpty) == 0)
+                Cpu.Pause();
+            Write16550(Data - Com1, (byte)c);
+        }
+    }
+
+    private static byte Read16550(int register)
+    {
+        byte* address = s_ns16550 + (register << s_ns16550Shift);
+        return s_ns16550Width == 4 ? (byte)Volatile.Read(ref *(uint*)address) : Volatile.Read(ref *address);
+    }
+
+    private static void Write16550(int register, byte value)
+    {
+        byte* address = s_ns16550 + (register << s_ns16550Shift);
+        if (s_ns16550Width == 4)
+            Volatile.Write(ref *(uint*)address, value);
+        else
+            Volatile.Write(ref *address, value);
     }
 
     public static void Write(string text)

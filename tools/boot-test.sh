@@ -1,7 +1,7 @@
 #!/bin/sh
 # Boots an ISO in QEMU without a display, and waits until the serial output has a line, or a
 # timeout passes. Prints the serial output; fails if the line never came. QEMU, if set, is the
-# QEMU to run (qemu-system-x86_64, or qemu-system-aarch64, which boots the image from a virtio
+# QEMU to run (qemu-system-x86_64, or qemu-system-aarch64 or -riscv64, which boot the image from a virtio
 # disk); QEMUFLAGS, if set, replaces the machine's flags (-M q35 -m 256M).
 #
 #   tools/boot-test.sh ISO LINE [TIMEOUT_SECONDS]
@@ -15,7 +15,7 @@ trap 'rm -f "$log"' EXIT
 
 qemu=${QEMU:-qemu-system-x86_64}
 case "$qemu" in
-*aarch64*)
+*aarch64*|*riscv64*)
     accel=""
     boot="-drive file=$iso,if=none,id=boot,format=raw,readonly=on -device virtio-blk-pci,drive=boot,bootindex=0"
     ;;

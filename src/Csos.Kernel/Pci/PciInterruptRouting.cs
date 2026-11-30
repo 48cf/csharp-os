@@ -66,7 +66,7 @@ internal static class PciInterruptRouting
         try
         {
             var (irqPin, configuration) = FdtDevices.Resolve(FdtInterrupts.Map(node, [unit, 0, 0], [(uint)pin + 1]));
-            return new IrqResource(irqPin, configuration);
+            return irqPin != null ? new IrqResource(irqPin, configuration) : null;
         }
         catch (FdtException e)
         {

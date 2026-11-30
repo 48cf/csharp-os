@@ -23,6 +23,8 @@ internal static unsafe partial class Program
         Serial.WriteLine("csos: hello from C#");
         if (Arch.IsAArch64)
             ExceptionVectors.Initialize(image);
+        else if (Arch.IsRiscV64)
+            TrapVectors.Initialize(image);
         Exceptions.UnhandledExceptionHandler = &OnUnhandledException;
 
         if (!Limine.BaseRevisionSupported)
@@ -60,7 +62,8 @@ internal static unsafe partial class Program
     /// <summary>
     /// Starts the interrupt controllers, then the clock, and enables interrupts. On x86-64, the
     /// local and I/O APICs the MADT describes, or else (or with noapic on the command line) the
-    /// 8259s; on AArch64, the GICv3 the device tree describes.
+    /// 8259s; on AArch64, the GICv3 the device tree describes; on RISC-V, the boot hart's local
+    /// interrupts and the PLIC behind them.
     /// </summary>
     private static void StartInterrupts()
     {
@@ -71,7 +74,17 @@ internal static unsafe partial class Program
             Idt.Initialize();
             InterruptControllers.Initialize(allowApic: !(Limine.CommandLine ?? "").Contains("noapic"));
         }
-        else if (FdtDevices.Tree == null || GicV3.Start(FdtDevices.Tree) == null)
+        else if (FdtDevices.Tree == null)
+        {
+            Panic.Halt("interrupts: there's no device tree to say where the interrupt controllers are");
+        }
+        else if (Arch.IsRiscV64)
+        {
+            var hart = RiscVLocalInterrupts.Start(FdtDevices.Tree, Limine.RiscVBootHartId);
+            if (Plic.Start(FdtDevices.Tree, hart) == null)
+                Serial.WriteLine("csos: interrupts: no PLIC, so devices' interrupts won't come");
+        }
+        else if (GicV3.Start(FdtDevices.Tree) == null)
         {
             Panic.Halt("interrupts: no GICv3 in the device tree");
         }

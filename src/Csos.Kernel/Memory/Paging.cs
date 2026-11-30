@@ -1,5 +1,6 @@
 using Csos.Hardware;
 using ArmRegisters = Csos.Hardware.Arm64.SystemRegisters;
+using RiscVSupervisor = Csos.Hardware.RiscV.Supervisor;
 using X64Registers = Csos.Hardware.X64.SystemRegisters;
 
 namespace Csos.Kernel.Memory;
@@ -25,10 +26,11 @@ internal enum CacheMode
 
 /// <summary>
 /// Four-level page tables, mapping virtual addresses to physical ones in 4 KiB pages or 2 MiB
-/// large pages: x86-64's (whose root is the PML4), or AArch64's with a 4 KiB granule and 48-bit
-/// addresses (the same shape: level 4 here is its level 0, and a large page is a level 2 block).
-/// On AArch64 they're the kernel's half of the address space, TTBR1's. The tables are frames from
-/// PhysicalMemory, reached through the direct map.
+/// large pages: x86-64's (whose root is the PML4), AArch64's with a 4 KiB granule and 48-bit
+/// addresses (the same shape: level 4 here is its level 0, and a large page is a level 2 block),
+/// or RISC-V's Sv48 (level 4 is its level 3; a large page is a megapage). On AArch64 they're the
+/// kernel's half of the address space, TTBR1's. The tables are frames from PhysicalMemory,
+/// reached through the direct map.
 /// </summary>
 internal static unsafe class Paging
 {
@@ -73,8 +75,24 @@ internal static unsafe class Paging
     private const ulong ArmMairMask = 0xFFFF_FF00_0000_0000;
     private const ulong ArmMairValue = 0xFFUL << (8 * ArmWriteBack) | 0x44UL << (8 * ArmNonCacheable) | 0x00UL << (8 * ArmDevice);
 
+    // RISC-V's PTE bits (bit 0, valid, is Present's). An entry with none of R, W and X points
+    // to a table; one with any maps a page. A and D must be set already, or the access faults
+    // (the kernel doesn't track them). Global: in every address space.
+    private const ulong RiscVRead = 1UL << 1, RiscVWrite = 1UL << 2, RiscVExecute = 1UL << 3;
+    private const ulong RiscVGlobal = 1UL << 5, RiscVAccessed = 1UL << 6, RiscVDirty = 1UL << 7;
+    /// <summary>satp's mode for Sv48.</summary>
+    private const ulong RiscVSv48 = 9UL << 60;
+
     /// <summary>The physical address in an entry (x86-64 has room for 52 bits; AArch64, without LPA2, 48).</summary>
     private static ulong AddressMask => Arch.IsX86_64 ? 0x000F_FFFF_FFFF_F000UL : 0x0000_FFFF_FFFF_F000UL;
+
+    /// <summary>The physical address (of a table or a page) an entry has: in place on x86-64 and AArch64; RISC-V's is its page number, from bit 10.</summary>
+    private static ulong AddressOf(ulong entry) =>
+        Arch.IsRiscV64 ? (entry >> 10 & 0xFFF_FFFF_FFFF) << 12 : entry & AddressMask;
+
+    /// <summary>A physical address as an entry has it.</summary>
+    private static ulong Encode(ulong physical) =>
+        Arch.IsRiscV64 ? (physical >> 12) << 10 : physical & AddressMask;
 
     private const uint EferMsr = 0xC000_0080;
     private const ulong EferNoExecuteEnable = 1UL << 11;
@@ -94,7 +112,13 @@ internal static unsafe class Paging
     /// </summary>
     public static void InitializeCpu()
     {
-        if (Arch.IsX86_64)
+        if (Arch.IsRiscV64)
+        {
+            // The bootloader's paging mode, which the kernel's tables keep.
+            if ((RiscVSupervisor.ReadSatp() & 0xFUL << 60) != RiscVSv48)
+                Panic.Halt("paging: the bootloader didn't turn on Sv48");
+        }
+        else if (Arch.IsX86_64)
         {
             X64Registers.WriteMsr(EferMsr, X64Registers.ReadMsr(EferMsr) | EferNoExecuteEnable);
             X64Registers.WriteMsr(PatMsr, PatValue);
@@ -118,12 +142,17 @@ internal static unsafe class Paging
     {
         if (Arch.IsX86_64)
             X64Registers.WriteCr3(root);
-        else
+        else if (Arch.IsAArch64)
             ArmRegisters.SwitchKernelTables(root);
+        else
+            RiscVSupervisor.SwitchTables(RiscVSv48 | root >> 12);
     }
 
     /// <summary>The current address space's top-level table.</summary>
-    public static ulong Current => (Arch.IsX86_64 ? X64Registers.ReadCr3() : ArmRegisters.ReadTtbr1()) & AddressMask;
+    public static ulong Current =>
+        Arch.IsX86_64 ? X64Registers.ReadCr3() & AddressMask
+        : Arch.IsAArch64 ? ArmRegisters.ReadTtbr1() & AddressMask
+        : (RiscVSupervisor.ReadSatp() & 0xFFF_FFFF_FFFF) << 12;
 
     /// <summary>
     /// Maps the 4 KiB page at virt to the frame at physical. Returns false if a page table
@@ -134,7 +163,7 @@ internal static unsafe class Paging
         ulong* entry = Walk(root, virt, level: 1, create: true);
         if (entry == null || (*entry & Present) != 0)
             return false;
-        *entry = (physical & AddressMask) | Flags(access, cache, large: false);
+        *entry = Encode(physical) | Flags(access, cache, large: false);
         Published();
         return true;
     }
@@ -145,7 +174,7 @@ internal static unsafe class Paging
         ulong* entry = Walk(root, virt, level: 2, create: true);
         if (entry == null || (*entry & Present) != 0)
             return false;
-        *entry = (physical & AddressMask) | Flags(access, cache, large: true);
+        *entry = Encode(physical) | Flags(access, cache, large: true);
         Published();
         return true;
     }
@@ -187,14 +216,16 @@ internal static unsafe class Paging
         ulong* entry = Walk(root, virt, level: 1, create: false);
         if (entry == null || (*entry & Present) == 0)
             return 0;
-        ulong physical = *entry & AddressMask;
+        ulong physical = AddressOf(*entry);
         *entry = 0;
         if (root == Current)
         {
             if (Arch.IsX86_64)
                 X64Registers.InvalidatePage(virt);
-            else
+            else if (Arch.IsAArch64)
                 ArmRegisters.InvalidatePage(virt);
+            else
+                RiscVSupervisor.InvalidatePage(virt);
         }
         return physical;
     }
@@ -211,9 +242,9 @@ internal static unsafe class Paging
             if (level == 1 || (level <= 3 && IsLargePage(entry)))
             {
                 ulong pageSize = 1UL << (12 + 9 * (level - 1));
-                return (entry & AddressMask & ~(pageSize - 1)) + virt % pageSize;
+                return (AddressOf(entry) & ~(pageSize - 1)) + virt % pageSize;
             }
-            table = entry & AddressMask;
+            table = AddressOf(entry);
         }
         return ulong.MaxValue;
     }
@@ -237,14 +268,14 @@ internal static unsafe class Paging
                 if (next == 0)
                     return null;
                 // Tables allow everything; the last level's entry says what the page allows.
-                *entry = next | (Arch.IsX86_64 ? Present | Writable : Present | ArmTableOrPage);
+                *entry = Encode(next) | (Arch.IsX86_64 ? Present | Writable : Arch.IsAArch64 ? Present | ArmTableOrPage : Present);
                 Published();
             }
             else if (IsLargePage(*entry))
             {
                 return null;
             }
-            table = *entry & AddressMask;
+            table = AddressOf(*entry);
         }
         return (ulong*)PhysicalMemory.ToVirtual(table) + Index(virt, level);
     }
@@ -253,7 +284,10 @@ internal static unsafe class Paging
     private static ulong Index(ulong virt, int level) => (virt >> (12 + 9 * (level - 1))) & 511;
 
     /// <summary>Whether an entry above the last level maps a large page (a block) rather than pointing to a table.</summary>
-    private static bool IsLargePage(ulong entry) => Arch.IsX86_64 ? (entry & Large) != 0 : (entry & ArmTableOrPage) == 0;
+    private static bool IsLargePage(ulong entry) =>
+        Arch.IsX86_64 ? (entry & Large) != 0
+        : Arch.IsAArch64 ? (entry & ArmTableOrPage) == 0
+        : (entry & (RiscVRead | RiscVWrite | RiscVExecute)) != 0;
 
     /// <summary>
     /// Makes entries just written visible to the CPU's table walks. x86-64's walks see them
@@ -265,12 +299,16 @@ internal static unsafe class Paging
     {
         if (Arch.IsAArch64)
             ArmRegisters.TableWriteBarrier();
+        else if (Arch.IsRiscV64)
+            RiscVSupervisor.TableWriteBarrier();
     }
 
     private static ulong Flags(PageAccess access, CacheMode cache, bool large)
     {
         if (Arch.IsAArch64)
             return ArmFlags(access, cache, large);
+        if (Arch.IsRiscV64)
+            return RiscVFlags(access);
         ulong flags = Present | (large ? Large : 0);
         if ((access & PageAccess.Write) != 0)
             flags |= Writable;
@@ -282,6 +320,21 @@ internal static unsafe class Paging
             CacheMode.Uncached => CacheDisable | WriteThrough,                         // PAT entry 3
             _ => 0,                                                                    // PAT entry 0
         };
+        return flags;
+    }
+
+    /// <summary>
+    /// RISC-V's leaf entry bits: readable always, writable or executable as access says. How it's
+    /// cached is the physical address's (its PMA): Svpbmt could say otherwise, which the kernel
+    /// doesn't use yet, so device registers are uncached because the machine says they are.
+    /// </summary>
+    private static ulong RiscVFlags(PageAccess access)
+    {
+        ulong flags = Present | RiscVRead | RiscVGlobal | RiscVAccessed;
+        if ((access & PageAccess.Write) != 0)
+            flags |= RiscVWrite | RiscVDirty;
+        if ((access & PageAccess.Execute) != 0)
+            flags |= RiscVExecute;
         return flags;
     }
 

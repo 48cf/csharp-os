@@ -12,11 +12,11 @@
 # make test       run csosc's tests (needs LLVM's opt and lli on PATH), Csos.Acpi's (needs iasl) and Csos.Fdt's (needs dtc)
 # make clean      remove build/
 #
-# The first make iso downloads Limine's binary release into build/limine; and, for arm, the first
-# boot downloads EDK2's UEFI firmware (osdev0's stable builds) into build/edk2-ovmf.
+# The first make iso downloads Limine's binary release into build/limine; and, for arm and RISC-V,
+# the first boot downloads EDK2's UEFI firmware (osdev0's stable builds) into build/edk2-ovmf.
 #
-# ARCH=x86_64 (the default) or ARCH=aarch64 says which architecture the kernel, the image and
-# QEMU are for: make ARCH=aarch64 run.
+# ARCH=x86_64 (the default), ARCH=aarch64 or ARCH=riscv64 says which architecture the kernel, the
+# image and QEMU are for: make ARCH=aarch64 run.
 
 ARCH ?= x86_64
 DOTNET ?= dotnet
@@ -52,8 +52,22 @@ CLANGFLAGS :=
 LDEMULATION := aarch64elf
 EFI_LOADER := BOOTAA64.EFI
 boot-media = -drive file=$(1),if=none,id=boot,format=raw,readonly=on -device virtio-blk-pci,drive=boot,bootindex=0
+else ifeq ($(ARCH),riscv64)
+QEMU ?= qemu-system-riscv64
+# QEMU's RISC-V virt machine, as arm's: booted by UEFI (EDK2, on OpenSBI) with QEMU's device tree,
+# a virtio-rng on virtio-mmio too, and a ramfb.
+QEMUFLAGS ?= -M virt,acpi=off -cpu rv64 -m 256M \
+	-drive if=pflash,unit=0,format=raw,file=$(EDK2)/ovmf-code-riscv64.fd,readonly=on $(DEVICES) \
+	-global virtio-mmio.force-legacy=false -device virtio-rng-device -device ramfb
+KVM :=
+# RV64GC with the double-precision float ABI; medany: code and data within 2 GiB of each other,
+# anywhere (the kernel is in the top 2 GiB).
+CLANGFLAGS := -march=rv64gc -mabi=lp64d -mcmodel=medany
+LDEMULATION := elf64lriscv
+EFI_LOADER := BOOTRISCV64.EFI
+boot-media = -drive file=$(1),if=none,id=boot,format=raw,readonly=on -device virtio-blk-pci,drive=boot,bootindex=0
 else
-$(error ARCH=$(ARCH): csos is built for x86_64 and aarch64)
+$(error ARCH=$(ARCH): csos is built for x86_64, aarch64 and riscv64)
 endif
 export QEMU QEMUFLAGS
 
@@ -89,7 +103,7 @@ kernel: all
 	mkdir -p $(OUT)
 	$(CSOSC) compile --target $(TARGET) -o $(OUT)/kernel.ll $(ASSEMBLIES)
 	clang --target=$(TARGET) -O2 $(CLANGFLAGS) -c $(OUT)/kernel.ll -o $(OUT)/kernel.o
-	for source in $(ASM); do clang --target=$(TARGET) -c $$source -o $(OUT)/$$(basename $$source .S).o || exit 1; done
+	for source in $(ASM); do clang --target=$(TARGET) $(CLANGFLAGS) -c $$source -o $(OUT)/$$(basename $$source .S).o || exit 1; done
 	ld.lld -m $(LDEMULATION) -nostdlib -static -z max-page-size=0x1000 --eh-frame-hdr -T $(PLATFORM)/linker.ld \
 		$(patsubst $(PLATFORM)/%.S,$(OUT)/%.o,$(ASM)) $(OUT)/kernel.o -o $(OUT)/kernel.elf
 
@@ -141,8 +155,8 @@ MICROVMFLAGS := -M microvm,acpi=on,pit=on,pic=on,rtc=on -m 256M -bios $(MICROVM_
 	-device virtio-rng-device
 
 # On x86-64, boots it three times: as it is; with noapic on the command line (the 8259 PICs,
-# the PIT as the clock, and virtio polled); and on microvm (virtio over MMIO). On arm, once, on virt
-# (with TCG, so it's given longer).
+# the PIT as the clock, and virtio polled); and on microvm (virtio over MMIO). On arm and RISC-V,
+# once, on virt (with TCG, so it's given longer).
 ifeq ($(ARCH),x86_64)
 boot-test: iso $(FIRMWARE)
 	tools/boot-test.sh $(ISO) "csos: boot ok"
@@ -157,7 +171,7 @@ endif
 # Boots with test=page-fault, then test=stack-overflow, on the command line: the kernel faults
 # on purpose, and must stop with a backtrace.
 # (arm boots under TCG, so it's given longer.)
-BOOT_TIMEOUT := $(if $(filter aarch64,$(ARCH)),120,30)
+BOOT_TIMEOUT := $(if $(filter x86_64,$(ARCH)),30,120)
 fault-test: kernel $(LIMINE)/limine $(FIRMWARE)
 	$(call make-iso,$(OUT)/csos-page-fault.iso,test=page-fault)
 	tools/boot-test.sh $(OUT)/csos-page-fault.iso "csos: backtrace:" $(BOOT_TIMEOUT)

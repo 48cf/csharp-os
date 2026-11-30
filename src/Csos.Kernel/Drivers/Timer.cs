@@ -5,6 +5,7 @@ using System.Threading.Tasks;
 using Csos.Hardware;
 using Csos.Fdt;
 using Csos.Hardware.Arm64;
+using Csos.Hardware.RiscV;
 using Csos.Hardware.X64;
 using Csos.Kernel.Devices;
 using Csos.Kernel.Interrupts;
@@ -17,6 +18,8 @@ namespace Csos.Kernel.Drivers;
 /// local APIC's timer, whose rate (the bus clock's) is measured against the PIT first; otherwise
 /// the PIT (8253/8254) itself, on ISA IRQ 0. On AArch64, it's the generic timer's virtual timer,
 /// whose counter's rate CNTFRQ_EL0 says, on the interrupt the device tree's timer node gives it.
+/// On RISC-V, it's the SBI's timer, on the hart's timer interrupt, counting at the device tree's
+/// timebase-frequency.
 /// </summary>
 internal static unsafe class Timer
 {
@@ -46,7 +49,7 @@ internal static unsafe class Timer
     /// <summary>The local APIC timer's ticks per second (with the divider), or 0 if it isn't the clock.</summary>
     public static ulong ApicTimerRate { get; private set; }
 
-    /// <summary>The generic timer's counter's rate, in Hz, or 0 if it isn't the clock.</summary>
+    /// <summary>The counter's rate, in Hz (AArch64's generic timer's, RISC-V's time CSR's), or 0 if it isn't the clock.</summary>
     public static ulong CounterFrequency { get; private set; }
 
     // The generic timer: its counts per tick, and the count of the next tick.
@@ -59,8 +62,71 @@ internal static unsafe class Timer
         s_nextDeadline = ulong.MaxValue;
         if (Arch.IsAArch64)
             StartGenericTimer();
+        else if (Arch.IsRiscV64)
+            StartRiscVTimer();
         else
             StartX64Timer();
+    }
+
+    /// <summary>The counter (AArch64's generic timer's virtual count, RISC-V's time), at CounterFrequency.</summary>
+    private static ulong ReadCounter() => Arch.IsAArch64 ? GenericTimer.ReadVirtualCount() : Supervisor.ReadTime();
+
+    /// <summary>
+    /// Waits busily for the microseconds: on x86-64, each read of port 0x80 (the POST code port,
+    /// which nothing decodes) takes about one; elsewhere, the counter says when it's been long
+    /// enough (its rate is the hardware's, so this works before the clock starts).
+    /// </summary>
+    public static void Stall(uint microseconds)
+    {
+        if (Arch.IsX86_64)
+        {
+            for (uint i = 0; i < microseconds; i++)
+                Port.In8(0x80);
+            return;
+        }
+        ulong frequency = Arch.IsAArch64 ? GenericTimer.ReadFrequency() : TimebaseFrequency();
+        ulong end = ReadCounter() + (frequency * microseconds + 999_999) / 1_000_000;
+        while (ReadCounter() < end)
+            Cpu.Pause();
+    }
+
+    /// <summary>
+    /// The SBI timer, firing every tick: its next deadline goes a tick further each time (so ticks
+    /// don't drift however late the handler is), which also clears its interrupt.
+    /// </summary>
+    private static void StartRiscVTimer()
+    {
+        CounterFrequency = TimebaseFrequency();
+        if (CounterFrequency == 0)
+            Panic.Halt("timer: the device tree doesn't say /cpus' timebase-frequency");
+        s_countsPerTick = CounterFrequency / Frequency;
+        var pin = RiscVLocalInterrupts.Boot.Pin(RiscVLocalInterrupts.TimerCause);
+        s_nextCompare = Supervisor.ReadTime() + s_countsPerTick;
+        Supervisor.SetTimer(s_nextCompare);
+        pin.Configure(new IrqConfiguration(TriggerMode.Level, Polarity.High));
+        pin.Subscribe("sbi timer", () =>
+        {
+            s_nextCompare += s_countsPerTick;
+            ulong now = Supervisor.ReadTime();
+            if (s_nextCompare <= now)
+                s_nextCompare = now + s_countsPerTick; // far behind: skip the ticks missed
+            Supervisor.SetTimer(s_nextCompare);
+            Tick();
+            return IrqResult.Handled;
+        });
+        Cpu.EnableInterrupts();
+    }
+
+    /// <summary>The rate RISC-V's time counts at: /cpus' timebase-frequency (or a cpu node's), in the device tree.</summary>
+    private static ulong TimebaseFrequency()
+    {
+        var cpus = FdtDevices.Tree?.Root.Child("cpus");
+        if (cpus == null)
+            return 0;
+        var frequency = cpus.Property("timebase-frequency");
+        foreach (var cpu in cpus.Children)
+            frequency ??= cpu.Property("timebase-frequency");
+        return frequency == null ? 0 : frequency.Value.Length == 8 ? frequency.AsCells()[1] | (ulong)frequency.AsCells()[0] << 32 : frequency.AsU32();
     }
 
     private static void StartX64Timer()

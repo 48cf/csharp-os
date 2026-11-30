@@ -1,7 +1,6 @@
 using System.Threading;
 using Csos.Acpi;
 using Csos.Hardware;
-using Csos.Hardware.Arm64;
 using Csos.Hardware.X64;
 using Csos.Kernel.Drivers;
 using Csos.Kernel.Memory;
@@ -132,23 +131,8 @@ internal sealed unsafe class AmlHost : IAcpiHost
         return true;
     }
 
-    /// <summary>
-    /// Waits busily: on x86-64, each read of port 0x80 (the POST code port, which nothing decodes)
-    /// takes about a microsecond; on AArch64, the generic timer's counter says when it's been long enough.
-    /// </summary>
-    public void Stall(uint microseconds)
-    {
-        if (Arch.IsX86_64)
-        {
-            for (uint i = 0; i < microseconds; i++)
-                Port.In8(0x80);
-            return;
-        }
-        ulong frequency = GenericTimer.ReadFrequency();
-        ulong end = GenericTimer.ReadVirtualCount() + (frequency * microseconds + 999_999) / 1_000_000;
-        while (GenericTimer.ReadVirtualCount() < end)
-            Cpu.Pause();
-    }
+    /// <summary>Waits busily.</summary>
+    public void Stall(uint microseconds) => Drivers.Timer.Stall(microseconds);
 
     /// <summary>Waits for the timer to tick past the time, halting between ticks.</summary>
     public void Sleep(uint milliseconds)

@@ -27,6 +27,7 @@ internal static unsafe class Limine
     private static Request s_executableCmdline = new(0x4b161536e598651e, 0xb390ad4a2f1f303a);
     private static Request s_rsdp = new(0xc5e77b6b397e7b43, 0x27637845accdcf3c);
     private static Request s_deviceTree = new(0xb40ddb48fb54bac7, 0x545081493f81ffb7);
+    private static Request s_riscVBootHart = new(0x1369359f025525f9, 0x2ff2a56178391bb6);
 
     /// <summary>Whether the bootloader follows the base revision the kernel asked for (it then zeroes the tag's last field).</summary>
     public static bool BaseRevisionSupported => Volatile.Read(ref s_baseRevision.Revision) == 0;
@@ -43,6 +44,9 @@ internal static unsafe class Limine
 
     /// <summary>Where ACPI's root system description pointer is, or null if there's no ACPI.</summary>
     public static RsdpResponse* Rsdp => (RsdpResponse*)s_rsdp.Response;
+
+    /// <summary>On RISC-V, the boot hart's ID (its mhartid, its cpu node's reg); 0 if the bootloader doesn't say.</summary>
+    public static ulong RiscVBootHartId => s_riscVBootHart.Response != null ? ((ulong*)s_riscVBootHart.Response)[1] : 0;
 
     /// <summary>The device tree blob the firmware gave, or null if there's none.</summary>
     public static DeviceTreeResponse* DeviceTree => (DeviceTreeResponse*)s_deviceTree.Response;

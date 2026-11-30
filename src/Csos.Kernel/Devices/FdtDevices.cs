@@ -13,6 +13,7 @@ namespace Csos.Kernel.Devices;
 /// </summary>
 internal interface IFdtInterruptController
 {
+    /// <summary>The pin the specifier names, and how to configure it; a null pin if it names none (a context firmware keeps for itself).</summary>
     (IrqPin Pin, IrqConfiguration Configuration) Translate(uint[] specifier);
 }
 
@@ -102,7 +103,8 @@ internal static unsafe class FdtDevices
             if (!s_interruptControllers.ContainsKey(interrupt.Controller))
                 continue;
             var (pin, configuration) = Resolve(interrupt);
-            device.AddResource(new IrqResource(pin, configuration));
+            if (pin != null)
+                device.AddResource(new IrqResource(pin, configuration));
         }
     }
 
@@ -190,17 +192,23 @@ internal static unsafe class FdtDevices
     }
 
     /// <summary>
-    /// Logs to the console /chosen names, if it's a UART the kernel can drive (a PL011): from
-    /// then on, Serial writes there.
+    /// Logs to the console /chosen names, if it's a UART the kernel can drive (a PL011, or a
+    /// memory-mapped 16550): from then on, Serial writes there.
     /// </summary>
     public static void StartConsole()
     {
         var console = Tree?.StdoutNode;
-        if (console == null || !console.IsCompatible("arm,pl011"))
+        if (console == null)
             return;
+        bool pl011 = console.IsCompatible("arm,pl011");
+        bool ns16550 = console.IsCompatible("ns16550a") || console.IsCompatible("ns16550");
         var registers = console.Registers;
-        if (registers.Length == 0)
+        if (registers.Length == 0 || !(pl011 || ns16550))
             return;
-        Serial.UsePl011(KernelAddressSpace.MapPhysical(registers[0].Address, registers[0].Size, CacheMode.Uncached));
+        void* mapped = KernelAddressSpace.MapPhysical(registers[0].Address, registers[0].Size, CacheMode.Uncached);
+        if (pl011)
+            Serial.UsePl011(mapped);
+        else
+            Serial.Use16550(mapped, (int)(console.Property("reg-shift")?.AsU32() ?? 0), (int)(console.Property("reg-io-width")?.AsU32() ?? 1));
     }
 }

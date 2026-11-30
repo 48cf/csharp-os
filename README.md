@@ -33,7 +33,8 @@ An operating system written in C#, compiled ahead of time to native code through
     allocation, type checks, throwing exceptions and the personality routine that dispatches
     them, `memcpy` and friends; and `Csos.Hardware`,
     the CPU's instructions as inline assembly (`Cpu`, for every architecture; `X64`: port I/O,
-    control registers, MSRs; `Arm64`: system registers, barriers, TLB maintenance)
+    control registers, MSRs; `Arm64`: system registers, barriers, TLB maintenance; `RiscV`:
+    S-mode's CSRs, TLB maintenance and the SBI)
   - `Csos.Unwinder`: the `_Unwind_*` functions exceptions are thrown with, for the kernel: it walks
     the stack with the unwind tables (`.eh_frame`) LLVM writes for every function
   - `Csos.Acpi`: ACPI's namespace and the AML interpreter that builds it from the DSDT and
@@ -64,14 +65,15 @@ An operating system written in C#, compiled ahead of time to native code through
 - `platform/`: what isn't C#, for each architecture: the entry stub that turns floating point
   on, switches to the kernel's own stack and tells `Main` where the kernel's sections are
   (`entry.S`), the linker script, the interrupt stubs (`interrupts.S` on x86-64; on AArch64,
-  the exception vector table, `vectors.S`); and Limine's configuration (`limine.conf`)
+  the exception vector table, `vectors.S`; on RISC-V, the trap vector, `traps.S`); and Limine's
+  configuration (`limine.conf`)
 - `tools/boot-test.sh`: boots an image in QEMU without a display and waits for a line on the serial port
 - `tools/dump-acpi.sh`: takes the ACPI tables a kernel booted with `acpi-dump` prints out of its log
 - `csosc.Tests/`: csosc's tests. Test programs are C# compiled in memory against Csos.CoreLib's
   sources; the LLVM tests check csosc's output with LLVM's `opt` and run it with `lli`. Exception
   tests also build it into a static Linux executable with Csos.Unwinder, the way the kernel is
-  built, and run that: for the host, and for aarch64 (under QEMU's user mode, `qemu-aarch64`, on
-  another host)
+  built, and run that: for the host, and for aarch64 and riscv64 (under QEMU's user mode,
+  `qemu-aarch64` and `qemu-riscv64`, on a host of another architecture)
 
 ## Pipeline
 
@@ -89,7 +91,8 @@ frame that does. Calls inside a `try` block are invokes, whose landing pad does 
 catch clauses by type, filters, `finally` and fault blocks. Where .NET's instructions throw
 (using null, dividing by zero, indexing out of range, a failed cast, ...), compiled code checks
 and calls a throw helper. Under lli, the host's libgcc does the unwinding; in the kernel,
-`Csos.Unwinder` does, with the unwind tables the linker script keeps (on x86-64 and AArch64). An
+`Csos.Unwinder` does, with the unwind tables the linker script keeps (on x86-64, AArch64 and
+RISC-V). An
 exception nothing catches goes to `Exceptions.UnhandledExceptionHandler`: the kernel prints its
 message and halts. Unlike .NET, a filter runs in the second phase, after the
 `finally` blocks inside its `try` block (so those have run even if nothing catches the
@@ -312,6 +315,20 @@ with `FdtDevices`), which turns its specifier into a pin and how to configure it
 the generic timer's virtual timer (at EL2, under VHE, the EL2 virtual timer), on the
 interrupt the device tree's `arm,armv8-timer` node gives it, at the rate `CNTFRQ_EL0` says.
 
+On RISC-V, every trap comes through the trap vector (`platform/riscv64/traps.S`, `stvec`) to
+`TrapVectors.Dispatch`, with the interrupted code's registers, `sepc`, `sstatus`, `scause` and
+`stval`. Traps switch to a stack of their own: `sscratch` holds its top, which entry swaps with
+`sp` (and is 0 while a trap is handled, so a fault in a handler stays on that stack). An
+exception stops the kernel with what `scause` says, the registers and a backtrace (the trap
+entry's CFI has the PC in column 64, saved as `sepc`). An interrupt goes to the boot hart's
+local interrupt controller (`RiscVLocalInterrupts`, the device tree's `riscv,cpu-intc`), whose
+pins are the causes: the timer's (5) and the external interrupt (9), which the PLIC (`Plic`)
+is subscribed to: it claims each source pending and raises its pin, whose end of interrupt
+completes it, in the boot hart's S-mode context (the one of its `interrupts-extended` that goes
+to cause 9). Entries OpenSBI marks as all ones (the M-mode contexts it keeps) are no interrupt.
+The clock is the SBI's timer (`set_timer`), at the device tree's `timebase-frequency`. Paging
+is Sv48's, as the bootloader leaves it; memory types are the machine's PMAs (Svpbmt isn't used yet).
+
 Native code (boot code, interrupt stubs, C) enters the program through `[UnmanagedCallersOnly]`
 methods. Each is exported under its `EntryPoint`, or, without one, under `Namespace.Type.Method`
 (nested types joined by dots too). Two methods exported under the same name are an error. The
@@ -321,23 +338,25 @@ linker to find: in C under lli, in assembly, or exported by another csos assembl
 ## Building
 
 Needs the .NET 10 SDK, LLVM (clang, ld.lld, and `opt` and `lli` for the tests), ACPICA's tools
-(`iasl` for the tests, `acpixtract` for `make acpi-dump`), QEMU's user mode for aarch64 for the tests, and xorriso and QEMU to boot (with its
-SeaBIOS for microvm, `bios-microvm.bin`, for `make boot-test`; and for arm,
-`qemu-system-aarch64`). The first `make iso` downloads Limine's binary release into
-`build/limine`, and the first arm boot EDK2's UEFI firmware (osdev0's stable builds) into
-`build/edk2-ovmf`.
+(`iasl` for the tests, `acpixtract` for `make acpi-dump`), QEMU's user mode for aarch64 and
+riscv64 for the tests, and xorriso and QEMU to boot (with its SeaBIOS for microvm,
+`bios-microvm.bin`, for `make boot-test`; for arm, `qemu-system-aarch64`; for RISC-V,
+`qemu-system-riscv64` and OpenSBI). The first `make iso` downloads Limine's binary release
+into `build/limine`, and the first arm or RISC-V boot EDK2's UEFI firmware (osdev0's stable
+builds) into `build/edk2-ovmf`.
 
-`ARCH` says which architecture the kernel is built and booted for: `x86_64` (the default) or
-`aarch64`, as in `make ARCH=aarch64 run`. On arm, QEMU's `virt` machine boots it by UEFI, which
-passes the kernel QEMU's device tree. It boots the way it does on x86-64, with the PL011 the
-device tree's `/chosen` names as its console (what's logged before the kernel finds it waits
-for it): virtio over PCI (INTx, so far: no MSIs without a GICv3 ITS driver) and over
-virtio-mmio, and the framebuffer of QEMU's ramfb, which UEFI sets up; but no keyboard or mouse.
+`ARCH` says which architecture the kernel is built and booted for: `x86_64` (the default),
+`aarch64` or `riscv64`, as in `make ARCH=aarch64 run`. On arm and RISC-V, QEMU's `virt` machine
+boots it by UEFI, which passes the kernel QEMU's device tree. It boots the way it does on
+x86-64, with the UART the device tree's `/chosen` names as its console (a PL011 on arm, a
+memory-mapped 16550 on RISC-V; what's logged before the kernel finds it waits for it): virtio
+over PCI (INTx, so far: no MSIs) and over virtio-mmio, and the framebuffer of QEMU's ramfb,
+which UEFI sets up; but no keyboard or mouse.
 
     make        # build csosc and the IL under build/bin/
     make kernel # compile and link the kernel: build/$ARCH/kernel.ll, build/$ARCH/kernel.elf
     make run    # boot it in QEMU (the serial port on stdio; what you type in its window comes out there)
-    make boot-test  # boot it without a display, and check it gets to "csos: boot ok" (with APICs, without, and on microvm; on arm, on virt)
+    make boot-test  # boot it without a display, and check it gets to "csos: boot ok" (with APICs, without, and on microvm; on arm and RISC-V, on virt)
                     # (QEMUFLAGS overrides QEMU's machine and devices for both)
     make fault-test # boot it to fault on purpose (a page fault, a stack overflow), and check it stops with a backtrace
     make dump   # print the kernel's, runtime's and core library's IL
