@@ -51,19 +51,47 @@ internal static class IPv4
     /// <summary>The route to the destination: throws if there's none (no configured interface reaches it).</summary>
     public static IPv4Route Route(IPv4Address destination)
     {
+        // An interface whose subnet has it first, then one with a gateway.
         foreach (var netif in NetworkInterfaces.All)
         {
-            var configuration = netif.IPv4;
-            if (configuration != null && (destination.IsBroadcast || destination == configuration.Address || configuration.IsOnLink(destination)))
-                return new IPv4Route(netif, configuration.Address, destination);
+            if (TryRoute(netif, destination, onLinkOnly: true, out var route))
+                return route;
         }
         foreach (var netif in NetworkInterfaces.All)
         {
-            var configuration = netif.IPv4;
-            if (configuration != null && !configuration.Gateway.IsAny)
-                return new IPv4Route(netif, configuration.Address, configuration.Gateway);
+            if (TryRoute(netif, destination, onLinkOnly: false, out var route))
+                return route;
         }
         throw new InvalidOperationException($"no route to {destination}");
+    }
+
+    /// <summary>
+    /// The route to the destination out of the interface: directly if it's on its subnet (or a
+    /// broadcast, which is all an interface without an address can send), else through its
+    /// gateway. Throws if the interface can't reach it.
+    /// </summary>
+    public static IPv4Route Route(NetworkInterface netif, IPv4Address destination)
+    {
+        if (netif.IPv4 == null && destination.IsBroadcast)
+            return new IPv4Route(netif, IPv4Address.Any, destination);
+        if (TryRoute(netif, destination, onLinkOnly: false, out var route))
+            return route;
+        throw new InvalidOperationException($"no route to {destination} from {netif.Name}");
+    }
+
+    private static bool TryRoute(NetworkInterface netif, IPv4Address destination, bool onLinkOnly, out IPv4Route route)
+    {
+        var configuration = netif.IPv4;
+        route = default;
+        if (configuration == null)
+            return false;
+        if (destination.IsBroadcast || destination == configuration.Address || configuration.IsOnLink(destination))
+            route = new IPv4Route(netif, configuration.Address, destination);
+        else if (!onLinkOnly && !configuration.Gateway.IsAny)
+            route = new IPv4Route(netif, configuration.Address, configuration.Gateway);
+        else
+            return false;
+        return true;
     }
 
     /// <summary>Sends the payload to the destination, by the route there.</summary>
@@ -150,6 +178,9 @@ internal static class IPv4
         {
             case IPProtocol.Icmp:
                 Icmp.Receive(header, packet);
+                break;
+            case IPProtocol.Udp:
+                Udp.Receive(header, packet);
                 break;
             default:
                 Dropped++;
