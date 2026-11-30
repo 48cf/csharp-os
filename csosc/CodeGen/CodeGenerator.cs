@@ -102,10 +102,12 @@ internal sealed partial class CodeGenerator
 
     /// <summary>
     /// The function that runs the type's static constructor if it hasn't run yet, or null if the
-    /// type has none. The flag is set before the constructor runs, so a constructor that (directly
-    /// or not) uses its own type's statics sees them as they are, as in .NET.
+    /// type has none. Each such type has a state word, which the runtime's
+    /// StaticConstructors.Run keeps: once the constructor has run, it's Ran (1), and the check
+    /// does nothing but read it (with acquire ordering, so the statics the constructor wrote are
+    /// there); otherwise the check calls Run, which runs the constructor once, however many
+    /// threads race to it.
     /// </summary>
-    /// <remarks>TODO: not thread-safe; .NET runs a static constructor once even with several threads racing to it.</remarks>
     public Function? GetStaticConstructorCheck(MetadataType type)
     {
         if (type.StaticConstructor is not { } constructor || _preinitializer.IsPreinitialized(type))
@@ -113,9 +115,9 @@ internal sealed partial class CodeGenerator
         if (_staticConstructorChecks.TryGetValue(type, out var check))
             return check;
 
-        var ran = Module.AddGlobalVariable($"{type}.<cctor ran>", LLVMType.I8);
-        ran.Linkage = Linkage.Internal;
-        ran.Initializer = new ConstantZero(LLVMType.I8);
+        var state = Module.AddGlobalVariable($"{type}.<cctor state>", LLVMType.I64);
+        state.Linkage = Linkage.Internal;
+        state.Initializer = new ConstantZero(LLVMType.I64);
 
         check = Module.AddFunction($"{type}.<run cctor>", new FunctionType(LLVMType.Void, []));
         check.Linkage = Linkage.Internal;
@@ -125,11 +127,11 @@ internal sealed partial class CodeGenerator
         var done = check.AppendBlock("done");
         var builder = new IRBuilder();
         builder.PositionAtEnd(entry);
-        var hasRun = builder.ICmp(IntPredicate.Ne, builder.Load(LLVMType.I8, ran), ConstantInt.Get(LLVMType.I8, 0));
+        var current = builder.Load(LLVMType.I64, state, ordering: AtomicOrdering.Acquire);
+        var hasRun = builder.ICmp(IntPredicate.Eq, current, ConstantInt.Get(LLVMType.I64, 1));
         builder.CondBr(hasRun, done, run);
         builder.PositionAtEnd(run);
-        builder.Store(ConstantInt.Get(LLVMType.I8, 1), ran);
-        builder.Call(GetFunction(constructor), []);
+        builder.Call(GetFunction(Runtime.RunStaticConstructor($"the static constructor of {type}")), [state, GetFunction(constructor)]);
         builder.Br(done);
         builder.PositionAtEnd(done);
         builder.RetVoid();

@@ -64,8 +64,9 @@ internal static unsafe class Scheduler
 
     /// <summary>
     /// Makes what's running (Main, on the boot stack) the boot thread, and creates the idle
-    /// thread; from now on, the collector scans every thread's stack. The heap must be up; the
-    /// clock ticking calls <see cref="Tick"/>.
+    /// thread; from now on, the collector scans every thread's stack, and a thread using a type
+    /// whose static constructor another is running waits for it. The heap must be up; the clock
+    /// ticking calls <see cref="Tick"/>.
     /// </summary>
     public static void Initialize(KernelImage* image)
     {
@@ -84,6 +85,19 @@ internal static unsafe class Scheduler
         s_sliceLeft = SliceTicks;
         s_current = boot;
         GC.SetStackScanner(&ScanStacks);
+        StaticConstructors.SetThreadHooks(&ThreadToken, &WaitForStaticConstructor);
+    }
+
+    /// <summary>The running thread's token for StaticConstructors: its ID, made even and past what the runtime's states use.</summary>
+    private static nint ThreadToken() => (nint)s_current.Id * 2 + 2;
+
+    /// <summary>Waits for another thread to finish running a static constructor: for a tick, so it can.</summary>
+    private static void WaitForStaticConstructor()
+    {
+        // Disabled interrupts would keep the other thread from ever running (on one processor).
+        if (!Cpu.InterruptsEnabled)
+            Panic.Halt($"{s_current} waited, with interrupts disabled, for another thread to run a static constructor");
+        KernelThread.Sleep(1);
     }
 
     /// <summary>KernelThread.Start's: has the thread, whose stack is allocated, run.</summary>

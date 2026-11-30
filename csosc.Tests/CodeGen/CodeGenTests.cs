@@ -876,6 +876,29 @@ public partial class CodeGenTests
         Assert.Equal(6, LLVMTools.Interpret(ir));
     }
 
+    [Fact]
+    public void StaticConstructorsRunThroughTheRuntimesLockAndSeeTheirOwnTypeAsItIs()
+    {
+        // The constructor uses its own type's statics (through Other): the thread running it doesn't
+        // wait for itself, but sees First still 0, as in .NET.
+        string ir = CompileToIR("""
+            public static int s_seen = -1;
+            static class Cycle
+            {
+                public static int First = Other.Read() + 10;
+                public static int Second = First + 1;
+            }
+            static class Other
+            {
+                public static int Read() { Program.s_seen = Cycle.First; return 5; }
+            }
+            static int Run() => Cycle.Second * 10 + s_seen;
+            """);
+        Assert.Matches(@"load atomic i64, ptr @""Program.Cycle.<cctor state>"" acquire, align 8", ir);
+        Assert.Contains("call void @\"Csos.Runtime.StaticConstructors.Run(", ir);
+        Assert.Equal(16 * 10 + 0, LLVMTools.Interpret(ir));
+    }
+
     [Theory, InlineData(Unwinder.Libgcc), InlineData(Unwinder.Csos), InlineData(Unwinder.CsosAArch64), InlineData(Unwinder.CsosRiscV64)]
     public void StaticConstructorsThatWouldThrowRunAtRunTime(Unwinder unwinder) => AssertThrows(unwinder, "System.DivideByZeroException", """
         static class Bad

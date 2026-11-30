@@ -107,7 +107,10 @@ internal sealed class ReachabilityScanner
     private void UseStatics(MetadataType type, MethodDesc from)
     {
         if (_staticsUsed.Add(type) && type.StaticConstructor is { } constructor && !_isPreinitialized(type))
+        {
             Reach(constructor, from);
+            Reach(_runtime.RunStaticConstructor($"the static constructor of {type}"), from);
+        }
     }
 
     private void Allocates(MethodDesc method, TypeDesc what) => Reach(_runtime.Allocate($"allocating {what} in {method}"), method);

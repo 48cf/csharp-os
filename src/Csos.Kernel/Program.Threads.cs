@@ -10,6 +10,20 @@ namespace Csos.Kernel;
 // Checks of the kernel's threads at boot: apart from the rest of Program, which is unsafe, since await isn't allowed in unsafe code.
 internal static partial class Program
 {
+    /// <summary>A type whose static constructor takes a while, which threads race to use.</summary>
+    private static class SlowlyInitialized
+    {
+        public static int Runs;
+        public static readonly int Value = Initialize();
+
+        private static int Initialize()
+        {
+            Runs++;
+            KernelThread.Sleep(20);
+            return 42;
+        }
+    }
+
     /// <summary>A count one thread keeps and another watches.</summary>
     private sealed class Counter
     {
@@ -20,8 +34,9 @@ internal static partial class Program
     /// Checks threads work, at boot: that threads which never block are preempted, taking turns
     /// (and keep what only their stacks refer to through collections meanwhile); that a mutex
     /// keeps threads that yield inside it out of each other's way; that sleeping takes as long as
-    /// it should; and that a thread can wait for async work on the event loop. Stops the kernel if
-    /// one doesn't hold.
+    /// it should; that a thread can wait for async work on the event loop; and that threads racing
+    /// to a static constructor run it once, all seeing what it did. Stops the kernel if one doesn't
+    /// hold.
     /// </summary>
     private static async Task CheckThreadsAsync()
     {
@@ -74,6 +89,14 @@ internal static partial class Program
         });
         if (slept < 30 || waited < 30)
             Panic.Halt($"threads: 30 ms took {slept} ms asleep, and {waited} ms waiting for a delay");
+
+        // Two threads using a type whose static constructor sleeps: the second must wait for the first.
+        int firstValue = 0, secondValue = 0;
+        await Task.WhenAll(
+            RunThread("initializer 1", () => firstValue = SlowlyInitialized.Value),
+            RunThread("initializer 2", () => secondValue = SlowlyInitialized.Value));
+        if (firstValue != 42 || secondValue != 42 || SlowlyInitialized.Runs != 1)
+            Panic.Halt($"threads: a static constructor ran {SlowlyInitialized.Runs} times, and its threads saw {firstValue} and {secondValue}");
 
         Log.WriteLine($"csos: threads ok: {Scheduler.Switches - switches} switches; 30 ms took {slept} ms asleep, {waited} ms waiting for a delay");
     }

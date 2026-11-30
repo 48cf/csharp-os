@@ -68,9 +68,12 @@ public class ReachabilityScannerTests
                 public static int Value = Compute();
                 static int Compute() => 42;
             }
-            """);
+            """, TestAssemblies.Runtime);
 
-        Assert.Equal(["int Program.Main()", "void Config..cctor()", "int Config.Compute()"], methods);
+        Assert.Equal(["int Program.Main()", "void Config..cctor()", "int Config.Compute()"],
+            methods.Where(m => m.Contains("Program.") || m.Contains("Config.")));
+        // What the constructor's check calls, to run it once whatever the threads.
+        Assert.Contains(methods, m => m.StartsWith("void Csos.Runtime.StaticConstructors.Run("));
     }
 
     [Fact]

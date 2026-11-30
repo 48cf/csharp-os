@@ -29,6 +29,7 @@ internal sealed class RuntimeMethods(TypeSystemContext context)
     private MethodDesc? _findInterfaceMethod;
     private MethodDesc? _throw;
     private MethodDesc? _personality;
+    private MethodDesc? _runStaticConstructor;
     private readonly Dictionary<ThrowKind, MethodDesc> _throwHelpers = [];
 
     /// <summary>Csos.Runtime.Heap.Alloc: raw memory.</summary>
@@ -57,6 +58,10 @@ internal sealed class RuntimeMethods(TypeSystemContext context)
 
     /// <summary>Csos.Runtime.Exceptions.Personality: the personality routine of every function with landing pads.</summary>
     public MethodDesc Personality(string neededFor) => _personality ??= Find("Csos.Runtime", "Exceptions", "Personality", neededFor);
+
+    /// <summary>Csos.Runtime.StaticConstructors.Run(nint*, delegate*&lt;void&gt;): runs a type's static constructor once, whatever the threads.</summary>
+    public MethodDesc RunStaticConstructor(string neededFor) =>
+        _runStaticConstructor ??= Find("Csos.Runtime", "StaticConstructors", "Run", neededFor);
 
     /// <summary>Csos.Runtime.ThrowHelpers.Throw...Exception(): throws an exception compiled code checks for.</summary>
     public MethodDesc ThrowHelper(ThrowKind kind, string neededFor)

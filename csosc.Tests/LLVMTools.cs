@@ -53,7 +53,10 @@ internal static class LLVMTools
         File.WriteAllText(Path("program.ll"), ir);
         File.WriteAllText(Path("start.S"), start);
         File.WriteAllText(Path("link.ld"), NativeLinkerScript);
-        RunTool("clang", [$"--target={triple}", "-O2", "-c", Path("program.ll"), "-o", Path("program.o")]);
+        // On AArch64 Linux, clang would call libgcc's helpers for atomics (outline atomics),
+        // which there's no libgcc to give; the kernel's target (aarch64-unknown-none-elf) doesn't.
+        string[] atomics = architecture == Architecture.Arm64 ? ["-mno-outline-atomics"] : [];
+        RunTool("clang", [$"--target={triple}", "-O2", .. atomics, "-c", Path("program.ll"), "-o", Path("program.o")]);
         RunTool("clang", [$"--target={triple}", "-c", Path("start.S"), "-o", Path("start.o")]);
         RunTool("ld.lld", ["-static", "-nostdlib", "--eh-frame-hdr", "-T", Path("link.ld"), Path("start.o"), Path("program.o"), "-o", Path("program")]);
         var (exitCode, _, _) = architecture == RuntimeInformation.OSArchitecture
