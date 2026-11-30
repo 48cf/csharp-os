@@ -1,5 +1,5 @@
 using System;
-using Csos.Kernel.Interrupts;
+using Csos.Kernel.Threading;
 
 namespace Csos.Kernel.Memory;
 
@@ -22,8 +22,9 @@ internal static unsafe class KernelStacks
 
     private const int SlotCount = 4096;
 
-    // Which slots are taken (set bits). Fixed in size, so freeing a stack allocates nothing.
+    // Which slots are taken (set bits), and what guards it. Fixed in size, so freeing a stack allocates nothing.
     private static readonly ulong[] s_taken = new ulong[SlotCount / 64];
+    private static readonly SpinLock s_lock = new("kernel stacks");
 
     /// <summary>
     /// Maps a stack of at least the size (rounded up to pages), and returns its top (its bottom is
@@ -34,7 +35,6 @@ internal static unsafe class KernelStacks
         if (size == 0 || size > MaxSize)
             throw new ArgumentOutOfRangeException(nameof(size));
         size = PhysicalMemory.AlignUp(size, Paging.PageSize);
-        using var _ = InterruptState.Disable();
         int slot = TakeSlot();
         if (slot < 0)
             throw new OutOfMemoryException();
@@ -47,7 +47,7 @@ internal static unsafe class KernelStacks
             if (frame != 0)
                 PhysicalMemory.FreeFrame(frame);
             Unmap(top - size, page);
-            s_taken[slot / 64] &= ~(1UL << (slot % 64));
+            FreeSlot(slot);
             throw new OutOfMemoryException();
         }
         return top;
@@ -58,17 +58,18 @@ internal static unsafe class KernelStacks
     {
         size = PhysicalMemory.AlignUp(size, Paging.PageSize);
         int slot = (int)((top - Base) / SlotSize) - 1;
-        using var _ = InterruptState.Disable();
         Unmap(top - size, top);
-        s_taken[slot / 64] &= ~(1UL << (slot % 64));
+        FreeSlot(slot);
     }
 
     /// <summary>Whether the address is in a stack's guard page (or an unmapped part of its slot): a stack overflow, if it faulted.</summary>
     public static bool IsGuard(ulong address) =>
         address >= Base && address < Base + SlotCount * SlotSize && Paging.Translate(KernelAddressSpace.Root, address) == ulong.MaxValue;
 
+    /// <summary>Takes a free slot, which is then the caller's alone to map and unmap; -1 if there's none.</summary>
     private static int TakeSlot()
     {
+        using var _ = s_lock.Lock();
         for (int word = 0; word < s_taken.Length; word++)
         {
             ulong bits = s_taken[word];
@@ -81,6 +82,12 @@ internal static unsafe class KernelStacks
             return word * 64 + bit;
         }
         return -1;
+    }
+
+    private static void FreeSlot(int slot)
+    {
+        using var _ = s_lock.Lock();
+        s_taken[slot / 64] &= ~(1UL << (slot % 64));
     }
 
     private static void Unmap(ulong start, ulong end)

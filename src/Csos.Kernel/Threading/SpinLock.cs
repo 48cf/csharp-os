@@ -67,6 +67,22 @@ internal sealed class SpinLock(string name)
         _holder = processor;
     }
 
+    /// <summary>Takes the lock with interrupts disabled, without a guard (for a hook, such as the heap's); returns whether they were enabled, for <see cref="ExitRestoringInterrupts"/>.</summary>
+    internal bool EnterDisablingInterrupts()
+    {
+        bool enabled = Cpu.InterruptsEnabled;
+        Cpu.DisableInterrupts();
+        Acquire();
+        return enabled;
+    }
+
+    /// <summary>Releases the lock EnterDisablingInterrupts took, enabling interrupts again if they were before.</summary>
+    internal void ExitRestoringInterrupts(bool interruptsWereEnabled)
+    {
+        Release();
+        InterruptState.Restore(interruptsWereEnabled);
+    }
+
     /// <summary>
     /// Releases the lock without a guard: for the scheduler, whose lock is held across a thread
     /// switch, and released by the thread switched to.

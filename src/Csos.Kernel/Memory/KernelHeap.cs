@@ -1,3 +1,4 @@
+using Csos.Kernel.Threading;
 using Csos.Runtime;
 
 namespace Csos.Kernel.Memory;
@@ -14,12 +15,24 @@ internal static unsafe class KernelHeap
         // Address space is free: reserve as much as there's memory, so memory runs out first.
         ulong reserved = PhysicalMemory.AlignUp(PhysicalMemory.FreeFrames * PhysicalMemory.FrameSize, Paging.LargePageSize);
         Heap.Init((byte*)KernelAddressSpace.HeapBase, (nuint)reserved, 0, &Commit);
+        // There's a heap to create locks on now: the heap's own (with interrupts disabled while
+        // it's held, so a collection runs uninterrupted), and what it takes as it grows.
+        s_lock = new SpinLock("heap");
+        Heap.SetLock(&Lock, &Unlock);
+        PhysicalMemory.EnableLocking();
+        Paging.EnableLocking();
         Log.Write("csos: heap: ");
         Log.WriteDecimal(reserved / (1024 * 1024));
         Log.Write(" MiB reserved at ");
         Log.WriteHex(KernelAddressSpace.HeapBase);
         Log.Write('\n');
     }
+
+    private static SpinLock s_lock;
+
+    private static bool Lock() => s_lock.EnterDisablingInterrupts();
+
+    private static void Unlock(bool interruptsWereEnabled) => s_lock.ExitRestoringInterrupts(interruptsWereEnabled);
 
     /// <summary>Backs [address, address + size) with frames. On running out, gives back what it took.</summary>
     private static bool Commit(byte* address, nuint size)

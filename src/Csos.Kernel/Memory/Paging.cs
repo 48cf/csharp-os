@@ -1,5 +1,6 @@
 using System;
 using Csos.Hardware;
+using Csos.Kernel.Threading;
 
 namespace Csos.Kernel.Memory;
 
@@ -109,29 +110,29 @@ internal static unsafe class Paging
     /// <summary>A new, empty top-level table (the PML4): the root of a new address space. 0 if out of memory.</summary>
     public static ulong NewAddressSpace() => PhysicalMemory.AllocateZeroedFrame();
 
+    // What guards the tables, once there's a heap to create it on (before, nothing else runs).
+    private static SpinLock s_lock;
+
+    /// <summary>Has changes to page tables take a lock from now on: the heap calls this once it's up, before there are threads.</summary>
+    public static void EnableLocking() => s_lock = new SpinLock("page tables");
+
+    private static SpinLock.Scope Lock() => s_lock != null ? s_lock.Lock() : default;
+
     /// <summary>
     /// Maps the 4 KiB page at virt to the frame at physical. Returns false if a page table
     /// couldn't be allocated, or virt is already mapped.
     /// </summary>
     public static bool Map(ulong root, ulong virt, ulong physical, PageAccess access, CacheMode cache = CacheMode.WriteBack)
     {
-        ulong* entry = Walk(root, virt, level: 1, create: true);
-        if (entry == null || (*entry & Present) != 0)
-            return false;
-        *entry = Page(physical, access, cache, large: false);
-        Published();
-        return true;
+        using var _ = Lock();
+        return MapPage(root, virt, physical, access, cache, large: false);
     }
 
     /// <summary>Maps the 2 MiB large page at virt (which, like physical, must be 2 MiB aligned). Returns false as Map does.</summary>
     public static bool MapLarge(ulong root, ulong virt, ulong physical, PageAccess access, CacheMode cache = CacheMode.WriteBack)
     {
-        ulong* entry = Walk(root, virt, level: 2, create: true);
-        if (entry == null || (*entry & Present) != 0)
-            return false;
-        *entry = Page(physical, access, cache, large: true);
-        Published();
-        return true;
+        using var _ = Lock();
+        return MapPage(root, virt, physical, access, cache, large: true);
     }
 
     /// <summary>
@@ -140,25 +141,28 @@ internal static unsafe class Paging
     /// </summary>
     public static bool MapRange(ulong root, ulong virt, ulong physical, ulong length, PageAccess access, CacheMode cache = CacheMode.WriteBack)
     {
+        using var _ = Lock();
         ulong offset = 0;
         while (offset < length)
         {
             ulong v = virt + offset;
             ulong p = physical + offset;
-            bool ok;
-            if (v % LargePageSize == 0 && p % LargePageSize == 0 && length - offset >= LargePageSize)
-            {
-                ok = MapLarge(root, v, p, access, cache);
-                offset += LargePageSize;
-            }
-            else
-            {
-                ok = Map(root, v, p, access, cache);
-                offset += PageSize;
-            }
-            if (!ok)
+            bool large = v % LargePageSize == 0 && p % LargePageSize == 0 && length - offset >= LargePageSize;
+            if (!MapPage(root, v, p, access, cache, large))
                 return false;
+            offset += large ? LargePageSize : PageSize;
         }
+        return true;
+    }
+
+    /// <summary>Map's and MapLarge's work, with the lock held.</summary>
+    private static bool MapPage(ulong root, ulong virt, ulong physical, PageAccess access, CacheMode cache, bool large)
+    {
+        ulong* entry = Walk(root, virt, level: large ? 2 : 1, create: true);
+        if (entry == null || (*entry & Present) != 0)
+            return false;
+        *entry = Page(physical, access, cache, large);
+        Published();
         return true;
     }
 
@@ -168,6 +172,7 @@ internal static unsafe class Paging
     /// </summary>
     public static ulong Unmap(ulong root, ulong virt)
     {
+        using var _ = Lock();
         ulong* entry = Walk(root, virt, level: 1, create: false);
         if (entry == null || (*entry & Present) == 0)
             return 0;

@@ -41,7 +41,6 @@ internal static unsafe partial class Program
         PhysicalMemory.Initialize();
         KernelAddressSpace.Initialize(image);
         KernelHeap.Initialize();
-        InterruptState.Initialize();
         GC.SetStackTop((void*)image->StackTop);
         Processor.InitializeBoot();
         Scheduler.Initialize(image);

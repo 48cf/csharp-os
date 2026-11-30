@@ -1,5 +1,6 @@
 using System;
 using Csos.Kernel.Boot;
+using Csos.Kernel.Threading;
 
 namespace Csos.Kernel.Memory;
 
@@ -24,6 +25,8 @@ internal static unsafe class PhysicalMemory
     private static ulong s_searchStart;
     private static ulong s_freeFrames;
     private static ulong s_hhdmOffset;
+    // What guards the bitmap, once there's a heap to create it on (before, nothing else runs).
+    private static SpinLock s_lock;
 
     /// <summary>How many frames are free.</summary>
     public static ulong FreeFrames => s_freeFrames;
@@ -90,9 +93,15 @@ internal static unsafe class PhysicalMemory
         Log.Write('\n');
     }
 
+    /// <summary>Has the allocator take a lock from now on: the heap calls this once it's up, before there are threads.</summary>
+    public static void EnableLocking() => s_lock = new SpinLock("physical memory");
+
+    private static SpinLock.Scope Lock() => s_lock != null ? s_lock.Lock() : default;
+
     /// <summary>A free frame's physical address, now in use; 0 if there's none left. Its contents are whatever they were.</summary>
     public static ulong AllocateFrame()
     {
+        using var _ = Lock();
         for (ulong word = s_searchStart / 64; word * 64 < s_frameCount; word++)
         {
             ulong bits = s_bitmap[word];
@@ -133,6 +142,7 @@ internal static unsafe class PhysicalMemory
     {
         if (count == 0)
             return 0;
+        using var _ = Lock();
         ulong step = alignment > FrameSize ? alignment / FrameSize : 1;
         ulong runStart = 0, runLength = 0;
         for (ulong frame = s_searchStart; frame < s_frameCount; frame++)
@@ -166,6 +176,7 @@ internal static unsafe class PhysicalMemory
     /// <summary>Gives back a frame from AllocateFrame.</summary>
     public static void FreeFrame(ulong physical)
     {
+        using var _ = Lock();
         ulong frame = physical / FrameSize;
         if (physical % FrameSize != 0 || frame >= s_frameCount || !IsUsed(frame))
             Panic.Halt("freeing a physical frame that isn't allocated");
