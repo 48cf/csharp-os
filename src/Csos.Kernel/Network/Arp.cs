@@ -17,7 +17,7 @@ internal sealed class Arp(NetworkInterface netif)
     private const int PacketLength = 28;
 
     /// <summary>How long an address learned is believed.</summary>
-    private const ulong EntryLifetime = 300 * Clock.Frequency;
+    private const ulong EntryLifetime = 300_000; // milliseconds
 
     /// <summary>How many requests a resolution sends, a second apart, before giving up.</summary>
     private const int Attempts = 3;
@@ -29,7 +29,7 @@ internal sealed class Arp(NetworkInterface netif)
     /// <summary>The MAC address of the host on the link with the address: known, or asked for (throws if no one answers).</summary>
     public Task<MacAddress> ResolveAsync(IPv4Address address)
     {
-        if (_entries.TryGetValue(address, out var entry) && entry.Expires > Clock.Ticks)
+        if (_entries.TryGetValue(address, out var entry) && entry.Expires > Clock.Milliseconds)
             return Task.FromResult(entry.Mac);
         if (_pending.TryGetValue(address, out var pending))
             return pending.Task;
@@ -79,7 +79,7 @@ internal sealed class Arp(NetworkInterface netif)
         // or already known (it may have changed), or being resolved.
         if (!senderAddress.IsAny && (forUs || _entries.ContainsKey(senderAddress) || _pending.ContainsKey(senderAddress)))
         {
-            _entries[senderAddress] = (senderMac, Clock.Ticks + EntryLifetime);
+            _entries[senderAddress] = (senderMac, Clock.Milliseconds + EntryLifetime);
             if (_pending.TryGetValue(senderAddress, out var resolution))
             {
                 _pending.Remove(senderAddress);

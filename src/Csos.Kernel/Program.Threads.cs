@@ -50,7 +50,7 @@ internal static partial class Program
         var first = new Counter();
         var second = new Counter();
         long firstSaw = 0, secondSaw = 0;
-        ulong end = Clock.Ticks + Clock.Frequency / 10;
+        ulong end = Clock.Now + Clock.FromMilliseconds(100);
         await Task.WhenAll(
             RunThread("spinner 1", () => firstSaw = Spin(first, second, end, 1)),
             RunThread("spinner 2", () => secondSaw = Spin(second, first, end, 2)));
@@ -119,11 +119,11 @@ internal static partial class Program
                     using (Preemption.Disable())
                     {
                         long before = Volatile.Read(ref spun.Count);
-                        WaitTicks(5);
+                        WaitMilliseconds(50);
                         whileDisabled = Volatile.Read(ref spun.Count) - before;
                     }
                     long after = Volatile.Read(ref spun.Count);
-                    WaitTicks(5);
+                    WaitMilliseconds(50);
                     afterwards = Volatile.Read(ref spun.Count) - after;
                     Volatile.Write(ref stop, true);
                 }));
@@ -143,7 +143,7 @@ internal static partial class Program
     }
 
     /// <summary>
-    /// Counts in mine until the tick comes, and returns how many times it saw the other count
+    /// Counts in mine until the time comes, and returns how many times it saw the other count
     /// change meanwhile; collects garbage now and then, and checks what only its stack refers to
     /// survives.
     /// </summary>
@@ -153,7 +153,7 @@ internal static partial class Program
         for (int i = 0; i < kept.Length; i++)
             kept[i] = id * 1000 + i;
         long seen = Volatile.Read(ref other.Count), changes = 0;
-        while (Clock.Ticks < end)
+        while (Clock.Now < end)
         {
             long count = Volatile.Read(ref mine.Count) + 1;
             Volatile.Write(ref mine.Count, count);
@@ -184,11 +184,11 @@ internal static partial class Program
         return count;
     }
 
-    /// <summary>Waits busily (without blocking) until the clock has ticked as many times.</summary>
-    private static void WaitTicks(ulong ticks)
+    /// <summary>Waits busily (without blocking) for the milliseconds.</summary>
+    private static void WaitMilliseconds(ulong milliseconds)
     {
-        ulong end = Clock.Ticks + ticks;
-        while (Clock.Ticks < end)
+        ulong end = Clock.Now + Clock.FromMilliseconds(milliseconds);
+        while (Clock.Now < end)
         {
         }
     }

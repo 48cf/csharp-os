@@ -56,7 +56,7 @@ internal sealed unsafe class KernelThread
     internal KernelThread Next;
     internal ThreadQueue Queue;
     internal KernelThread NextSleeper;
-    internal ulong WakeTick;
+    internal ulong WakeTime;
     internal bool Sleeping;
     internal bool TimedOut;
     // How many Preemption.Disable guards it's in (the thread's, not the processor's: see Preemption).

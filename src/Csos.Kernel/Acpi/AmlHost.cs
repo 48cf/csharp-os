@@ -76,15 +76,14 @@ internal sealed unsafe class AmlHost : IAcpiHost
     /// <summary>Waits busily.</summary>
     public void Stall(uint microseconds) => Clock.Stall(microseconds);
 
-    /// <summary>Waits for the timer to tick past the time, halting between ticks.</summary>
+    /// <summary>Waits busily for the time.</summary>
     public void Sleep(uint milliseconds)
     {
-        ulong end = Clock.Ticks + ((ulong)milliseconds * Clock.Frequency + 999) / 1000 + 1;
-        while (Clock.Ticks < end)
-            Cpu.Halt();
+        for (uint i = 0; i < milliseconds; i++)
+            Clock.Stall(1000);
     }
 
-    public ulong Timer => Clock.Ticks * (10_000_000 / Clock.Frequency);
+    public ulong Timer => Clock.ToUnits(Clock.Now, 10_000_000);
 
     public void Log(string message) => Kernel.Log.WriteLine("csos: " + message);
 

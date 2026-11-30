@@ -24,7 +24,6 @@ internal static unsafe class Lapic
 
     private const uint Masked = 1 << 16;
     private const uint NmiDelivery = 4 << 8;
-    private const uint Periodic = 1 << 17;
 
     private const uint ApicBaseMsr = 0x1B;
     private const ulong ApicGlobalEnable = 1 << 11;
@@ -119,13 +118,16 @@ internal static unsafe class Lapic
 
     public static uint CurrentCount => Read(TimerCurrentCount);
 
-    /// <summary>Has the timer interrupt on the vector every count ticks (of the bus clock divided by 16).</summary>
-    public static void StartPeriodic(int vector, uint count)
+    /// <summary>Has the timer, stopped for now, interrupt on the vector once a countdown (<see cref="StartOneShot"/>) ends: its one-shot mode, at the bus clock divided by 16.</summary>
+    public static void InitializeOneShot(int vector)
     {
-        Write(TimerDivide, 3);
-        Write(TimerLvt, Periodic | (uint)vector);
-        Write(TimerInitialCount, count);
+        Write(TimerDivide, 3); // divide by 16
+        Write(TimerInitialCount, 0);
+        Write(TimerLvt, (uint)vector);
     }
+
+    /// <summary>Has the timer (in its one-shot mode) count down from the count, interrupting once it ends; 0 stops it.</summary>
+    public static void StartOneShot(uint count) => Write(TimerInitialCount, count);
 
     /// <summary>
     /// Messages to the local APIC: the address is 0xFEE00000, with the destination APIC ID in bits

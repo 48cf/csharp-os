@@ -42,4 +42,7 @@ public static unsafe class SystemRegisters
     [InlineAssembly(X86_64, "ltr $0", "r,~{memory}")] public static extern void LoadTaskRegister(ushort selector);
     /// <summary>pushfq: RFLAGS (bit 9, IF: whether interrupts are enabled).</summary>
     [InlineAssembly(X86_64, "pushfq\n\tpopq $0", "=r,~{memory}")] public static extern ulong ReadFlags();
+    /// <summary>rdtsc: the time-stamp counter (edx:eax), which counts up at a constant rate on processors since about 2008.</summary>
+    [InlineAssembly(X86_64, "rdtsc\n\tshlq $$32, %rdx\n\torq %rdx, %rax", "={rax},~{rdx},~{memory}")]
+    public static extern ulong ReadTimestampCounter();
 }

@@ -1,75 +1,119 @@
-using Csos.Kernel.Processors;
 using System;
 using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
-using Csos.Hardware;
 using Csos.Kernel.Threading;
 
 namespace Csos.Kernel.Tasks;
 
 /// <summary>
-/// The kernel's time: a tick Frequency times a second, which the clock source (a timer, in its
-/// interrupt) calls Tick for; the delays that complete on the event loop once enough ticks have
-/// passed; and busy waits, by whatever the clock source says can measure them.
+/// The kernel's time, read from a counter that counts up at a fixed <see cref="Frequency"/>, and
+/// each processor's timer, which interrupts once the counter reaches a deadline (it's tickless:
+/// a processor's timer is only set for what's next on it, and an idle one's may never fire);
+/// the delays that complete on the event loop once their time has come; and busy waits.
 /// </summary>
+/// <remarks>
+/// The clock source (a driver) gives the counter, the frequency, and how to set this processor's
+/// timer, and calls <see cref="OnTimer"/> in the timer's interrupt. The scheduler decides when
+/// each processor's timer is set for: a time slice's end, and, on the boot processor (the
+/// timekeeper), the soonest sleeping thread's or delay's.
+/// </remarks>
 internal static unsafe class Clock
 {
-    public const int Frequency = 100;
-
-    private static ulong s_ticks;
+    private static delegate*<ulong> s_read;
+    private static delegate*<ulong, void> s_setTimer;
+    private static ulong s_frequency;
+    private static ulong s_start;
     private static delegate*<uint, void> s_stall;
 
-    // The delays waiting, soonest first; the tick their first one is due on (ulong.MaxValue: none),
-    // which Tick checks; and the signal it raises then. Only the event loop touches the list.
+    // The delays waiting, soonest first; when their first one is due (ulong.MaxValue: none, or
+    // they're being completed), which the timekeeper's timer is set for; and the signal raised
+    // then. Only the event loop touches the list.
     private static List<PendingDelay> s_delays;
-    private static ulong s_nextDeadline = ulong.MaxValue;
+    private static ulong s_nextDelay = ulong.MaxValue;
     private static InterruptSignal s_delaysDue;
 
-    /// <summary>How many ticks there have been since the clock started.</summary>
-    public static ulong Ticks => Volatile.Read(ref s_ticks);
+    /// <summary>The counter's rate, in counts a second (0 until the clock starts).</summary>
+    public static ulong Frequency => s_frequency;
+
+    /// <summary>Whether there's a clock: the counter counts, and timers fire.</summary>
+    public static bool Started => s_read != null;
+
+    /// <summary>The counter: how many counts there have been since the clock started (0 until it does).</summary>
+    public static ulong Now => s_read == null ? 0 : s_read() - s_start;
 
     /// <summary>Milliseconds since the clock started.</summary>
-    public static ulong Milliseconds => Ticks * 1000 / Frequency;
+    public static ulong Milliseconds => ToUnits(Now, 1000);
+
+    /// <summary>When the soonest delay is due (in counts), for the timekeeper's timer; ulong.MaxValue if none.</summary>
+    internal static ulong NextDelay => Volatile.Read(ref s_nextDelay);
+
+    /// <summary>How many counts the milliseconds are (rounded up).</summary>
+    public static ulong FromMilliseconds(ulong milliseconds) =>
+        milliseconds / 1000 * s_frequency + (milliseconds % 1000 * s_frequency + 999) / 1000;
+
+    /// <summary>The counts, in units of which there are as many a second (1000: milliseconds), rounded down; without overflowing.</summary>
+    public static ulong ToUnits(ulong counts, ulong unitsPerSecond) =>
+        s_frequency == 0 ? 0 : counts / s_frequency * unitsPerSecond + counts % s_frequency * unitsPerSecond / s_frequency;
 
     /// <summary>
-    /// A tick has passed: the clock source calls this, in its interrupt, on every processor
-    /// whose timer it runs. Only the boot processor's counts time; each processor's counts
-    /// down its scheduler's slice.
+    /// The clock source starts the clock: the counter (read by the function) counts at the
+    /// frequency, and the other function sets this processor's timer to interrupt once the
+    /// counter reaches a value (ulong.MaxValue: not at all; one already past: at once), its
+    /// interrupt calling <see cref="OnTimer"/>. Sets the boot processor's timer.
     /// </summary>
-    public static void Tick()
+    public static void Start(delegate*<ulong> read, ulong frequency, delegate*<ulong, void> setTimer)
     {
-        if (Processor.Current is not { Id: > 0 })
-        {
-            s_ticks++;
-            if (s_ticks >= Volatile.Read(ref s_nextDeadline))
-                s_delaysDue?.Raise();
-        }
-        Scheduler.Tick();
+        if (frequency == 0)
+            Panic.Halt("clock: the counter doesn't count");
+        s_frequency = frequency;
+        s_setTimer = setTimer;
+        s_start = read();
+        s_read = read; // last: Started says the rest is set
+        Scheduler.StartTimer();
     }
 
-    /// <summary>Has Stall wait by the function, which waits busily for its microseconds (the clock source gives it).</summary>
+    /// <summary>The scheduler's: sets this processor's timer for the time (in counts; ulong.MaxValue: never).</summary>
+    internal static void SetTimer(ulong deadline) => s_setTimer(deadline == ulong.MaxValue ? deadline : deadline + s_start);
+
+    /// <summary>
+    /// The timer fired: the clock source calls this in its interrupt, once its timer stopped
+    /// asking for it. Completes the delays due (on the timekeeper), and has the scheduler wake
+    /// the threads whose time has come and end the slice that's up, then set the timer again.
+    /// A clock source whose timer can't be set (that ticks) calls this on every tick.
+    /// </summary>
+    public static void OnTimer()
+    {
+        ulong now = Now;
+        ulong next = Volatile.Read(ref s_nextDelay);
+        // Cleared first, so the timekeeper's timer isn't set for what's past; the loop sets it
+        // again once it's completed them.
+        if (next <= now && Scheduler.IsTimekeeper && Interlocked.CompareExchange(ref s_nextDelay, ulong.MaxValue, next) == next)
+            s_delaysDue.Raise();
+        Scheduler.OnTimer(now);
+    }
+
+    /// <summary>Has Stall wait by the function, until the clock starts: it waits busily for its microseconds (the clock source gives it).</summary>
     public static void SetStall(delegate*<uint, void> stall) => s_stall = stall;
 
-    /// <summary>Waits busily for the microseconds; throws if nothing can measure them yet.</summary>
+    /// <summary>Waits busily for the microseconds (watching the counter, once there's a clock); throws if nothing can measure them yet.</summary>
     public static void Stall(uint microseconds)
     {
+        if (Started)
+        {
+            ulong end = Now + (microseconds * s_frequency + 999_999) / 1_000_000;
+            while (Now < end)
+                Csos.Hardware.Cpu.Pause();
+            return;
+        }
         if (s_stall == null)
             throw new InvalidOperationException("there's no clock to stall by yet");
         s_stall(microseconds);
     }
 
-    /// <summary>Waits (halting between interrupts) for the number of ticks. Interrupts must be enabled.</summary>
-    public static void Sleep(ulong ticks)
-    {
-        ulong end = Ticks + ticks;
-        while (Ticks < end)
-            Cpu.Halt();
-    }
-
     /// <summary>
-    /// A task that completes after (at least) the milliseconds, rounded up to whole ticks; or is
-    /// canceled when the token is. Needs the event loop.
+    /// A task that completes after (at least) the milliseconds; or is canceled when the token is.
+    /// Needs the event loop.
     /// </summary>
     public static Task Delay(int milliseconds, CancellationToken cancellationToken = default)
     {
@@ -85,20 +129,18 @@ internal static unsafe class Clock
             s_delaysDue = new InterruptSignal(CompleteDueDelays);
         }
 
-        // One more tick than it takes: the first one may be just about to happen.
-        ulong ticks = ((ulong)milliseconds * Frequency + 999) / 1000 + 1;
-        var delay = new PendingDelay(Ticks + ticks);
+        var delay = new PendingDelay(Now + FromMilliseconds((ulong)milliseconds));
         int index = 0;
         while (index < s_delays.Count && s_delays[index].Deadline <= delay.Deadline)
             index++;
         s_delays.Insert(index, delay);
-        UpdateNextDeadline();
+        UpdateNextDelay();
         if (cancellationToken.CanBeCanceled)
         {
             delay.Cancellation = cancellationToken.Register(() =>
             {
                 s_delays.Remove(delay);
-                UpdateNextDeadline();
+                UpdateNextDelay();
                 delay.Source.TrySetCanceled(cancellationToken);
             });
         }
@@ -115,7 +157,7 @@ internal static unsafe class Clock
     /// <summary>On the event loop: completes the delays that are due.</summary>
     private static void CompleteDueDelays()
     {
-        ulong now = Ticks;
+        ulong now = Now;
         while (s_delays.Count > 0 && s_delays[0].Deadline <= now)
         {
             var delay = s_delays[0];
@@ -123,9 +165,14 @@ internal static unsafe class Clock
             delay.Cancellation.Dispose();
             delay.Source.TrySetResult();
         }
-        UpdateNextDeadline();
+        UpdateNextDelay();
     }
 
-    private static void UpdateNextDeadline() =>
-        Volatile.Write(ref s_nextDeadline, s_delays.Count == 0 ? ulong.MaxValue : s_delays[0].Deadline);
+    /// <summary>On the event loop: the soonest delay may have changed, so the timekeeper's timer may need setting sooner.</summary>
+    private static void UpdateNextDelay()
+    {
+        ulong next = s_delays.Count == 0 ? ulong.MaxValue : s_delays[0].Deadline;
+        if (Interlocked.Exchange(ref s_nextDelay, next) != next)
+            Scheduler.TimekeeperDeadlineChanged();
+    }
 }

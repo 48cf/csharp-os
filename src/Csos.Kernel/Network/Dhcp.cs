@@ -178,7 +178,7 @@ internal sealed class DhcpClient
     };
 
     private void NewTransaction() =>
-        _transaction = (uint)(Clock.Ticks * 2654435761UL) ^ (uint)_netif.MacAddress.GetHashCode() ^ _transaction << 7;
+        _transaction = (uint)(Clock.Now * 2654435761UL) ^ (uint)_netif.MacAddress.GetHashCode() ^ _transaction << 7;
 
     /// <summary>
     /// Sends a message: to the destination (a broadcast, or the server, to renew). A REQUEST

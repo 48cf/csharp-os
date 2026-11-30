@@ -13,8 +13,8 @@ namespace Csos.Kernel.Threading;
 
 /// <summary>
 /// Decides which kernel thread runs, and switches between them: the ready thread of the highest
-/// priority, those of one priority taking turns, each for up to <see cref="SliceTicks"/> ticks of
-/// the clock; or, with none ready, the idle thread, which halts until an interrupt.
+/// priority, those of one priority taking turns, each for up to <see cref="SliceMilliseconds"/>;
+/// or, with none ready, the idle thread, which halts until an interrupt.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -22,7 +22,12 @@ namespace Csos.Kernel.Threading;
 /// of an interrupt (the timer's, when its slice is up; or a device's, whose handler woke a thread
 /// of a higher priority), whose handler then switches to another thread, leaving the interrupt's
 /// frame on the preempted thread's stack until it's resumed. Waking a thread from another one
-/// switches to it at once, if it's more urgent.
+/// switches to it at once, if it's more urgent; or, if a processor's idle, interrupts it to run it.
+/// </para>
+/// <para>
+/// The clock is tickless: each processor's timer is set for when its running thread's slice is
+/// up (an idle one's for nothing), and the boot processor's, the timekeeper's, also for when the
+/// soonest sleeping thread wakes, or the soonest of the clock's delays is due.
 /// </para>
 /// <para>
 /// What the scheduler keeps, and the threads' states and queues, are guarded by its spin lock,
@@ -33,19 +38,24 @@ namespace Csos.Kernel.Threading;
 /// </remarks>
 internal static unsafe class Scheduler
 {
-    /// <summary>How many clock ticks a thread runs for before others at its priority get a turn.</summary>
-    public const int SliceTicks = 2;
+    /// <summary>How long a thread runs for before others at its priority get a turn.</summary>
+    public const int SliceMilliseconds = 20;
 
     private const ulong IdleStackSize = 16 * 1024;
 
     // Each processor's: the thread it's running, the one it runs when none is ready, a thread that
     // finished on it (whose stack the next thread it runs frees), whether something more urgent
-    // than its thread is ready (or its slice is up), and how many ticks are left of the slice.
+    // than its thread is ready (or its slice is up), whether another processor has interrupted
+    // it to run a thread (while it's idle), when its thread's slice is up (in the clock's counts;
+    // ulong.MaxValue: never, it's idle), and what its timer's set for (ulong.MaxValue: nothing).
+    // The last three are guarded by the lock.
     [ProcessorStatic] private static KernelThread s_current;
     [ProcessorStatic] private static KernelThread s_idle;
     [ProcessorStatic] private static KernelThread s_finished;
     [ProcessorStatic] private static bool s_rescheduleRequested;
-    [ProcessorStatic] private static int s_sliceLeft;
+    [ProcessorStatic] private static bool s_nudged;
+    [ProcessorStatic] private static ulong s_sliceEnd;
+    [ProcessorStatic] private static ulong s_timerDeadline;
 
     // What guards the scheduler's state, and the threads' (their states and queues): taken with
     // interrupts disabled, since handlers wake threads. A thread switching away holds it, and
@@ -74,8 +84,8 @@ internal static unsafe class Scheduler
     /// <summary>
     /// Makes what's running (Main, on the boot stack) the boot thread, and creates the idle
     /// thread; from now on, the collector scans every thread's stack, and a thread using a type
-    /// whose static constructor another is running waits for it. The heap must be up; the clock
-    /// ticking calls <see cref="Tick"/>.
+    /// whose static constructor another is running waits for it. The heap must be up; the clock,
+    /// once it starts, sets each processor's timer by the scheduler (<see cref="StartTimer"/>).
     /// </summary>
     public static void Initialize(KernelImage* image)
     {
@@ -91,7 +101,8 @@ internal static unsafe class Scheduler
         s_idle.State = ThreadState.Ready;
         s_threads.Add(boot);
         s_threads.Add(s_idle);
-        s_sliceLeft = SliceTicks;
+        s_sliceEnd = ulong.MaxValue;
+        s_timerDeadline = ulong.MaxValue;
         s_current = boot;
         GC.SetStackScanner(&ScanStacks);
         StaticConstructors.SetThreadHooks(&ThreadToken, &WaitForStaticConstructor);
@@ -113,7 +124,8 @@ internal static unsafe class Scheduler
     /// <summary>On a processor just started, on its idle thread's stack: makes what's running that thread. Allocates nothing.</summary>
     internal static void StartProcessor(KernelThread idle)
     {
-        s_sliceLeft = SliceTicks;
+        s_sliceEnd = ulong.MaxValue;
+        s_timerDeadline = ulong.MaxValue;
         s_idle = idle;
         s_current = idle;
     }
@@ -121,7 +133,7 @@ internal static unsafe class Scheduler
     /// <summary>The running thread's token for StaticConstructors: its ID, made even and past what the runtime's states use.</summary>
     private static nint ThreadToken() => (nint)s_current.Id * 2 + 2;
 
-    /// <summary>Waits for another thread to finish running a static constructor: for a tick, so it can.</summary>
+    /// <summary>Waits for another thread to finish running a static constructor: for a millisecond, so it can.</summary>
     private static void WaitForStaticConstructor()
     {
         // Disabled interrupts would keep the other thread from ever running (on one processor).
@@ -241,7 +253,7 @@ internal static unsafe class Scheduler
         thread.TimedOut = false;
         queue?.Enqueue(thread);
         if (millisecondsTimeout >= 0)
-            AddSleeper(thread, Clock.Ticks + ((ulong)millisecondsTimeout * Clock.Frequency + 999) / 1000 + 1);
+            AddSleeper(thread, Clock.Now + Clock.FromMilliseconds((ulong)millisecondsTimeout));
         SwitchAway();
         return !thread.TimedOut;
     }
@@ -314,54 +326,135 @@ internal static unsafe class Scheduler
 
     // ---- The clock ----
 
-    /// <summary>A clock tick, in its interrupt: wakes the threads whose time has come, and counts down the running one's slice.</summary>
-    public static void Tick()
+    /// <summary>Whether this processor is the timekeeper: the boot processor, whose timer is set for when sleeping threads wake and the clock's delays are due.</summary>
+    internal static bool IsTimekeeper => Processor.Current is not { Id: > 0 };
+
+    /// <summary>The clock started, on the boot processor: sets its timer, for the running thread's slice.</summary>
+    internal static void StartTimer()
+    {
+        using var _ = Lock();
+        s_sliceEnd = s_current == null || s_current == s_idle ? ulong.MaxValue : Clock.Now + Clock.FromMilliseconds(SliceMilliseconds);
+        s_timerDeadline = 0; // whatever it was set for, set it now
+        SetTimer();
+    }
+
+    /// <summary>
+    /// The timer fired, in its interrupt (it's set for nothing now): wakes the threads whose time
+    /// has come (on the timekeeper), ends the running thread's slice if it's up and another of its
+    /// priority (or a higher one) is ready, and sets the timer for what's next.
+    /// </summary>
+    internal static void OnTimer(ulong now)
     {
         if (s_current == null)
             return;
         using var _ = Lock();
-        ulong now = Clock.Ticks;
-        while (s_sleepers != null && s_sleepers.WakeTick <= now)
+        s_timerDeadline = ulong.MaxValue;
+        if (IsTimekeeper)
         {
-            var thread = s_sleepers;
-            RemoveSleeper(thread);
-            thread.TimedOut = true;
-            thread.Queue?.Remove(thread);
-            MakeReady(thread);
+            while (s_sleepers != null && s_sleepers.WakeTime <= now)
+            {
+                var thread = s_sleepers;
+                RemoveSleeper(thread);
+                thread.TimedOut = true;
+                thread.Queue?.Remove(thread);
+                MakeReady(thread);
+            }
         }
-        if (--s_sliceLeft <= 0)
-            s_rescheduleRequested = true;
-        // Idle, with something ready (that no interrupt asked this processor to run): run it.
-        if (s_current == s_idle && AnyReady())
-            s_rescheduleRequested = true;
+        if (s_sliceEnd <= now)
+        {
+            // Up: another turn, unless something's waiting for one. The switch starts a new slice.
+            if (AnyReady(s_current.Priority))
+            {
+                s_sliceEnd = ulong.MaxValue;
+                s_rescheduleRequested = true;
+            }
+            else
+            {
+                s_sliceEnd = now + Clock.FromMilliseconds(SliceMilliseconds);
+            }
+        }
+        SetTimer();
     }
 
-    private static bool AnyReady()
+    /// <summary>In an interrupt, another processor asking (the timekeeper's deadline came sooner): sets this processor's timer again.</summary>
+    internal static void ResetTimer()
     {
-        foreach (var queue in s_ready)
+        using var _ = Lock();
+        SetTimer();
+    }
+
+    /// <summary>
+    /// The soonest sleeping thread or delay may be sooner than the timekeeper's timer is set for:
+    /// sets it, if this is the timekeeper; otherwise asks it to (with an interrupt), if so.
+    /// </summary>
+    internal static void TimekeeperDeadlineChanged()
+    {
+        using var _ = Lock();
+        TimekeeperDeadlineChangedLocked();
+    }
+
+    private static void TimekeeperDeadlineChangedLocked()
+    {
+        if (IsTimekeeper)
         {
-            if (!queue.IsEmpty)
+            SetTimer();
+            return;
+        }
+        var timekeeper = Processor.All[0];
+        if (TimekeeperDeadline() < ProcessorStatics.On(timekeeper.Block, ref s_timerDeadline))
+            InterProcessorInterrupts.Send(timekeeper, ProcessorRequest.Timer);
+    }
+
+    /// <summary>When the soonest sleeping thread wakes, or the soonest delay is due (ulong.MaxValue: nothing is waiting). With the lock held.</summary>
+    private static ulong TimekeeperDeadline() =>
+        Math.Min(s_sleepers?.WakeTime ?? ulong.MaxValue, Clock.NextDelay);
+
+    /// <summary>Sets this processor's timer for what's next on it, if that's changed. With the lock held, interrupts disabled.</summary>
+    private static void SetTimer()
+    {
+        if (!Clock.Started)
+            return;
+        ulong deadline = s_sliceEnd;
+        if (IsTimekeeper)
+            deadline = Math.Min(deadline, TimekeeperDeadline());
+        if (deadline == s_timerDeadline)
+            return;
+        s_timerDeadline = deadline;
+        Clock.SetTimer(deadline);
+    }
+
+    /// <summary>Whether a thread of the priority, or a higher one, is ready. Allocates nothing.</summary>
+    private static bool AnyReady(ThreadPriority priority)
+    {
+        for (int i = (int)priority; i < s_ready.Length; i++)
+        {
+            if (!s_ready[i].IsEmpty)
                 return true;
         }
         return false;
     }
 
-    private static void AddSleeper(KernelThread thread, ulong wakeTick)
+    private static void AddSleeper(KernelThread thread, ulong wakeTime)
     {
-        thread.WakeTick = wakeTick;
+        thread.WakeTime = wakeTime;
         thread.Sleeping = true;
         KernelThread previous = null;
         var next = s_sleepers;
-        while (next != null && next.WakeTick <= wakeTick)
+        while (next != null && next.WakeTime <= wakeTime)
         {
             previous = next;
             next = next.NextSleeper;
         }
         thread.NextSleeper = next;
         if (previous == null)
+        {
             s_sleepers = thread;
+            TimekeeperDeadlineChangedLocked();
+        }
         else
+        {
             previous.NextSleeper = thread;
+        }
     }
 
     private static void RemoveSleeper(KernelThread thread)
@@ -386,20 +479,24 @@ internal static unsafe class Scheduler
     // ---- Switching ----
 
     /// <summary>
-    /// Queues a thread ready to run, asking for a switch if it's more urgent than the running one;
-    /// otherwise, if another processor is idle, interrupting it to run it.
+    /// Queues a thread ready to run, asking for a switch if it's more urgent than the running one
+    /// (and no switch is asked for already, which would take another thread); otherwise, if
+    /// another processor is idle, interrupting it to run it.
     /// </summary>
     private static void MakeReady(KernelThread thread)
     {
         thread.State = ThreadState.Ready;
         s_ready[(int)thread.Priority].Enqueue(thread);
-        if (s_current == s_idle || thread.Priority > s_current.Priority)
+        if (!s_rescheduleRequested && (s_current == s_idle || thread.Priority > s_current.Priority))
             s_rescheduleRequested = true;
         else
             WakeIdleProcessor();
     }
 
-    /// <summary>Interrupts a processor that's idle (running its idle thread), if there's one, to look for something to run. Allocates nothing.</summary>
+    /// <summary>
+    /// Interrupts a processor that's idle (running its idle thread), if there's one that hasn't
+    /// been already, to look for something to run. Allocates nothing.
+    /// </summary>
     private static void WakeIdleProcessor()
     {
         var current = Processor.Current;
@@ -410,8 +507,10 @@ internal static unsafe class Scheduler
             if (processor == current || !processor.IsScheduling)
                 continue;
             var running = ProcessorStatics.On(processor.Block, ref s_current);
-            if (running != null && running == ProcessorStatics.On(processor.Block, ref s_idle))
+            ref bool nudged = ref ProcessorStatics.On(processor.Block, ref s_nudged);
+            if (running != null && running == ProcessorStatics.On(processor.Block, ref s_idle) && !nudged)
             {
+                nudged = true;
                 InterProcessorInterrupts.Send(processor, ProcessorRequest.Reschedule);
                 return;
             }
@@ -443,9 +542,14 @@ internal static unsafe class Scheduler
             next = s_ready[priority].Dequeue();
         next ??= s_idle;
         s_rescheduleRequested = false;
-        s_sliceLeft = SliceTicks;
+        s_nudged = false;
+        s_sliceEnd = next == s_idle || !Clock.Started ? ulong.MaxValue : Clock.Now + Clock.FromMilliseconds(SliceMilliseconds);
+        SetTimer();
 
         var previous = s_current;
+        // Put back in line for another (taken off its processor by a more urgent one): an idle processor can run it.
+        if (previous.State == ThreadState.Ready && previous != s_idle && next != previous)
+            WakeIdleProcessor();
         next.State = ThreadState.Running;
         if (next == previous)
             return;

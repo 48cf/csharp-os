@@ -20,6 +20,8 @@ internal enum ProcessorRequest
     Stop = 2,
     /// <summary>Look for a thread to run: one's ready, and it's idle.</summary>
     Reschedule = 4,
+    /// <summary>Set its timer again: it's the timekeeper, and what it keeps time for came sooner.</summary>
+    Timer = 8,
 }
 
 /// <summary>
@@ -107,5 +109,7 @@ internal static unsafe class InterProcessorInterrupts
             CollectionPause.StopIfAsked();
         if ((requests & ProcessorRequest.Reschedule) != 0)
             Scheduler.RequestReschedule();
+        if ((requests & ProcessorRequest.Timer) != 0)
+            Scheduler.ResetTimer();
     }
 }

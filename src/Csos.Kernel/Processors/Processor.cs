@@ -147,8 +147,8 @@ internal sealed unsafe class Processor
             if (hardwareId == mp->BootHardwareId)
                 continue;
             var processor = StartOne(info, hardwareId);
-            ulong deadline = Clock.Ticks + Clock.Frequency;
-            while (!processor.IsStarted && Clock.Ticks < deadline)
+            ulong deadline = Clock.Now + Clock.FromMilliseconds(1000);
+            while (!processor.IsStarted && Clock.Now < deadline)
                 Cpu.Pause();
             if (!processor.IsStarted)
                 Log.WriteLine($"csos: processors: {processor} (hardware ID {hardwareId:x}) didn't start");
@@ -174,8 +174,8 @@ internal sealed unsafe class Processor
                 continue;
             int answered = InterProcessorInterrupts.PingsAnswered(processor);
             InterProcessorInterrupts.Send(processor, ProcessorRequest.Ping);
-            ulong deadline = Clock.Ticks + Clock.Frequency / 10;
-            while (InterProcessorInterrupts.PingsAnswered(processor) == answered && Clock.Ticks < deadline)
+            ulong deadline = Clock.Now + Clock.FromMilliseconds(100);
+            while (InterProcessorInterrupts.PingsAnswered(processor) == answered && Clock.Now < deadline)
                 Cpu.Pause();
             if (InterProcessorInterrupts.PingsAnswered(processor) == answered)
                 Panic.Halt($"processors: {processor} didn't answer an inter-processor interrupt");

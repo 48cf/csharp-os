@@ -51,7 +51,7 @@ internal sealed class VirtioNetworkInterface : NetworkInterface
         else
         {
             // A locally administered address of its own, from the clock: the device has none to give.
-            ulong ticks = Clock.Ticks;
+            ulong ticks = Clock.Now;
             MacAddress = MacAddress.FromBytes([0x02, 0x00, 0x00, (byte)(ticks >> 16), (byte)(ticks >> 8), (byte)ticks]);
         }
         _freeTransmitBuffers = new AsyncQueue<(DmaBuffer, ulong)>(BufferCount(TransmitQueue));
