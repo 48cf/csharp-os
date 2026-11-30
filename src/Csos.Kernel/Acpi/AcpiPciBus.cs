@@ -63,7 +63,9 @@ internal sealed class AcpiPciBus(AmlInterpreter aml, AcpiNode scope) : PciBusFir
             {
                 var route = aml.RouteInterrupt(entry);
                 var configuration = new IrqConfiguration(route.LevelTriggered ? TriggerMode.Level : TriggerMode.Edge, route.ActiveLow ? Polarity.Low : Polarity.High);
-                interrupt = new IrqResource(route.Interrupt, isa: false, configuration, route.Shared);
+                interrupt = AcpiEnumerator.Interrupt(route.Interrupt, isa: false, configuration, route.Shared);
+                if (interrupt == null)
+                    Serial.WriteLine($"csos: pci: {address}'s interrupt is GSI {route.Interrupt}, which no interrupt controller has");
             }
             catch (AmlException e)
             {

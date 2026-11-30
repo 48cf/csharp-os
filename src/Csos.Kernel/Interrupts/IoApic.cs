@@ -1,12 +1,11 @@
 using System.Threading;
-using Csos.Kernel.Acpi;
 using Csos.Kernel.Memory;
 
 namespace Csos.Kernel.Interrupts;
 
 /// <summary>
-/// An I/O APIC: it takes some of the machine's interrupt lines (GSIs), and sends each to a
-/// processor's local APIC as a vector, as its redirection table says. Each input is an IRQ pin.
+/// An I/O APIC: it takes some of the machine's interrupt lines, and sends each to a processor's
+/// local APIC as a vector, as its redirection table says. Each input is an IRQ pin.
 /// </summary>
 internal sealed unsafe class IoApic
 {
@@ -15,11 +14,11 @@ internal sealed unsafe class IoApic
 
     private readonly byte* _registers;
 
-    private IoApic(IoApicInfo info)
+    /// <summary>Starts the I/O APIC with the ID whose registers are at the address: every input masked until it's configured.</summary>
+    public IoApic(byte id, ulong address)
     {
-        Id = info.Id;
-        GsiBase = info.GsiBase;
-        _registers = (byte*)KernelAddressSpace.MapPhysical(info.Address, 4096, CacheMode.Uncached);
+        Id = id;
+        _registers = (byte*)KernelAddressSpace.MapPhysical(address, 4096, CacheMode.Uncached);
         int count = (int)((Read(VersionRegister) >> 16) & 0xFF) + 1;
         Pins = new Pin[count];
         for (int i = 0; i < count; i++)
@@ -30,22 +29,7 @@ internal sealed unsafe class IoApic
     }
 
     public byte Id { get; }
-    public uint GsiBase { get; }
     public Pin[] Pins { get; }
-
-    /// <summary>Starts the MADT's I/O APICs, and registers their inputs as the GSIs they are.</summary>
-    public static int StartAll()
-    {
-        int inputs = 0;
-        foreach (var info in Madt.IoApics)
-        {
-            var chip = new IoApic(info);
-            for (int i = 0; i < chip.Pins.Length; i++)
-                GlobalIrqs.Register(chip.GsiBase + (uint)i, chip.Pins[i]);
-            inputs += chip.Pins.Length;
-        }
-        return inputs;
-    }
 
     /// <summary>An I/O APIC input: sent to the boot processor, on a vector of its own.</summary>
     public sealed class Pin(IoApic chip, int index) : IrqPin($"ioapic{chip.Id}:{index}")

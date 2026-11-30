@@ -118,7 +118,7 @@ internal sealed unsafe class VirtioMmioTransport : VirtioTransport
     {
         if (_irq == null || _subscribed)
             return;
-        var (pin, configuration) = _irq.Resolve();
+        var (pin, configuration) = (_irq.Pin, _irq.Configuration);
         pin.Configure(configuration);
         pin.Subscribe($"virtio-mmio:{Device.Name}", OnInterrupt);
         _subscribed = true;

@@ -191,7 +191,7 @@ internal sealed class Ps2KeyboardDriver : Driver
         }
         if (data == null || status == null || irq == null)
             throw new System.InvalidOperationException("its resources aren't two I/O ports and an IRQ");
-        var (pin, configuration) = irq.Resolve();
+        var (pin, configuration) = (irq.Pin, irq.Configuration);
         Keyboard.Start(data.Start, status.Start, pin, configuration);
         return Task.CompletedTask;
     }

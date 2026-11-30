@@ -133,10 +133,10 @@ internal static unsafe class Timer
     private static void StartX64Timer()
     {
         StartPit();
-        var (pin, configuration) = GlobalIrqs.Isa(PitIrq);
+        var (pin, configuration) = IsaIrqs.Get(PitIrq);
         pin.Configure(configuration);
         Cpu.EnableInterrupts();
-        if (!InterruptControllers.UsingApic)
+        if (!Lapic.Enabled)
         {
             // The PIT is the clock.
             pin.Subscribe("pit", () =>
@@ -156,15 +156,16 @@ internal static unsafe class Timer
         var measuring = pin.Subscribe("pit (measuring the local APIC timer)", countTick);
         if (!PitInterruptArrives())
         {
-            // Some machines (QEMU's microvm) wire the PIT to I/O APIC pin 2, as PCs do, without
-            // the MADT override that says so.
+            // Some machines (QEMU's microvm) wire the PIT where PCs do, without saying so.
             measuring.Dispose();
-            pin = GlobalIrqs.Get(2);
+            pin = IsaIrqs.Unstated(PitIrq);
+            if (pin == null)
+                Panic.Halt("timer: the PIT's interrupt doesn't come");
             pin.Configure(new IrqConfiguration(TriggerMode.Edge, Polarity.High));
             measuring = pin.Subscribe("pit (measuring the local APIC timer)", countTick);
             if (!PitInterruptArrives())
-                Panic.Halt("timer: the PIT's interrupt doesn't come, on its GSI or on pin 2");
-            Serial.WriteLine("csos: timer: the PIT interrupts on GSI 2, which the MADT doesn't say");
+                Panic.Halt($"timer: the PIT's interrupt doesn't come, where the firmware says or on {pin.Name}");
+            Serial.WriteLine($"csos: timer: the PIT interrupts on {pin.Name}, which the firmware doesn't say");
         }
         WaitForPitTicks(1);
         Lapic.StartCountdown(uint.MaxValue);

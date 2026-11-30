@@ -73,7 +73,7 @@ internal static unsafe partial class Program
             Acpi.Acpi.Initialize();
             Madt.Initialize();
             Idt.Initialize();
-            InterruptControllers.Initialize(allowApic: !(Limine.CommandLine ?? "").Contains("noapic"));
+            GlobalIrqs.Start(allowApic: !(Limine.CommandLine ?? "").Contains("noapic"));
         }
         else if (FdtDevices.Tree == null)
         {
@@ -81,11 +81,10 @@ internal static unsafe partial class Program
         }
         else if (Arch.IsRiscV64)
         {
-            var hart = RiscVLocalInterrupts.Start(FdtDevices.Tree, Limine.RiscVBootHartId);
-            if (Plic.Start(FdtDevices.Tree, hart) == null)
+            if (FdtInterruptControllers.StartRiscV(FdtDevices.Tree, Limine.RiscVBootHartId) == null)
                 Serial.WriteLine("csos: interrupts: no PLIC, so devices' interrupts won't come");
         }
-        else if (GicV3.Start(FdtDevices.Tree) == null)
+        else if (FdtInterruptControllers.StartGic(FdtDevices.Tree) == null)
         {
             Panic.Halt("interrupts: no GICv3 in the device tree");
         }

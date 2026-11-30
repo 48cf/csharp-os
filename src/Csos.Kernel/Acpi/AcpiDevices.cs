@@ -203,7 +203,12 @@ internal static class AcpiEnumerator
                 case AcpiInterrupt irq when irq.Consumer:
                     var configuration = new IrqConfiguration(irq.LevelTriggered ? TriggerMode.Level : TriggerMode.Edge, irq.ActiveLow ? Polarity.Low : Polarity.High);
                     foreach (uint number in irq.Interrupts)
-                        device.AddResource(new IrqResource(number, isa: !irq.Extended, configuration, irq.Shared));
+                    {
+                        if (Interrupt(number, isa: !irq.Extended, configuration, irq.Shared) is { } interrupt)
+                            device.AddResource(interrupt);
+                        else
+                            Serial.WriteLine($"csos: acpi: {device.Path}: no interrupt controller has {(irq.Extended ? "GSI" : "ISA IRQ")} {number}");
+                    }
                     break;
                 case AcpiIoPorts io when io.Length > 0:
                     device.AddResource(new IoPortResource(io.Minimum, io.Length));
@@ -227,6 +232,17 @@ internal static class AcpiEnumerator
                     break;
             }
         }
+    }
+
+    /// <summary>
+    /// The interrupt with the number: an ISA IRQ (wired, and signaling, as the MADT says, whatever
+    /// the configuration) or a GSI. Null if no controller has it.
+    /// </summary>
+    public static IrqResource Interrupt(uint number, bool isa, IrqConfiguration configuration, bool shared)
+    {
+        if (isa)
+            return number < 16 && IsaIrqs.TryGet((int)number, out var pin, out var wired) ? new IrqResource(pin, wired, shared) : null;
+        return GlobalIrqs.TryGet(number) is { } gsi ? new IrqResource(gsi, configuration, shared) : null;
     }
 
     /// <summary>A NameSeg without the '_'s that pad it ("KBD_" is "KBD"); "_SB_" keeps its first.</summary>

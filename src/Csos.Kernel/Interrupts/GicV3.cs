@@ -1,9 +1,6 @@
 using System.Threading;
-using Csos.Fdt;
 using Csos.Hardware.Arm64;
-using Csos.Kernel.Devices;
 using Csos.Kernel.Drivers;
-using Csos.Kernel.Fdt;
 using Csos.Kernel.Memory;
 
 namespace Csos.Kernel.Interrupts;
@@ -21,7 +18,7 @@ namespace Csos.Kernel.Interrupts;
 /// FIQ path takes those, though nothing is put in Group 0 yet. Every interrupt has the same
 /// priority, and SPIs go to this processor.
 /// </remarks>
-internal sealed unsafe class GicV3 : IArmInterruptController, IFdtInterruptController
+internal sealed unsafe class GicV3 : IArmInterruptController
 {
     // Distributor registers.
     private const int DistributorControl = 0x0, DistributorType = 0x4;
@@ -68,36 +65,22 @@ internal sealed unsafe class GicV3 : IArmInterruptController, IFdtInterruptContr
     public uint Lines => _lines;
 
     /// <summary>
-    /// Starts the GICv3 the device tree describes, if there's one: every interrupt masked until a
-    /// driver configures and subscribes to its pin. Then it takes the processor's IRQs and FIQs,
-    /// and the device tree's interrupts that go to it. Null if there's none.
+    /// Starts the GICv3 whose distributor's registers are at the address, with its redistributors
+    /// in the regions: every interrupt masked until a driver configures and subscribes to its pin.
+    /// Then it takes the processor's IRQs and FIQs.
     /// </summary>
-    public static GicV3 Start(FlattenedDeviceTree tree)
+    public static GicV3 Start(ulong distributorAddress, ulong distributorSize, (ulong Address, ulong Size)[] redistributorRegions)
     {
-        FdtNode node = null;
-        foreach (var candidate in tree.AllNodes())
-        {
-            if (candidate.IsCompatible("arm,gic-v3") && candidate.IsEnabled)
-            {
-                node = candidate;
-                break;
-            }
-        }
-        if (node == null)
-            return null;
-        // reg: the distributor, then each region of redistributors.
-        var registers = node.Registers;
-        if (registers.Length < 2)
-            Panic.Halt("gic: no redistributors in the device tree");
-        var distributor = (byte*)KernelAddressSpace.MapPhysical(registers[0].Address, registers[0].Size, CacheMode.Uncached);
+        var distributor = (byte*)KernelAddressSpace.MapPhysical(distributorAddress, distributorSize, CacheMode.Uncached);
         ulong mpidr = SystemRegisters.ReadMpidr();
         // GICR_TYPER's affinity: Aff3.Aff2.Aff1.Aff0.
         ulong affinity = (mpidr >> 32 & 0xFF) << 24 | (mpidr & 0xFF_FFFF);
         byte* redistributor = null;
-        for (int i = 1; i < registers.Length && redistributor == null; i++)
+        for (int i = 0; i < redistributorRegions.Length && redistributor == null; i++)
         {
-            var region = (byte*)KernelAddressSpace.MapPhysical(registers[i].Address, registers[i].Size, CacheMode.Uncached);
-            redistributor = FindRedistributor(region, registers[i].Size, affinity);
+            var (address, size) = redistributorRegions[i];
+            var region = (byte*)KernelAddressSpace.MapPhysical(address, size, CacheMode.Uncached);
+            redistributor = FindRedistributor(region, size, affinity);
         }
         if (redistributor == null)
             Panic.Halt("gic: no redistributor for this processor");
@@ -106,7 +89,6 @@ internal sealed unsafe class GicV3 : IArmInterruptController, IFdtInterruptContr
         gic.InitializeDistributor();
         gic.InitializeRedistributor();
         InitializeCpuInterface();
-        FdtDevices.RegisterInterruptController(node, gic);
         ExceptionVectors.InterruptController = gic;
         Serial.WriteLine($"csos: interrupts: GICv3 with {gic._lines} INTIDs, this processor's affinity 0x{affinity:x}");
         return gic;
@@ -188,31 +170,6 @@ internal sealed unsafe class GicV3 : IArmInterruptController, IFdtInterruptContr
             throw new System.ArgumentOutOfRangeException(nameof(intid), $"the GIC has INTIDs up to {_lines - 1}");
         using var _ = InterruptState.Disable();
         return _pins[intid] ??= new GicPin(this, intid);
-    }
-
-    /// <summary>
-    /// A device tree interrupt specifier for the GIC (its binding's): the kind (0: SPI, 1: PPI),
-    /// the number among them, and the trigger in the flags' low 4 bits (1: rising edge, 2: falling
-    /// edge, 4: high level, 8: low level).
-    /// </summary>
-    public (IrqPin Pin, IrqConfiguration Configuration) Translate(uint[] specifier)
-    {
-        if (specifier.Length < 3)
-            throw new System.ArgumentException($"a GIC interrupt specifier has 3 cells or more, not {specifier.Length}");
-        uint intid = specifier[0] switch
-        {
-            0 => 32 + specifier[1],
-            1 => 16 + specifier[1],
-            _ => throw new System.ArgumentException($"GIC interrupts of kind {specifier[0]} (extended SPIs or PPIs) aren't supported"),
-        };
-        var configuration = (specifier[2] & 0xF) switch
-        {
-            1 => new IrqConfiguration(TriggerMode.Edge, Polarity.High),
-            2 => new IrqConfiguration(TriggerMode.Edge, Polarity.Low),
-            8 => new IrqConfiguration(TriggerMode.Level, Polarity.Low),
-            _ => new IrqConfiguration(TriggerMode.Level, Polarity.High),
-        };
-        return (Pin(intid), configuration);
     }
 
     // ---- Interrupts coming in (in the interrupt: no allocating) ----

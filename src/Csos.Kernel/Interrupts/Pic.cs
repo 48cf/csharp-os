@@ -5,7 +5,7 @@ namespace Csos.Kernel.Interrupts;
 /// <summary>
 /// The two cascaded 8259 programmable interrupt controllers: the ISA IRQs 0 to 15, on vectors
 /// 32 to 47 (clear of the CPU's exceptions). With APICs they're just masked; without, each IRQ
-/// is an IRQ pin, and the GSI with its number.
+/// is an IRQ pin.
 /// </summary>
 internal static class Pic
 {
@@ -30,17 +30,19 @@ internal static class Pic
         Port.Out8(SlaveData, 0xFF);
     }
 
-    /// <summary>Makes the 16 IRQs pins and GSIs 0 to 15 (for when there are no APICs).</summary>
-    public static void RegisterPins()
+    /// <summary>The 16 IRQs' pins, by IRQ (for when there are no APICs).</summary>
+    public static IrqPin[] Start()
     {
+        var pins = new IrqPin[16];
         for (int irq = 0; irq < 16; irq++)
         {
             var pin = new Pin(irq);
             IrqVectors.Link(IrqVectors.LegacyBase + irq, pin);
-            GlobalIrqs.Register((uint)irq, pin);
+            pins[irq] = pin;
         }
         // The cascade, so the slave's IRQs get through once they're unmasked.
         Port.Out8(MasterData, (byte)(Port.In8(MasterData) & ~(1 << 2)));
+        return pins;
     }
 
     /// <summary>

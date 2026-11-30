@@ -1,6 +1,5 @@
 using System.Threading;
 using Csos.Hardware.X64;
-using Csos.Kernel.Acpi;
 using Csos.Kernel.Drivers;
 using Csos.Kernel.Memory;
 
@@ -33,18 +32,23 @@ internal static unsafe class Lapic
     /// <summary>This processor's APIC ID.</summary>
     public static byte ApicId => (byte)(Read(Id) >> 24);
 
+    /// <summary>Whether it's enabled: interrupts come through it (rather than the 8259s).</summary>
+    public static bool Enabled { get; private set; }
+
     /// <summary>
-    /// Enables the local APIC, with LINT0 masked (the 8259s are, too) and NMIs on the pin the
-    /// MADT says. Its error and spurious vectors get handlers.
+    /// Enables the local APIC whose registers are at the address, with LINT0 masked (the 8259s
+    /// are, too) and NMIs on the LINT pin given (LINT1 if it's negative: none was said). Its
+    /// error and spurious vectors get handlers.
     /// </summary>
-    public static void Initialize()
+    public static void Initialize(ulong address, int nmiPin)
     {
         SystemRegisters.WriteMsr(ApicBaseMsr, SystemRegisters.ReadMsr(ApicBaseMsr) | ApicGlobalEnable);
-        s_registers = (byte*)KernelAddressSpace.MapPhysical(Madt.LocalApicAddress, 4096, CacheMode.Uncached);
+        s_registers = (byte*)KernelAddressSpace.MapPhysical(address, 4096, CacheMode.Uncached);
+        Enabled = true;
 
         Write(TaskPriority, 0); // accept every interrupt
-        Write(Lint0Lvt, Madt.NmiPin == 0 ? NmiDelivery : Masked);
-        Write(Lint1Lvt, Madt.NmiPin == 1 || Madt.NmiPin < 0 ? NmiDelivery : Masked);
+        Write(Lint0Lvt, nmiPin == 0 ? NmiDelivery : Masked);
+        Write(Lint1Lvt, nmiPin == 1 || nmiPin < 0 ? NmiDelivery : Masked);
         Write(ErrorLvt, ErrorVector);
         Write(ErrorStatus, 0);
         Write(ErrorStatus, 0);

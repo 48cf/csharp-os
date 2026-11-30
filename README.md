@@ -176,12 +176,13 @@ points to isn't kept alive.
 Devices' interrupts come through the I/O APIC, which the MADT describes (with how the ISA
 IRQs are wired to it), to the local APIC; the 8259 PICs are masked, unless there's no MADT (or
 the command line says `noapic`). Each interrupt line is an `IrqPin`: an I/O APIC input, or an
-8259 IRQ, registered by its GSI number (`GlobalIrqs`; `GlobalIrqs.Isa(n)` for ISA IRQ n). A
+8259 IRQ. The controllers know nothing of the firmware: ACPI's side (`Acpi/GlobalIrqs`) starts
+the ones the MADT describes, numbers their pins as GSIs, and says where each ISA IRQ comes in
+(`IsaIrqs`); a device's `IrqResource` is already the pin, whichever firmware described it. A
 driver configures the pin (trigger mode, polarity) and subscribes a handler to it:
 
-    var (pin, configuration) = irq.Resolve();   // a device's IrqResource; for ISA IRQ 1, GlobalIrqs.Isa(1)
-    pin.Configure(configuration);
-    using var subscription = pin.Subscribe("ps2-keyboard", () => ReadScanCode() ? IrqResult.Handled : IrqResult.NotMine);
+    irq.Pin.Configure(irq.Configuration);   // a device's IrqResource: its Pin, and how it signals
+    using var subscription = irq.Pin.Subscribe("ps2-keyboard", () => ReadScanCode() ? IrqResult.Handled : IrqResult.NotMine);
 
 Handlers run in the interrupt (so they mustn't allocate) and say whether it was their
 device's, so several can share a line; then the pin sends the controller its end of interrupt.
@@ -189,7 +190,7 @@ A line that keeps interrupting with nobody handling it (100 times in a row) is m
 someone new subscribes or a handler calls `subscription.Kick()`. The controllers only implement
 programming, masking and acknowledging a line. The kernel's clock is the local APIC's timer, at
 100 Hz, its rate measured against the PIT's at boot (if the PIT's interrupt doesn't come on
-the GSI the MADT says, pin 2 is tried: QEMU's microvm wires it there without saying). The kernel maps ACPI tables and device registers into the direct map as it needs them
+the GSI the MADT says, the I/O APIC's pin 2 is tried: QEMU's microvm wires it there without saying). The kernel maps ACPI tables and device registers into the direct map as it needs them
 (`KernelAddressSpace.MapPhysical`; registers uncached). Only one processor runs, so far: the
 others the MADT lists aren't started.
 
@@ -311,12 +312,13 @@ Group 0, and on Apple's machines the timers and the fast IPIs), not faults: one 
 just over, unless they keep coming. Both are masked and unmasked together.
 
 The interrupt controller is a GICv3 (`GicV3`), which the device tree's `arm,gic-v3` node
-locates: its distributor (SPIs), this processor's redistributor (SGIs and PPIs, the timers'
+locates (`FdtInterruptControllers` finds the controllers and starts them with what they need): its distributor (SPIs), this processor's redistributor (SGIs and PPIs, the timers'
 among them) and its CPU interface, the ICC_* system registers. Each INTID is an `IrqPin`.
 Interrupts are Group 1, acknowledged and finished through `ICC_IAR1_EL1` and `ICC_EOIR1_EL1`;
 Group 0 ones (FIQs, with one security state, as on QEMU's virt) through their own registers. A
-device tree interrupt goes to its controller's driver (`IFdtInterruptController`, registered
-with `FdtDevices`), which turns its specifier into a pin and how to configure it. The clock is
+device tree interrupt goes to its controller's translator (`IFdtInterruptController`,
+registered with `FdtDevices`), which turns its specifier, in the controller's binding's format,
+into a pin and how to configure it. The clock is
 the generic timer's virtual timer (at EL2, under VHE, the EL2 virtual timer), on the
 interrupt the device tree's `arm,armv8-timer` node gives it, at the rate `CNTFRQ_EL0` says.
 

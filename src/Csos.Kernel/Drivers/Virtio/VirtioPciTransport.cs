@@ -136,7 +136,7 @@ internal sealed unsafe class VirtioPciTransport : VirtioTransport
     public override void PrepareInterrupts(int count)
     {
         _notifyOffsets = new ushort[count];
-        if (InterruptControllers.UsingApic && MessageSignaledInterrupts.MsiXCount(_function) >= count)
+        if (Lapic.Enabled && MessageSignaledInterrupts.MsiXCount(_function) >= count)
         {
             _vectors = MessageSignaledInterrupts.Enable(_function, count, out _);
             // Configuration changes aren't watched.
@@ -146,7 +146,7 @@ internal sealed unsafe class VirtioPciTransport : VirtioTransport
         {
             _legacy = true;
             _function.Command = (ushort)(_function.Command & ~PciFunction.InterruptDisable);
-            var (pin, configuration) = _function.LegacyInterrupt.Resolve();
+            var (pin, configuration) = (_function.LegacyInterrupt.Pin, _function.LegacyInterrupt.Configuration);
             pin.Configure(configuration);
             pin.Subscribe($"virtio:{_function.Address}", OnLegacyInterrupt);
         }

@@ -33,7 +33,7 @@ internal static unsafe class MessageSignaledInterrupts
     public static IrqPin[] Enable(PciFunction function, int count, out MessageSignaledKind kind)
     {
         kind = MessageSignaledKind.None;
-        if (!InterruptControllers.UsingApic || count <= 0)
+        if (!Lapic.Enabled || count <= 0)
             return new IrqPin[0];
         int msix = function.FindCapability(MsiXCapability);
         if (msix != 0)
