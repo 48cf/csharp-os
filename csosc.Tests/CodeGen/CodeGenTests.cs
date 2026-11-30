@@ -318,6 +318,50 @@ public partial class CodeGenTests
         """);
 
     [Theory, InlineData(Unwinder.Libgcc), InlineData(Unwinder.Csos)]
+    public void UsingDisposesOnTheWayOutAndWhileUnwinding(Unwinder unwinder) => AssertReturns(unwinder, 12345 % 256, """
+        static int s_log;
+
+        // A ref struct can't implement IDisposable: using calls its Dispose by pattern.
+        readonly ref struct Guard
+        {
+            private readonly int _step;
+            public Guard(int step) => _step = step;
+            public void Dispose() => Log(_step);
+        }
+
+        // using calls an IDisposable struct's Dispose through a constrained call, without boxing it.
+        struct Resource : System.IDisposable
+        {
+            public int Step;
+            public void Dispose() => Log(Step);
+        }
+
+        static int Run()
+        {
+            using (new Guard(2))
+                Log(1);
+            Early();
+            try { Throws(); }
+            catch (System.Exception) { Log(5); }
+            return s_log % 256;
+        }
+
+        static int Early()
+        {
+            using var resource = new Resource { Step = 3 };
+            return 0;
+        }
+
+        static void Throws()
+        {
+            using var guard = new Guard(4);
+            throw new System.Exception();
+        }
+
+        static void Log(int step) => s_log = s_log * 10 + step;
+        """);
+
+    [Theory, InlineData(Unwinder.Libgcc), InlineData(Unwinder.Csos)]
     public void ExceptionsInHandlersAndFinallyBlocks(Unwinder unwinder) => AssertReturns(unwinder, (1 + 20 + 300) % 256, """
         class First : System.Exception { }
         class Second : System.Exception { }
