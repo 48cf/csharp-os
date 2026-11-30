@@ -572,7 +572,10 @@ internal sealed partial class MethodCompiler
                 var target = ResolveMethod(operand);
                 var instance = Pop();
                 NullCheck(instance);
-                Push(!IsOverridable(target) ? _generator.GetFunction(target)
+                // A method nothing can override is the one to call; a value type's (C# does
+                // ldvirtftn for one that implements an interface method) through the stub that
+                // skips the box's header.
+                Push(!IsOverridable(target) ? (target.OwningType.IsValueType ? _generator.GetUnboxingStub(target) : _generator.GetFunction(target))
                     : target.OwningType.IsInterface ? InterfaceMethod(instance.Value, target)
                     : VirtualMethod(instance.Value, target), StackKind.Ref);
                 break;

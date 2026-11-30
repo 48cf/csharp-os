@@ -88,6 +88,29 @@ public partial class CodeGenTests
         """);
 
     [Fact]
+    public void ValueTypeInterfaceMethodOnABoxedCopy() => AssertReturns(10 + 7, """
+        // Dispose implements an interface method, so it's virtual (and final): C# loads it with ldvirtftn.
+        struct Resource : System.IDisposable
+        {
+            public Holder Holder;
+            public int Code;
+            public void Dispose() => Holder.Disposed += Code;
+        }
+        class Holder { public int Disposed; }
+        static int Run()
+        {
+            var holder = new Holder();
+            var resource = new Resource { Holder = holder, Code = 10 };
+            System.Action dispose = resource.Dispose;
+            dispose();
+            resource.Code = 7;
+            dispose = resource.Dispose;
+            dispose();
+            return holder.Disposed;
+        }
+        """);
+
+    [Fact]
     public void ExtensionMethodClosedOverItsFirstArgument() => AssertReturns(3 * 3 + 2, """
         static int Run()
         {
