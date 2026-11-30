@@ -1,5 +1,5 @@
 using System.Runtime.InteropServices;
-using Csos.Kernel.Interrupts;
+using Csos.Kernel.Threading;
 
 namespace Csos.Kernel;
 
@@ -80,10 +80,23 @@ internal static unsafe class Log
         }
     }
 
+    // Keeps what's written in one go together, once there's a heap to create it on.
+    private static SpinLock s_lock;
+
+    /// <summary>Has writing a string take a lock from now on: the heap calls this once it's up, before there are threads.</summary>
+    public static void EnableLocking() => s_lock = new SpinLock("log");
+
+    /// <summary>
+    /// The lock, with interrupts disabled (handlers log too); none if there's none yet, or this
+    /// processor holds it already: a fault in the middle of writing, whose panic writes too.
+    /// </summary>
+    private static SpinLock.Scope Lock() =>
+        s_lock == null || s_lock.IsHeldByThisProcessor ? default : s_lock.LockDisablingInterrupts();
+
     /// <summary>Writes the text in one go: no other thread's (or handler's) writing comes out in the middle of it.</summary>
     public static void Write(string text)
     {
-        using var _ = InterruptState.Disable();
+        using var _ = Lock();
         for (int i = 0; i < text.Length; i++)
             Write(text[i]);
     }
@@ -91,7 +104,7 @@ internal static unsafe class Log
     /// <summary>Writes the text and a line break in one go.</summary>
     public static void WriteLine(string text)
     {
-        using var _ = InterruptState.Disable();
+        using var _ = Lock();
         Write(text);
         Write('\n');
     }

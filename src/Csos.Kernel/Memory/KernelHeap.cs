@@ -21,6 +21,7 @@ internal static unsafe class KernelHeap
         Heap.SetLock(&Lock, &Unlock);
         PhysicalMemory.EnableLocking();
         Paging.EnableLocking();
+        Log.EnableLocking();
         Log.Write("csos: heap: ");
         Log.WriteDecimal(reserved / (1024 * 1024));
         Log.Write(" MiB reserved at ");

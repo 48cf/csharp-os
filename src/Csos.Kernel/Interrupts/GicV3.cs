@@ -1,3 +1,4 @@
+using Csos.Kernel.Threading;
 using System;
 using System.Threading;
 using Csos.Hardware;
@@ -51,6 +52,7 @@ internal sealed unsafe class GicV3 : IArmInterruptController
     private readonly uint _lines;
     // The pins made so far, by INTID: made by Pin (never in an interrupt), read by the dispatch.
     private readonly GicPin[] _pins;
+    private readonly SpinLock _pinsLock = new("gic pins");
 
     private GicV3(byte* distributor, byte* redistributor, ulong affinity)
     {
@@ -170,7 +172,8 @@ internal sealed unsafe class GicV3 : IArmInterruptController
     {
         if (intid >= _lines)
             throw new ArgumentOutOfRangeException(nameof(intid), $"the GIC has INTIDs up to {_lines - 1}");
-        using var _ = InterruptState.Disable();
+        // A handler only reads the slot, which it sees empty or filled; creating pins takes the lock.
+        using var _ = _pinsLock.Lock();
         return _pins[intid] ??= new GicPin(this, intid);
     }
 

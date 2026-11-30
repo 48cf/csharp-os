@@ -1,3 +1,4 @@
+using Csos.Kernel.Threading;
 using System.Threading;
 using System.Threading.Tasks;
 using Csos.Hardware;
@@ -16,8 +17,9 @@ namespace Csos.Kernel.Drivers;
 /// Writing never waits for the interrupt: it may be the log, written to from anywhere (an
 /// interrupt handler, with interrupts off). When the ring's full, the writer polls the
 /// transmitter until there's room; Flush polls it until the ring's empty, for a panic, which
-/// halts with interrupts off. There's one processor: the ring is only touched with interrupts
-/// disabled, and that's all the locking there is.
+/// halts with interrupts off. The port's lock guards the rings, taken with interrupts disabled
+/// (the handler takes it too); Flush goes on without it if its processor holds it already (a
+/// panic in the middle of writing).
 /// </remarks>
 internal sealed class Ns16550Port
 {
@@ -36,6 +38,7 @@ internal sealed class Ns16550Port
     private readonly InterruptSignal _received;
     private readonly AsyncQueue<byte> _receivedQueue = new(1024);
     private readonly IrqSubscription _subscription;
+    private readonly SpinLock _lock = new("ns16550");
 
     /// <summary>Takes the UART (set up) over, interrupting on the IRQ.</summary>
     public Ns16550Port(Ns16550Uart uart, IrqResource irq)
@@ -49,7 +52,7 @@ internal sealed class Ns16550Port
         }
         irq.Pin.Configure(irq.Configuration);
         _subscription = irq.Pin.Subscribe("ns16550", OnInterrupt);
-        using (InterruptState.Disable())
+        using (_lock.LockDisablingInterrupts())
             uart.EnableInterrupts(transmit: false);
     }
 
@@ -59,7 +62,7 @@ internal sealed class Ns16550Port
     /// <summary>Queues the byte to be sent (polling the transmitter until there's room, if the ring's full).</summary>
     public void Write(byte value)
     {
-        using var _ = InterruptState.Disable();
+        using var _ = _lock.LockDisablingInterrupts();
         while (_transmitCount == TransmitCapacity)
             FeedTransmitterWhenEmpty();
         _transmit[(_transmitHead + _transmitCount) % TransmitCapacity] = value;
@@ -71,12 +74,22 @@ internal sealed class Ns16550Port
     /// <summary>Sends everything queued, polling the transmitter: for a panic, about to halt with interrupts off.</summary>
     public void Flush()
     {
-        using var _ = InterruptState.Disable();
+        if (_lock.IsHeldByThisProcessor)
+        {
+            FlushLocked();
+            return;
+        }
+        using var _ = _lock.LockDisablingInterrupts();
+        FlushLocked();
+    }
+
+    private void FlushLocked()
+    {
         while (_transmitCount > 0)
             FeedTransmitterWhenEmpty();
     }
 
-    // ---- With interrupts disabled ----
+    // ---- With the lock held ----
 
     private void FeedTransmitterWhenEmpty()
     {
@@ -111,6 +124,7 @@ internal sealed class Ns16550Port
     /// <summary>In the interrupt (no allocating): takes what's received, and feeds the transmitter, until nothing's pending.</summary>
     private IrqResult OnInterrupt()
     {
+        using var _ = _lock.LockDisablingInterrupts();
         bool mine = false;
         // Bounded, should the UART never say it's done.
         for (int i = 0; i < 64 && _uart.TakeInterrupt(); i++)
@@ -137,7 +151,7 @@ internal sealed class Ns16550Port
         while (true)
         {
             byte value;
-            using (InterruptState.Disable())
+            using (_lock.LockDisablingInterrupts())
             {
                 if (_receiveCount == 0)
                     return;

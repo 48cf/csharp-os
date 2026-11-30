@@ -70,12 +70,11 @@ internal static unsafe class Idt
         }
     }
 
-    /// <summary>Has the vector's interrupts call the handler (null: none).</summary>
-    public static void Register(int vector, InterruptHandler handler)
-    {
-        using (InterruptState.Disable())
-            s_handlers[vector] = handler;
-    }
+    /// <summary>
+    /// Has the vector's interrupts call the handler (null: none). No lock: storing a reference is
+    /// one write, so an interrupt sees the old handler or the new one.
+    /// </summary>
+    public static void Register(int vector, InterruptHandler handler) => s_handlers[vector] = handler;
 
     /// <summary>
     /// Where platform/x86_64/interrupts.S's stubs send every vector. (AArch64's exceptions don't

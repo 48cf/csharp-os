@@ -1,3 +1,4 @@
+using Csos.Kernel.Threading;
 using System;
 using System.Collections.Generic;
 
@@ -73,8 +74,8 @@ internal sealed class IrqSubscription : IDisposable
 /// or one kicks it.
 /// </para>
 /// <para>
-/// There's one processor, so the methods that run outside interrupts disable them while they
-/// change the pin, and that's all the locking there is.
+/// The pin's lock guards it, taken with interrupts disabled: by the methods that change it, and
+/// while the handlers run (so a handler mustn't subscribe to or kick its own pin).
 /// </para>
 /// </remarks>
 internal abstract class IrqPin(string name)
@@ -93,6 +94,7 @@ internal abstract class IrqPin(string name)
     }
 
     private readonly List<IrqSubscription> _subscriptions = new();
+    private readonly SpinLock _lock = new($"irq pin {name}");
     private IrqConfiguration _configuration;
     private MaskReasons _masked = MaskReasons.NotConfigured | MaskReasons.NoSubscribers;
     // Interrupts in a row nobody handled.
@@ -130,7 +132,7 @@ internal abstract class IrqPin(string name)
     /// </summary>
     public void Configure(IrqConfiguration configuration)
     {
-        using var _ = InterruptState.Disable();
+        using var _ = _lock.LockDisablingInterrupts();
         if (!IsConfigured)
         {
             Log.WriteLine($"csos: irq: configuring {Name}: {configuration}");
@@ -151,7 +153,7 @@ internal abstract class IrqPin(string name)
     public IrqSubscription Subscribe(string name, Func<IrqResult> handler)
     {
         var subscription = new IrqSubscription(this, name, handler);
-        using (InterruptState.Disable())
+        using (_lock.LockDisablingInterrupts())
         {
             _subscriptions.Add(subscription);
             // Someone new may handle what nobody did.
@@ -163,7 +165,7 @@ internal abstract class IrqPin(string name)
 
     internal void Unsubscribe(IrqSubscription subscription)
     {
-        using var _ = InterruptState.Disable();
+        using var _ = _lock.LockDisablingInterrupts();
         _subscriptions.Remove(subscription);
         subscription.Pin = null;
         if (_subscriptions.Count == 0)
@@ -172,7 +174,7 @@ internal abstract class IrqPin(string name)
 
     internal void Kick()
     {
-        using var _ = InterruptState.Disable();
+        using var _ = _lock.LockDisablingInterrupts();
         _unhandledRun = 0;
         Change(clear: MaskReasons.Runaway);
     }
@@ -182,6 +184,7 @@ internal abstract class IrqPin(string name)
     /// <summary>The pin's interrupt came in: calls the handlers, then acknowledges it. The controller's dispatch calls this.</summary>
     public void Raise()
     {
+        using var _ = _lock.LockDisablingInterrupts();
         // Masked, yet it came in: one the controller had latched before it was masked. Dropped.
         if (_masked == MaskReasons.None)
         {

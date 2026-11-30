@@ -1,3 +1,4 @@
+using Csos.Kernel.Threading;
 using System;
 using System.Threading;
 using Csos.Hardware.RiscV;
@@ -17,6 +18,7 @@ internal sealed class RiscVLocalInterrupts : IRiscVInterruptController
     public const int TimerCause = 5, ExternalCause = 9;
 
     private readonly LocalPin[] _pins = new LocalPin[64];
+    private readonly SpinLock _pinsLock = new("hart pins");
 
     private RiscVLocalInterrupts() { }
 
@@ -34,7 +36,8 @@ internal sealed class RiscVLocalInterrupts : IRiscVInterruptController
     /// <summary>The pin of a cause, made the first time it's asked for.</summary>
     public IrqPin Pin(int cause)
     {
-        using var _ = InterruptState.Disable();
+        // A handler only reads the slot, which it sees empty or filled; creating pins takes the lock.
+        using var _ = _pinsLock.Lock();
         return _pins[cause] ??= new LocalPin(cause);
     }
 
@@ -66,6 +69,7 @@ internal sealed unsafe class Plic
     private readonly int _context;
     private readonly uint _sources;
     private readonly PlicPin[] _pins;
+    private readonly SpinLock _pinsLock = new("plic pins");
 
     private Plic(byte* registers, int context, uint sources)
     {
@@ -102,7 +106,7 @@ internal sealed unsafe class Plic
     {
         if (source == 0 || source > _sources)
             throw new ArgumentOutOfRangeException(nameof(source), $"the PLIC has sources 1 to {_sources}");
-        using var _ = InterruptState.Disable();
+        using var _ = _pinsLock.Lock();
         return _pins[source] ??= new PlicPin(this, source);
     }
 
