@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Threading;
 using Csos.Kernel.Acpi;
 using Csos.Kernel.Devices;
+using Csos.Kernel.Fdt;
 using Csos.Kernel.Interrupts;
 using Csos.Kernel.Memory;
 

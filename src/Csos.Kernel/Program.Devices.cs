@@ -5,6 +5,7 @@ using Csos.Kernel.Acpi;
 using Csos.Kernel.Devices;
 using Csos.Kernel.Drivers;
 using Csos.Kernel.Drivers.Virtio;
+using Csos.Kernel.Fdt;
 using Csos.Kernel.Pci;
 using Csos.Kernel.Tasks;
 

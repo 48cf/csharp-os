@@ -3,6 +3,7 @@ using Csos.Fdt;
 using Csos.Hardware.RiscV;
 using Csos.Kernel.Devices;
 using Csos.Kernel.Drivers;
+using Csos.Kernel.Fdt;
 using Csos.Kernel.Memory;
 
 namespace Csos.Kernel.Interrupts;

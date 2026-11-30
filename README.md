@@ -55,7 +55,7 @@ An operating system written in C#, compiled ahead of time to native code through
     (`Memory/`: physical memory by 4 KiB frame (`PhysicalMemory`), page tables (`Paging`: x86-64's, and AArch64's for the upper half),
     the kernel's own address space (`KernelAddressSpace`), and the heap `new` allocates from
     (`KernelHeap`), which gets frames mapped as it grows), ACPI's tables (`Acpi/`: finding them,
-    the MADT and the MCFG, and loading the namespace with the hardware behind `IAcpiHost`), the device tree and drivers' binding to it (`Devices/`; and `FdtDevices`, the firmware's flattened device tree, where it gives one), PCI
+    the MADT and the MCFG, and loading the namespace with the hardware behind `IAcpiHost`), the device tree and drivers' binding to it (`Devices/`), the firmware's flattened device tree, where it gives one (`Fdt/`: its devices, `FdtDevices`), PCI
     (`Pci/`: enumerating functions through ECAM), interrupts (`Interrupts/`: the GDT and TSS, the IDT and dispatching to
     handlers, the local and I/O APICs, and the 8259 PICs where there are no APICs), drivers
     for the timer and the PS/2 keyboard and mouse, and the event loop async code runs on (`Tasks/`).

@@ -2,12 +2,13 @@ using System;
 using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
-using Csos.Hardware;
 using Csos.Fdt;
+using Csos.Hardware;
 using Csos.Hardware.Arm64;
 using Csos.Hardware.RiscV;
 using Csos.Hardware.X64;
 using Csos.Kernel.Devices;
+using Csos.Kernel.Fdt;
 using Csos.Kernel.Interrupts;
 using Csos.Kernel.Tasks;
 

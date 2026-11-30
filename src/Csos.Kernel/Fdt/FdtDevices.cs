@@ -1,11 +1,12 @@
 using Csos.Fdt;
 using Csos.Kernel.Boot;
+using Csos.Kernel.Devices;
 using Csos.Kernel.Drivers;
 using Csos.Kernel.Interrupts;
 using Csos.Kernel.Memory;
 using Csos.Kernel.Pci;
 
-namespace Csos.Kernel.Devices;
+namespace Csos.Kernel.Fdt;
 
 /// <summary>
 /// The driver of an interrupt controller the device tree describes: it says which of its pins

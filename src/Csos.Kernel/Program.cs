@@ -6,6 +6,7 @@ using Csos.Kernel.Acpi;
 using Csos.Kernel.Boot;
 using Csos.Kernel.Devices;
 using Csos.Kernel.Drivers;
+using Csos.Kernel.Fdt;
 using Csos.Kernel.Interrupts;
 using Csos.Kernel.Memory;
 using Csos.Kernel.Tasks;
