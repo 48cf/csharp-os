@@ -209,7 +209,7 @@ device in its bridge's scope with its `_ADR`, and the companion's own devices go
 function: QEMU's keyboard, serial port and RTC are under its ISA bridge. An ECAM region no
 host bridge claims (or every region, without ACPI) gets a host bridge of its own. The PS/2
 keyboard driver binds to the `PNP0303` device, and takes its ports and IRQ from it (without
-one, it tries the usual ones); the PS/2 mouse driver binds to the `PNP0F13` device (the
+one, there's no keyboard: nothing's probed for); the PS/2 mouse driver binds to the `PNP0F13` device (the
 controller's second port, with a wheel if the mouse says it's an IntelliMouse), and
 `Mouse.ReadAsync` gives what it does (`MouseEvent`: movement, wheel, buttons). `make run` and `make boot-test` give QEMU a PCI Express root port
 with a virtio device behind it, so there's a bridge to go through. A function's interrupt pin

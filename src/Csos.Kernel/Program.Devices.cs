@@ -45,10 +45,5 @@ internal static partial class Program
         }
         EventLoop.Run(DeviceTree.WhenStarted());
         DeviceTree.Print();
-        if (Arch.IsX86_64 && !Keyboard.Started)
-        {
-            bool started = Keyboard.StartLegacy();
-            Serial.WriteLine($"csos: keyboard: none in the device tree; {(started ? "using the usual PS/2 ports" : "no PS/2 controller at the usual ports either")}");
-        }
     }
 }

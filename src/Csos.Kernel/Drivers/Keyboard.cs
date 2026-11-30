@@ -12,8 +12,8 @@ namespace Csos.Kernel.Drivers;
 /// <summary>
 /// The PS/2 keyboard: its interrupt handler turns scan codes (set 1, which the controller
 /// translates to) into characters, US layout, and queues them for TryRead and ReadAsync. Its
-/// ports and IRQ come from the ACPI device it's bound to (Ps2KeyboardDriver), or are the usual
-/// ones (0x60, 0x64, IRQ 1) on a machine without one.
+/// ports and IRQ come from the device it's bound to (Ps2KeyboardDriver). Without one, nothing is
+/// ever typed: ReadAsync waits.
 /// </summary>
 internal static unsafe class Keyboard
 {
@@ -36,9 +36,11 @@ internal static unsafe class Keyboard
     /// <summary>Whether a keyboard has been started: until one is, nothing is typed.</summary>
     public static bool Started => s_subscription != null;
 
-    /// <summary>Gets reading ready (ReadAsync can wait from now on), before the keyboard itself is found.</summary>
-    public static void Initialize()
+    /// <summary>Gets reading ready, the first time: when the keyboard starts, or someone reads first (never in an interrupt: it allocates).</summary>
+    private static void EnsureReady()
     {
+        if (s_readers != null)
+            return;
         s_buffer = new char[256];
         s_readers = new List<TaskCompletionSource<char>>();
         s_typed = new InterruptSignal(CompleteReads);
@@ -50,6 +52,7 @@ internal static unsafe class Keyboard
     /// <summary>Starts the keyboard behind the controller's data and status ports, interrupting on the pin.</summary>
     public static void Start(ushort dataPort, ushort statusPort, IrqPin pin, IrqConfiguration configuration)
     {
+        EnsureReady();
         s_dataPort = dataPort;
         s_statusPort = statusPort;
         Ps2Controller.DataPort = dataPort;
@@ -59,19 +62,6 @@ internal static unsafe class Keyboard
             Port.In8(s_dataPort);
         pin.Configure(configuration);
         s_subscription = pin.Subscribe("ps2-keyboard", OnInterrupt);
-    }
-
-    /// <summary>
-    /// Starts the keyboard where PCs have always had it: ports 0x60 and 0x64, ISA IRQ 1. False
-    /// if there's no controller there (its status port reads as all ones, as nothing decodes it).
-    /// </summary>
-    public static bool StartLegacy()
-    {
-        if (Port.In8(0x64) == 0xFF)
-            return false;
-        var (pin, configuration) = GlobalIrqs.Isa(1);
-        Start(0x60, 0x64, pin, configuration);
-        return true;
     }
 
     /// <summary>The next character typed, if there is one.</summary>
@@ -93,6 +83,7 @@ internal static unsafe class Keyboard
     {
         if (cancellationToken.IsCancellationRequested)
             return Task.FromCanceled<char>(cancellationToken);
+        EnsureReady();
         if (s_readers.Count == 0 && TryRead(out char c))
             return Task.FromResult(c);
         var reader = new TaskCompletionSource<char>();

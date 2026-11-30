@@ -57,9 +57,11 @@ internal static class Mouse
     /// <summary>Whether it has a wheel (it said it was an IntelliMouse).</summary>
     public static bool HasWheel => s_packetSize == 4;
 
-    /// <summary>Gets reading ready (ReadAsync can wait from now on), before the mouse itself is found.</summary>
-    public static void Initialize()
+    /// <summary>Gets reading ready, the first time: when the mouse starts, or someone reads first (never in an interrupt: it allocates).</summary>
+    private static void EnsureReady()
     {
+        if (s_readers != null)
+            return;
         s_events = new MouseEvent[64];
         s_packet = new byte[4];
         s_readers = new List<TaskCompletionSource<MouseEvent>>();
@@ -73,6 +75,7 @@ internal static class Mouse
     /// </summary>
     public static void Start(IrqPin pin, IrqConfiguration configuration)
     {
+        EnsureReady();
         // The answers (the mouse's, and the controller's configuration byte, which isn't the
         // mouse's: the keyboard's handler would take it) are read here, so no handler may run
         // meanwhile. The pin is ready before the controller's interrupt for the mouse is on, so
@@ -117,6 +120,7 @@ internal static class Mouse
     /// <summary>The next event: now if there's one, or when there is. Needs the event loop.</summary>
     public static Task<MouseEvent> ReadAsync()
     {
+        EnsureReady();
         if (s_readers.Count == 0 && TryRead(out var e))
             return Task.FromResult(e);
         var reader = new TaskCompletionSource<MouseEvent>();
