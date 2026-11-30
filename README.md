@@ -241,9 +241,10 @@ its `interrupt-map`. `virtio,mmio` nodes are virtio-mmio devices, as `LNRO0005` 
 
 A PCI function can interrupt with messages instead of a line (`MessageSignaledInterrupts`):
 MSI-X (an entry per message in a table in one of its BARs, each with its own mask) or MSI (one
-message, in its capability). Each message is an `IrqPin` with a vector of its own, which drivers
-configure and subscribe to like any other; messages go to the local APIC, so there are none
-with the 8259s. Memory a device reads and writes is a `DmaBuffer`: physically contiguous frames
+message, in its capability). Each message is an `IrqPin`, which drivers configure and
+subscribe to like any other; its address and data come from the interrupt controller that
+takes messages (`IMessageInterruptController`: on x86-64, the local APIC, with a vector of its
+own), so there are none with the 8259s, nor yet on AArch64 and RISC-V (no ITS or IMSIC). Memory a device reads and writes is a `DmaBuffer`: physically contiguous frames
 outside the garbage-collected heap, freed by `Dispose`.
 
 Virtio devices (`Drivers/Virtio/`) are reached through a `VirtioTransport`: over PCI (virtio 1.x's

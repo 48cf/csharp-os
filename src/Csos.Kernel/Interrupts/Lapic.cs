@@ -45,6 +45,7 @@ internal static unsafe class Lapic
         SystemRegisters.WriteMsr(ApicBaseMsr, SystemRegisters.ReadMsr(ApicBaseMsr) | ApicGlobalEnable);
         s_registers = (byte*)KernelAddressSpace.MapPhysical(address, 4096, CacheMode.Uncached);
         Enabled = true;
+        MessageInterrupts.Controller = new Messages();
 
         Write(TaskPriority, 0); // accept every interrupt
         Write(Lint0Lvt, nmiPin == 0 ? NmiDelivery : Masked);
@@ -94,6 +95,18 @@ internal static unsafe class Lapic
         Write(TimerDivide, 3);
         Write(TimerLvt, Periodic | (uint)vector);
         Write(TimerInitialCount, count);
+    }
+
+    /// <summary>
+    /// Messages to the local APIC: the address is 0xFEE00000, with the destination APIC ID in bits
+    /// 12-19 (this processor's), and the data is the vector, edge-triggered, delivered fixed.
+    /// </summary>
+    private sealed class Messages : IMessageInterruptController
+    {
+        public (ulong Address, uint Data) Allocate(IrqPin pin) =>
+            (0xFEE0_0000u | (uint)ApicId << 12, (uint)IrqVectors.Allocate(pin));
+
+        public void EndOfInterrupt(uint data) => Lapic.EndOfInterrupt();
     }
 
     private static uint Read(int register) => Volatile.Read(ref *(uint*)(s_registers + register));

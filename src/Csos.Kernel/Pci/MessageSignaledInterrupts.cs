@@ -10,9 +10,9 @@ namespace Csos.Kernel.Pci;
 internal enum MessageSignaledKind { None, Msi, MsiX }
 
 /// <summary>
-/// Message-signaled interrupts: a PCI function interrupts by writing a message (the vector) to
-/// an address (the local APIC's), instead of asserting a line, so it needs no routing and shares
-/// with nobody. MSI-X gives each of up to 2048 messages its own address, data and mask, in a
+/// Message-signaled interrupts: a PCI function interrupts by writing a message to an address
+/// (the interrupt controller that takes messages gives both), instead of asserting a line, so it
+/// needs no routing and shares with nobody. MSI-X gives each of up to 2048 messages its own address, data and mask, in a
 /// table in one of the function's BARs; MSI has one message in its capability (several only as
 /// an aligned block of vectors, which isn't used here). Each message is an IrqPin, which drivers
 /// configure (edge-triggered, active high) and subscribe to as they do any other.
@@ -21,19 +21,16 @@ internal static unsafe class MessageSignaledInterrupts
 {
     public const ushort MsiCapability = 0x05, MsiXCapability = 0x11;
 
-    /// <summary>The local APIC's message address: 0xFEE00000, with the destination APIC ID in bits 12-19.</summary>
-    private static uint MessageAddress => 0xFEE0_0000u | (uint)Lapic.ApicId << 12;
-
     /// <summary>
     /// Enables up to count message-signaled interrupts: MSI-X if the function has it (as many as
     /// its table has, at most), otherwise one MSI. Turns the function's legacy interrupt off, and
-    /// bus mastering on (a message is a memory write). Empty if it has neither, or there's no
-    /// local APIC to send them to (with the 8259s).
+    /// bus mastering on (a message is a memory write). Empty if it has neither, or no interrupt
+    /// controller takes messages (x86's 8259s don't).
     /// </summary>
     public static IrqPin[] Enable(PciFunction function, int count, out MessageSignaledKind kind)
     {
         kind = MessageSignaledKind.None;
-        if (!Lapic.Enabled || count <= 0)
+        if (MessageInterrupts.Controller == null || count <= 0)
             return new IrqPin[0];
         int msix = function.FindCapability(MsiXCapability);
         if (msix != 0)
@@ -87,18 +84,17 @@ internal static unsafe class MessageSignaledInterrupts
     /// <summary>An MSI-X table entry: message address (low, high), data, and vector control (bit 0: masked).</summary>
     private sealed class MsiXPin(string name, uint* entry) : IrqPin(name)
     {
-        private int _vector = -1;
+        private (ulong Address, uint Data)? _message;
 
         protected override void Program(TriggerMode trigger, Polarity polarity)
         {
             if (trigger == TriggerMode.Level)
                 throw new InvalidOperationException("message-signaled interrupts are edge-triggered");
-            if (_vector < 0)
-                _vector = IrqVectors.Allocate(this);
+            var (address, data) = _message ??= MessageInterrupts.Controller.Allocate(this);
             Mask();
-            Volatile.Write(ref entry[0], MessageAddress);
-            Volatile.Write(ref entry[1], 0);
-            Volatile.Write(ref entry[2], (uint)_vector);
+            Volatile.Write(ref entry[0], (uint)address);
+            Volatile.Write(ref entry[1], (uint)(address >> 32));
+            Volatile.Write(ref entry[2], data);
         }
 
         protected override void Mask()
@@ -110,7 +106,7 @@ internal static unsafe class MessageSignaledInterrupts
 
         protected override void Unmask() => Volatile.Write(ref entry[3], Volatile.Read(ref entry[3]) & ~1u);
 
-        protected override void EndOfInterrupt() => Lapic.EndOfInterrupt();
+        protected override void EndOfInterrupt() => MessageInterrupts.Controller.EndOfInterrupt(_message.Value.Data);
     }
 
     /// <summary>
@@ -123,7 +119,7 @@ internal static unsafe class MessageSignaledInterrupts
         private readonly PciFunction _function;
         private readonly int _capability;
         private readonly bool _is64Bit, _maskable;
-        private int _vector = -1;
+        private (ulong Address, uint Data)? _message;
 
         public MsiPin(PciFunction function, int capability) : base($"msi:{function.Address}")
         {
@@ -145,13 +141,14 @@ internal static unsafe class MessageSignaledInterrupts
         {
             if (trigger == TriggerMode.Level)
                 throw new InvalidOperationException("message-signaled interrupts are edge-triggered");
-            if (_vector < 0)
-                _vector = IrqVectors.Allocate(this);
+            var (address, data) = _message ??= MessageInterrupts.Controller.Allocate(this);
+            if (!_is64Bit && address >> 32 != 0)
+                throw new InvalidOperationException($"its MSI capability has 32-bit addresses, and the message's is 0x{address:x}");
             Mask();
-            _function.Write32(_capability + 4, MessageAddress);
+            _function.Write32(_capability + 4, (uint)address);
             if (_is64Bit)
-                _function.Write32(_capability + 8, 0);
-            _function.Write16(DataRegister, (ushort)_vector);
+                _function.Write32(_capability + 8, (uint)(address >> 32));
+            _function.Write16(DataRegister, (ushort)data);
             if (_maskable)
                 SetEnabled(true);
         }
@@ -172,7 +169,7 @@ internal static unsafe class MessageSignaledInterrupts
                 SetEnabled(true);
         }
 
-        protected override void EndOfInterrupt() => Lapic.EndOfInterrupt();
+        protected override void EndOfInterrupt() => MessageInterrupts.Controller.EndOfInterrupt(_message.Value.Data);
 
         private void SetEnabled(bool enabled)
         {
