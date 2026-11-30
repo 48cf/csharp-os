@@ -5,7 +5,7 @@ using Csos.Kernel.Boot;
 using Csos.Runtime;
 using ArmRegisters = Csos.Hardware.Arm64.SystemRegisters;
 
-namespace Csos.Kernel.Interrupts;
+namespace Csos.Kernel.Traps;
 
 /// <summary>What an AArch64 exception was: the vector table's entry it came through.</summary>
 internal enum ExceptionKind

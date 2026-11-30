@@ -57,9 +57,12 @@ An operating system written in C#, compiled ahead of time to native code through
     the kernel's own address space (`KernelAddressSpace`), and the heap `new` allocates from
     (`KernelHeap`), which gets frames mapped as it grows), ACPI's tables (`Acpi/`: finding them,
     the MADT and the MCFG, and loading the namespace with the hardware behind `IAcpiHost`), the device tree and drivers' binding to it (`Devices/`), the firmware's flattened device tree, where it gives one (`Fdt/`: its devices, `FdtDevices`), PCI
-    (`Pci/`: enumerating functions through ECAM), interrupts (`Interrupts/`: the GDT and TSS, the IDT and dispatching to
-    handlers, the local and I/O APICs, and the 8259 PICs where there are no APICs), drivers
-    for the timer and the PS/2 keyboard and mouse, and the event loop async code runs on (`Tasks/`).
+    (`Pci/`: enumerating functions through ECAM), traps (`Traps/`: how each architecture's CPU enters the kernel: x86-64's
+    GDT, TSS and IDT, AArch64's exception vectors, RISC-V's trap vector; and backtraces),
+    interrupts (`Interrupts/`: `IrqPin`s and the controllers they're the pins of: the local and
+    I/O APICs, the 8259 PICs where there are no APICs, the GICv3, the PLIC), drivers for the
+    clock, the UARTs and the PS/2 keyboard and mouse, and time and the event loop async code
+    runs on (`Tasks/`).
     `Acpi/` also puts the namespace's devices in the device tree; `Pci/` has message-signaled
     interrupts too; `Drivers/Virtio/` is virtio's transports (PCI, MMIO), virtqueues, and the drivers
     for its entropy and block devices

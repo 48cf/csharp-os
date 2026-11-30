@@ -1,6 +1,7 @@
 using System.Threading;
 using Csos.Hardware.X64;
 using Csos.Kernel.Memory;
+using Csos.Kernel.Traps;
 
 namespace Csos.Kernel.Interrupts;
 

@@ -2,6 +2,7 @@ using System;
 using System.Threading;
 using Csos.Hardware.RiscV;
 using Csos.Kernel.Memory;
+using Csos.Kernel.Traps;
 
 namespace Csos.Kernel.Interrupts;
 

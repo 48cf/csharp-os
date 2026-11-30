@@ -2,9 +2,10 @@ using System;
 using System.Runtime.InteropServices;
 using Csos.Hardware;
 using Csos.Hardware.X64;
+using Csos.Kernel.Interrupts;
 using Csos.Runtime;
 
-namespace Csos.Kernel.Interrupts;
+namespace Csos.Kernel.Traps;
 
 /// <summary>
 /// The interrupted code's registers, as platform/x86_64/interrupts.S saves them: what an

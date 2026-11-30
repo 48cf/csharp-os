@@ -1,6 +1,6 @@
 using System.Runtime.InteropServices;
 
-namespace Csos.Kernel.Interrupts;
+namespace Csos.Kernel.Traps;
 
 /// <summary>Prints the return addresses of the stack's frames, with the unwinder; build/$ARCH/kernel.elf and llvm-symbolizer tell which functions they're in.</summary>
 internal static unsafe class Backtrace

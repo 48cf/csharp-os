@@ -4,6 +4,7 @@ using Csos.Hardware;
 using Csos.Hardware.X64;
 using Csos.Kernel.Interrupts;
 using Csos.Kernel.Tasks;
+using Csos.Kernel.Traps;
 
 namespace Csos.Kernel.Drivers;
 

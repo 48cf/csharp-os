@@ -1,7 +1,7 @@
 using System.Runtime.InteropServices;
 using Csos.Hardware.X64;
 
-namespace Csos.Kernel.Interrupts;
+namespace Csos.Kernel.Traps;
 
 /// <summary>
 /// The global descriptor table: the kernel's code and data segments (flat, as long mode wants

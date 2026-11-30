@@ -11,6 +11,7 @@ using Csos.Kernel.Fdt;
 using Csos.Kernel.Interrupts;
 using Csos.Kernel.Memory;
 using Csos.Kernel.Tasks;
+using Csos.Kernel.Traps;
 using Csos.Runtime;
 
 namespace Csos.Kernel;

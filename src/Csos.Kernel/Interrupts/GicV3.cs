@@ -3,6 +3,7 @@ using System.Threading;
 using Csos.Hardware;
 using Csos.Hardware.Arm64;
 using Csos.Kernel.Memory;
+using Csos.Kernel.Traps;
 
 namespace Csos.Kernel.Interrupts;
 

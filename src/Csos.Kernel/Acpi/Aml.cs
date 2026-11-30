@@ -1,6 +1,5 @@
 using System;
 using Csos.Acpi;
-using Csos.Kernel.Interrupts;
 
 namespace Csos.Kernel.Acpi;
 

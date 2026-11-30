@@ -4,7 +4,7 @@ using Csos.Hardware.RiscV;
 using Csos.Kernel.Boot;
 using Csos.Runtime;
 
-namespace Csos.Kernel.Interrupts;
+namespace Csos.Kernel.Traps;
 
 /// <summary>32 general registers' worth of room: x0 to x31.</summary>
 [StructLayout(LayoutKind.Sequential, Size = 32 * 8)]
