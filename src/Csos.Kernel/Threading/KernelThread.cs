@@ -58,6 +58,8 @@ internal sealed unsafe class KernelThread
     internal ulong WakeTick;
     internal bool Sleeping;
     internal bool TimedOut;
+    // How many Preemption.Disable guards it's in (the thread's, not the processor's: see Preemption).
+    internal int PreemptionDisabled;
     internal readonly ThreadQueue Joiners = new();
 
     /// <summary>A thread that will run the method once started, on a stack of the size (rounded up to pages).</summary>

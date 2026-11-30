@@ -186,6 +186,8 @@ internal static unsafe class Scheduler
             throw new InvalidOperationException("there are no threads to block yet");
         if (!Cpu.InterruptsEnabled)
             Panic.Halt($"{s_current} blocked with interrupts disabled (in an interrupt handler?)");
+        if (s_current.PreemptionDisabled > 0)
+            Panic.Halt($"{s_current} blocked with preemption disabled (holding a spin lock?)");
         return InterruptState.Disable();
     }
 
@@ -227,6 +229,8 @@ internal static unsafe class Scheduler
     {
         if (s_current == null)
             return;
+        if (s_current.PreemptionDisabled > 0)
+            Panic.Halt($"{s_current} yielded with preemption disabled (holding a spin lock?)");
         using var _ = InterruptState.Disable();
         Requeue();
         SwitchAway();
@@ -235,11 +239,12 @@ internal static unsafe class Scheduler
     /// <summary>
     /// Switches to a more urgent thread, if one was made ready (or the running one's slice is
     /// up): a thread calls this after waking another, once interrupts are enabled (it does
-    /// nothing while they're disabled: whatever disabled them counts on not being preempted).
+    /// nothing while they're disabled, or preemption is: whatever disabled them counts on not
+    /// being preempted; Preemption's guard calls this again as it ends).
     /// </summary>
     public static void PreemptIfRequested()
     {
-        if (!s_rescheduleRequested || !Cpu.InterruptsEnabled)
+        if (!s_rescheduleRequested || !Cpu.InterruptsEnabled || !Preemption.IsEnabled)
             return;
         using var _ = InterruptState.Disable();
         Preempt();
@@ -253,7 +258,8 @@ internal static unsafe class Scheduler
     /// </summary>
     public static void OnInterruptEnd()
     {
-        if (s_rescheduleRequested && s_current != null)
+        // With preemption disabled, the request stands: Preemption's guard ending switches then.
+        if (s_rescheduleRequested && s_current != null && s_current.PreemptionDisabled == 0)
             Preempt();
     }
 

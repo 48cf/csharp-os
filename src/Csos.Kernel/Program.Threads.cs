@@ -1,6 +1,7 @@
 using System;
 using System.Threading;
 using System.Threading.Tasks;
+using Csos.Kernel.Processors;
 using Csos.Kernel.Tasks;
 using Csos.Kernel.Threading;
 using Csos.Runtime;
@@ -90,6 +91,37 @@ internal static partial class Program
         if (slept < 30 || waited < 30)
             Panic.Halt($"threads: 30 ms took {slept} ms asleep, and {waited} ms waiting for a delay");
 
+        // With preemption disabled, a thread runs on, with another ready (on one processor, where
+        // nothing else can run that one meanwhile); once it's enabled again, the other gets its turn.
+        if (Processor.All.Count == 1)
+        {
+            var spun = new Counter();
+            bool stop = false;
+            long whileDisabled = -1, afterwards = -1;
+            await Task.WhenAll(
+                RunThread("spinner", () =>
+                {
+                    while (!Volatile.Read(ref stop))
+                        Volatile.Write(ref spun.Count, Volatile.Read(ref spun.Count) + 1);
+                }),
+                RunThread("unpreemptible", () =>
+                {
+                    KernelThread.Sleep(20);
+                    using (Preemption.Disable())
+                    {
+                        long before = Volatile.Read(ref spun.Count);
+                        WaitTicks(5);
+                        whileDisabled = Volatile.Read(ref spun.Count) - before;
+                    }
+                    long after = Volatile.Read(ref spun.Count);
+                    WaitTicks(5);
+                    afterwards = Volatile.Read(ref spun.Count) - after;
+                    Volatile.Write(ref stop, true);
+                }));
+            if (whileDisabled != 0 || afterwards <= 0)
+                Panic.Halt($"threads: with preemption disabled, another thread counted {whileDisabled}, and {afterwards} after");
+        }
+
         // Two threads using a type whose static constructor sleeps: the second must wait for the first.
         int firstValue = 0, secondValue = 0;
         await Task.WhenAll(
@@ -132,6 +164,15 @@ internal static partial class Program
                 Panic.Halt($"threads: an array only a thread's stack referred to was collected ({kept[i]} where {id * 1000 + i} was)");
         }
         return changes;
+    }
+
+    /// <summary>Waits busily (without blocking) until the clock has ticked as many times.</summary>
+    private static void WaitTicks(ulong ticks)
+    {
+        ulong end = Clock.Ticks + ticks;
+        while (Clock.Ticks < end)
+        {
+        }
     }
 
     /// <summary>Runs the action on a thread of its own; the task completes, on the loop, once it's returned.</summary>
