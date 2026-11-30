@@ -86,8 +86,9 @@ internal static class LLVMTools
     }
 
     /// <summary>
-    /// _start calls main and exits with what it returns; its CFI says the stack ends there. exit
-    /// is for tests that call it (there's no C library).
+    /// _start points GS's base at the block of processor statics, calls main and exits with what
+    /// it returns; its CFI says the stack ends there. exit is for tests that call it (there's no C
+    /// library).
     /// </summary>
     private const string X64Start = """
             .text
@@ -96,6 +97,11 @@ internal static class LLVMTools
         _start:
             .cfi_startproc
             .cfi_undefined rip
+            # GS's base: the block of processor statics (arch_prctl(ARCH_SET_GS, block)).
+            lea csosc_processor_statics(%rip), %rsi
+            mov $0x1001, %edi
+            mov $158, %eax
+            syscall
             xor %ebp, %ebp
             and $-16, %rsp
             call main
@@ -111,7 +117,7 @@ internal static class LLVMTools
             syscall
         """;
 
-    /// <summary>The same for riscv64 (ra is DWARF register 1).</summary>
+    /// <summary>The same for riscv64 (ra is DWARF register 1), with tp pointing at the processor statics, as GS's base does above.</summary>
     private const string RiscV64Start = """
             .text
             .globl _start
@@ -119,6 +125,7 @@ internal static class LLVMTools
         _start:
             .cfi_startproc
             .cfi_undefined ra
+            la tp, csosc_processor_statics  # the block of processor statics
             li fp, 0
             li ra, 0
             call main
@@ -133,7 +140,7 @@ internal static class LLVMTools
             ecall
         """;
 
-    /// <summary>The same for aarch64: the kernel starts it with sp 16-byte aligned.</summary>
+    /// <summary>The same for aarch64, with x18 pointing at the processor statics: the kernel starts it with sp 16-byte aligned.</summary>
     private const string AArch64Start = """
             .text
             .globl _start
@@ -141,6 +148,8 @@ internal static class LLVMTools
         _start:
             .cfi_startproc
             .cfi_undefined x30
+            adrp x18, csosc_processor_statics  // the block of processor statics
+            add x18, x18, :lo12:csosc_processor_statics
             mov x29, xzr
             mov x30, xzr
             bl main

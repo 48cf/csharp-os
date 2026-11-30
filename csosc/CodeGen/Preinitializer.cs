@@ -471,6 +471,9 @@ internal sealed class Preinitializer(TypeSystemContext context, TypeLowering typ
         /// </summary>
         private Storage StaticStorage(FieldDesc field, bool write)
         {
+            // Which processor's? Whichever runs the constructor, which only run time can tell.
+            if (field.IsProcessorStatic)
+                throw Fail($"it uses {field}, which each processor has its own of");
             if (field.OwningType == type)
                 return statics[field];
             if (write)

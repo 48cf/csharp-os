@@ -1796,8 +1796,10 @@ public partial class CodeGenTests
         Assert.DoesNotMatch(@"@""Program.Plain\(\)""\(\) [^{]*target-features", x64);
         Assert.DoesNotContain("neon", x64);
 
+        // AArch64's always reserve x18 (for processor statics), with the method's after.
         string arm = CompileToIRFor("aarch64-unknown-linux-gnu", program);
-        Assert.Matches(@"@""Program.Constrained\(\)""\(\) [^{]*""target-features""=""-neon,-fp-armv8""", arm);
+        Assert.Matches(@"@""Program.Constrained\(\)""\(\) [^{]*""target-features""=""\+reserve-x18,-neon,-fp-armv8""", arm);
+        Assert.Matches(@"@""Program.Plain\(\)""\(\) [^{]*""target-features""=""\+reserve-x18""", arm);
 
         Assert.DoesNotContain("target-features", CompileToIRFor("riscv64-unknown-linux-gnu", program));
     }

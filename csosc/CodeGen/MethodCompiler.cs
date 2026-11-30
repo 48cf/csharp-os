@@ -634,16 +634,28 @@ internal sealed partial class MethodCompiler
             case "ldsfld":
             {
                 var field = ResolveField(operand);
-                _stack.Add(LoadValue(StaticFieldAddress(field), field.FieldType));
+                if (field.IsProcessorStatic)
+                    LoadProcessorStatic(field);
+                else
+                    _stack.Add(LoadValue(StaticFieldAddress(field), field.FieldType));
                 break;
             }
             case "ldsflda":
-                Push(StaticFieldAddress(ResolveField(operand)), StackKind.Ref);
+            {
+                var field = ResolveField(operand);
+                if (field.IsProcessorStatic)
+                    ProcessorStaticAddress(field);
+                else
+                    Push(StaticFieldAddress(field), StackKind.Ref);
                 break;
+            }
             case "stsfld":
             {
                 var field = ResolveField(operand);
-                StoreValue(Pop(), StaticFieldAddress(field), field.FieldType);
+                if (field.IsProcessorStatic)
+                    StoreProcessorStatic(field);
+                else
+                    StoreValue(Pop(), StaticFieldAddress(field), field.FieldType);
                 break;
             }
 

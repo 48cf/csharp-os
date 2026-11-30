@@ -97,6 +97,11 @@ internal sealed partial class MethodCompiler
             _builder.Call(_generator.GetIntrinsic("llvm.eh.unwind.init", new FunctionType(LLVMType.Void, [])), []);
             return;
         }
+        if (target.OwningType.ToString() == "Csos.Runtime.ProcessorStatics")
+        {
+            CallProcessorStaticsIntrinsic(target);
+            return;
+        }
         if (target.OwningType.ToString() == "Csos.Runtime.GC" && target.Name == "GetStaticRoots")
         {
             Push(_builder.Call(_generator.GetStaticRootsFunction(), []), StackKind.Ref);

@@ -51,6 +51,8 @@ internal sealed partial class CodeGenerator
     {
         var generator = new CodeGenerator(context, target, analysis.Types, analysis.Preinitializer);
         var reachability = analysis.Reachability;
+        generator._processorStatics = ProcessorStaticLayout.Compute(reachability.Fields, analysis.Types);
+        _ = generator.BootBlock;
         var symbols = analysis.Exports.ToDictionary(e => e.Method, e => e.Symbol);
         // Declare every function first, so calls can refer to functions not compiled yet. Imports
         // go last: one may be a function an export defines.
@@ -560,7 +562,10 @@ internal sealed partial class CodeGenerator
         else if (method.IsAggressiveInlining)
             function.Attributes.Add("alwaysinline");
         if (method.TargetFeaturesFor(Target.Architecture) is { } features)
-            function.Attributes.Add($"\"target-features\"=\"{LLVMNames.Escape(Encoding.UTF8.GetBytes(features))}\"");
+        {
+            function.Attributes.RemoveAll(a => a.StartsWith("\"target-features\"=", StringComparison.Ordinal));
+            function.Attributes.Add(TargetFeaturesAttribute(TargetFeatures(features)!));
+        }
         int first = 0;
         if (returnsThroughPointer)
         {
@@ -621,6 +626,8 @@ internal sealed partial class CodeGenerator
     /// Csos.Runtime implements with loops (as clang's -ffreestanding does).</item>
     /// <item>noredzone, in an x86-64 kernel: interrupts arrive on the kernel's own stack, so
     /// nothing may live below the stack pointer.</item>
+    /// <item>On AArch64, target features that reserve x18, which points at the processor's block
+    /// of processor statics (a method's own [TargetFeatures] are added to them).</item>
     /// </list>
     /// </summary>
     private void AddFunctionAttributes(Function function)
@@ -629,7 +636,12 @@ internal sealed partial class CodeGenerator
         function.Attributes.Add("\"no-builtins\"");
         if (Target.IsFreestanding && Target.Architecture == Architecture.X86_64)
             function.Attributes.Add("noredzone");
+        if (TargetFeatures(null) is { } features)
+            function.Attributes.Add(TargetFeaturesAttribute(features));
     }
+
+    private static string TargetFeaturesAttribute(string features) =>
+        $"\"target-features\"=\"{LLVMNames.Escape(Encoding.UTF8.GetBytes(features))}\"";
 
     /// <summary>
     /// Marks i8 and i16 arguments and returns with how the C ABI expects them widened, so exports

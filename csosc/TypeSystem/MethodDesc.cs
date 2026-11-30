@@ -240,6 +240,13 @@ internal sealed class FieldDesc
         : Module.Context.Instantiate(RawFieldType, OwningType.GenericContext);
 
     public bool IsStatic => (Attributes & FieldAttributes.Static) != 0;
+
+    /// <summary>[Csos.Hardware.ProcessorStatic]: each processor has its own copy, in its block of processor statics.</summary>
+    public bool IsProcessorStatic => _isProcessorStatic ??=
+        Module.GetCustomAttributes(_definition.GetCustomAttributes(), "Csos.Hardware", "ProcessorStaticAttribute").Any();
+
+    private bool? _isProcessorStatic;
+
     /// <summary>A const: it has a value in metadata, not storage.</summary>
     public bool IsLiteral => (Attributes & FieldAttributes.Literal) != 0;
 

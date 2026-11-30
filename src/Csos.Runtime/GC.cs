@@ -74,6 +74,19 @@ public static unsafe class GC
             MarkReference(*(void**)p);
     }
 
+    /// <summary>
+    /// For the stack scanner, while it's called: marks what a processor's block of processor
+    /// statics refers to (each processor's, the boot one's too, is the scanner's to give).
+    /// </summary>
+    public static void ScanProcessorStatics(void* block)
+    {
+        if (!_collecting || block == null)
+            return;
+        uint* offsets = ProcessorStatics.ReferenceOffsets;
+        for (uint i = 1; i <= offsets[0]; i++)
+            MarkReference(*(void**)((byte*)block + offsets[i]));
+    }
+
     /// <summary>Frees every object nothing refers to any more.</summary>
     public static void Collect()
     {
