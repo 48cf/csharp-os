@@ -1,4 +1,3 @@
-using Csos.Kernel.Drivers;
 using Csos.Runtime;
 
 namespace Csos.Kernel.Memory;
@@ -15,11 +14,11 @@ internal static unsafe class KernelHeap
         // Address space is free: reserve as much as there's memory, so memory runs out first.
         ulong reserved = PhysicalMemory.AlignUp(PhysicalMemory.FreeFrames * PhysicalMemory.FrameSize, Paging.LargePageSize);
         Heap.Init((byte*)KernelAddressSpace.HeapBase, (nuint)reserved, 0, &Commit);
-        Serial.Write("csos: heap: ");
-        Serial.WriteDecimal(reserved / (1024 * 1024));
-        Serial.Write(" MiB reserved at ");
-        Serial.WriteHex(KernelAddressSpace.HeapBase);
-        Serial.Write('\n');
+        Log.Write("csos: heap: ");
+        Log.WriteDecimal(reserved / (1024 * 1024));
+        Log.Write(" MiB reserved at ");
+        Log.WriteHex(KernelAddressSpace.HeapBase);
+        Log.Write('\n');
     }
 
     /// <summary>Backs [address, address + size) with frames. On running out, gives back what it took.</summary>

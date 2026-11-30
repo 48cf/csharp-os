@@ -140,7 +140,7 @@ internal sealed unsafe partial class Virtqueue
             _lastUsed++;
             if (id >= Size || _completions[id] == null)
             {
-                Serial.WriteLine($"csos: virtio: queue {Index}: the device used descriptor {id}, which it wasn't given");
+                Log.WriteLine($"csos: virtio: queue {Index}: the device used descriptor {id}, which it wasn't given");
                 continue;
             }
             // The chain goes back on the free list.

@@ -85,7 +85,7 @@ internal sealed unsafe class AmlHost : IAcpiHost
 
     public ulong Timer => Drivers.Timer.Ticks * (10_000_000 / Drivers.Timer.Frequency);
 
-    public void Log(string message) => Serial.WriteLine("csos: " + message);
+    public void Log(string message) => Kernel.Log.WriteLine("csos: " + message);
 
-    public void Notify(AcpiNode node, ulong value) => Serial.WriteLine($"csos: acpi: notify {node.Path}, 0x{value:x}");
+    public void Notify(AcpiNode node, ulong value) => Kernel.Log.WriteLine($"csos: acpi: notify {node.Path}, 0x{value:x}");
 }

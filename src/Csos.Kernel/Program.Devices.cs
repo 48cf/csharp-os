@@ -32,7 +32,7 @@ internal static partial class Program
         if (FdtDevices.Tree != null)
         {
             FdtDevices.Enumerate();
-            Serial.WriteLine($"csos: devices: {FdtDevices.Devices} from the device tree, {PciEnumerator.Functions} PCI functions");
+            Log.WriteLine($"csos: devices: {FdtDevices.Devices} from the device tree, {PciEnumerator.Functions} PCI functions");
         }
         else
         {
@@ -40,7 +40,7 @@ internal static partial class Program
             if (Aml.Interpreter != null)
                 AcpiEnumerator.Enumerate(Aml.Interpreter);
             AcpiEnumerator.AddUnclaimedHostBridges();
-            Serial.WriteLine($"csos: devices: {AcpiEnumerator.Devices} from ACPI, {PciEnumerator.Functions} PCI functions");
+            Log.WriteLine($"csos: devices: {AcpiEnumerator.Devices} from ACPI, {PciEnumerator.Functions} PCI functions");
             if (Mcfg.Regions.Count > 0 && PciEnumerator.Functions == 0)
                 Panic.Halt("pci: the MCFG lists configuration space, but no function is there");
         }

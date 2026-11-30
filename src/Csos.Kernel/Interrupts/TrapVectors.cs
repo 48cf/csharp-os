@@ -2,7 +2,6 @@ using System.Runtime.InteropServices;
 using Csos.Hardware;
 using Csos.Hardware.RiscV;
 using Csos.Kernel.Boot;
-using Csos.Kernel.Drivers;
 using Csos.Runtime;
 
 namespace Csos.Kernel.Interrupts;
@@ -89,7 +88,7 @@ internal static unsafe class TrapVectors
             return;
         }
         if (frame->Nested != 0)
-            Serial.Write("csos: panic: a trap in a trap handler\n");
+            Log.Write("csos: panic: a trap in a trap handler\n");
         Fault(frame);
     }
 
@@ -98,18 +97,18 @@ internal static unsafe class TrapVectors
     {
         ulong cause = frame->Scause & ~InterruptBit;
         bool interrupt = (frame->Scause & InterruptBit) != 0;
-        Serial.Write("csos: panic: ");
-        Serial.Write(interrupt ? "an interrupt nothing takes" : Describe(cause, frame));
-        Serial.Write(" (scause ");
-        Serial.WriteHex(frame->Scause);
-        Serial.Write(") at ");
-        Serial.WriteHex(frame->Sepc);
+        Log.Write("csos: panic: ");
+        Log.Write(interrupt ? "an interrupt nothing takes" : Describe(cause, frame));
+        Log.Write(" (scause ");
+        Log.WriteHex(frame->Scause);
+        Log.Write(") at ");
+        Log.WriteHex(frame->Sepc);
         if (!interrupt && cause is CauseInstructionPageFault or CauseLoadPageFault or CauseStorePageFault or 0 or 4 or 6)
         {
-            Serial.Write(", address ");
-            Serial.WriteHex(frame->Stval);
+            Log.Write(", address ");
+            Log.WriteHex(frame->Stval);
         }
-        Serial.Write('\n');
+        Log.Write('\n');
         WriteRegisters(frame);
         Backtrace.Write();
         Panic.Stop();
@@ -148,18 +147,18 @@ internal static unsafe class TrapVectors
         ulong* x = TrapFrame.Registers(frame);
         for (int i = 1; i < 32; i++)
         {
-            Serial.Write((i - 1) % 4 == 0 ? "csos:   " : " ");
+            Log.Write((i - 1) % 4 == 0 ? "csos:   " : " ");
             string name = Name(i);
-            Serial.Write(name);
-            Serial.Write(name.Length == 2 ? "  " : " ");
-            Serial.WriteHex(x[i]);
+            Log.Write(name);
+            Log.Write(name.Length == 2 ? "  " : " ");
+            Log.WriteHex(x[i]);
             if ((i - 1) % 4 == 3)
-                Serial.Write('\n');
+                Log.Write('\n');
         }
-        Serial.Write("\ncsos:   sstatus ");
-        Serial.WriteHex(frame->Sstatus);
-        Serial.Write(" stval ");
-        Serial.WriteHex(frame->Stval);
-        Serial.Write('\n');
+        Log.Write("\ncsos:   sstatus ");
+        Log.WriteHex(frame->Sstatus);
+        Log.Write(" stval ");
+        Log.WriteHex(frame->Stval);
+        Log.Write('\n');
     }
 }

@@ -1,7 +1,6 @@
 using System.Collections.Generic;
 using System.Runtime.InteropServices;
 using Csos.Kernel.Boot;
-using Csos.Kernel.Drivers;
 using Csos.Kernel.Memory;
 
 namespace Csos.Kernel.Acpi;
@@ -53,7 +52,7 @@ internal static unsafe class Acpi
         var response = Limine.Rsdp;
         if (response == null || response->Address == 0)
         {
-            Serial.WriteLine("csos: acpi: none");
+            Log.WriteLine("csos: acpi: none");
             return;
         }
         ulong address = response->Address;
@@ -62,7 +61,7 @@ internal static unsafe class Acpi
         var rsdp = (Rsdp*)KernelAddressSpace.MapPhysical(address, (ulong)sizeof(Rsdp), CacheMode.WriteBack);
         if (rsdp->Signature != 0x2052_5450_2044_5352 || !Checksum((byte*)rsdp, 20))
         {
-            Serial.WriteLine("csos: acpi: the RSDP isn't valid");
+            Log.WriteLine("csos: acpi: the RSDP isn't valid");
             return;
         }
 
@@ -71,7 +70,7 @@ internal static unsafe class Acpi
         var root = MapTable(extended ? rsdp->XsdtAddress : rsdp->RsdtAddress);
         if (root == null)
         {
-            Serial.WriteLine("csos: acpi: the root table isn't valid");
+            Log.WriteLine("csos: acpi: the root table isn't valid");
             return;
         }
         int entrySize = extended ? 8 : 4;
@@ -89,7 +88,7 @@ internal static unsafe class Acpi
             names.Add(SignatureText(header->Signature));
         }
         s_tables = tables;
-        Serial.WriteLine($"csos: acpi: revision {rsdp->Revision}, tables {string.Join(" ", names.ToArray())}");
+        Log.WriteLine($"csos: acpi: revision {rsdp->Revision}, tables {string.Join(" ", names.ToArray())}");
     }
 
     /// <summary>The table with the signature ("APIC" for the MADT), mapped; null if there's none.</summary>
@@ -158,13 +157,13 @@ internal static unsafe class Acpi
         ulong dsdt = DsdtAddress();
         if (dsdt != 0)
             tables.Add(dsdt);
-        Serial.WriteLine("csos: acpi dump begins");
+        Log.WriteLine("csos: acpi dump begins");
         foreach (ulong table in tables)
         {
             byte[] bytes = Copy(table);
             if (bytes == null)
                 continue;
-            Serial.WriteLine($"{SignatureText((uint)(bytes[0] | bytes[1] << 8 | bytes[2] << 16 | bytes[3] << 24))} @ 0x{table:x16}");
+            Log.WriteLine($"{SignatureText((uint)(bytes[0] | bytes[1] << 8 | bytes[2] << 16 | bytes[3] << 24))} @ 0x{table:x16}");
             for (int line = 0; line < bytes.Length; line += 16)
             {
                 var hex = new string[16];
@@ -176,11 +175,11 @@ internal static unsafe class Acpi
                     byte b = i < count ? bytes[line + i] : (byte)' ';
                     ascii[i] = b >= 0x20 && b < 0x7F ? (char)b : '.';
                 }
-                Serial.WriteLine($"    {line:X4}: {string.Join(" ", hex)}  {new string(ascii, 0, count)}");
+                Log.WriteLine($"    {line:X4}: {string.Join(" ", hex)}  {new string(ascii, 0, count)}");
             }
-            Serial.WriteLine("");
+            Log.WriteLine("");
         }
-        Serial.WriteLine("csos: acpi dump ends");
+        Log.WriteLine("csos: acpi dump ends");
     }
 
     /// <summary>The table at the physical address, mapped whole; null if its checksum is wrong.</summary>

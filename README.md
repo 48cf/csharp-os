@@ -51,7 +51,8 @@ An operating system written in C#, compiled ahead of time to native code through
     hardware
   - `Csos.Fdt.Tests`: Csos.Fdt's tests, on .NET too: on trees `dtc` compiles from source in the
     tests, and on QEMU's arm `virt` machine's (`Trees/`, from `make fdt-dump`)
-  - `Csos.Kernel`: the kernel: the Limine boot protocol (`Boot/`), drivers (`Drivers/`), memory
+  - `Csos.Kernel`: the kernel: the Limine boot protocol (`Boot/`), its log (`Log`: written out by
+    whichever UART is the console, `Uart16550` or `Pl011`, once one is), drivers (`Drivers/`), memory
     (`Memory/`: physical memory by 4 KiB frame (`PhysicalMemory`), page tables (`Paging`: x86-64's, and AArch64's for the upper half),
     the kernel's own address space (`KernelAddressSpace`), and the heap `new` allocates from
     (`KernelHeap`), which gets frames mapped as it grows), ACPI's tables (`Acpi/`: finding them,

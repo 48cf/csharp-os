@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using Csos.Kernel.Drivers;
 
 namespace Csos.Kernel.Interrupts;
 
@@ -134,7 +133,7 @@ internal abstract class IrqPin(string name)
         using var _ = InterruptState.Disable();
         if (!IsConfigured)
         {
-            Serial.WriteLine($"csos: irq: configuring {Name}: {configuration}");
+            Log.WriteLine($"csos: irq: configuring {Name}: {configuration}");
             Program(configuration.Trigger, configuration.Polarity);
             _configuration = configuration;
             Change(clear: MaskReasons.NotConfigured);
@@ -196,9 +195,9 @@ internal abstract class IrqPin(string name)
             }
             else if (++_unhandledRun == RunawayLimit)
             {
-                Serial.Write("csos: irq: masking ");
-                Serial.Write(Name);
-                Serial.WriteLine(": it keeps interrupting, and nobody handles it");
+                Log.Write("csos: irq: masking ");
+                Log.Write(Name);
+                Log.WriteLine(": it keeps interrupting, and nobody handles it");
                 Change(set: MaskReasons.Runaway);
             }
         }

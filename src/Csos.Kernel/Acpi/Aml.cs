@@ -1,6 +1,5 @@
 using System;
 using Csos.Acpi;
-using Csos.Kernel.Drivers;
 using Csos.Kernel.Interrupts;
 
 namespace Csos.Kernel.Acpi;
@@ -17,7 +16,7 @@ internal static class Aml
         byte[] table = dsdt != 0 ? Acpi.Copy(dsdt) : null;
         if (table == null)
         {
-            Serial.WriteLine("csos: aml: no DSDT");
+            Log.WriteLine("csos: aml: no DSDT");
             return;
         }
         Mcfg.Initialize();
@@ -36,7 +35,7 @@ internal static class Aml
             }
             catch (AmlException e)
             {
-                Serial.WriteLine($"csos: aml: an SSDT didn't load: {e.Message}");
+                Log.WriteLine($"csos: aml: an SSDT didn't load: {e.Message}");
             }
         }
         Interpreter = interpreter;
@@ -51,13 +50,13 @@ internal static class Aml
             }
             catch (AmlException e)
             {
-                Serial.WriteLine($"csos: aml: \\_PIC failed: {e.Message}");
+                Log.WriteLine($"csos: aml: \\_PIC failed: {e.Message}");
             }
         }
         interpreter.InitializeDevices();
 
         int objects = 0;
         AcpiNamespace.Walk(interpreter.Namespace.Root, node => objects++);
-        Serial.WriteLine($"csos: aml: DSDT and {ssdts} SSDTs, {interpreter.IntegerBits}-bit integers: {objects} objects");
+        Log.WriteLine($"csos: aml: DSDT and {ssdts} SSDTs, {interpreter.IntegerBits}-bit integers: {objects} objects");
     }
 }

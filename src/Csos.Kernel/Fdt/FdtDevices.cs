@@ -52,7 +52,7 @@ internal sealed class FdtPciBus(FdtNode node) : PciBusFirmware
         }
         catch (FdtException e)
         {
-            Serial.WriteLine($"csos: pci: {address}'s interrupt can't be routed: {e.Message}");
+            Log.WriteLine($"csos: pci: {address}'s interrupt can't be routed: {e.Message}");
         }
         return true;
     }
@@ -112,7 +112,7 @@ internal static unsafe class FdtDevices
         }
         catch (FdtException e)
         {
-            Serial.WriteLine($"csos: fdt: {node.Path}'s registers: {e.Message}");
+            Log.WriteLine($"csos: fdt: {node.Path}'s registers: {e.Message}");
         }
         FdtInterrupt[] interrupts;
         try
@@ -121,7 +121,7 @@ internal static unsafe class FdtDevices
         }
         catch (FdtException e)
         {
-            Serial.WriteLine($"csos: fdt: {node.Path}'s interrupts: {e.Message}");
+            Log.WriteLine($"csos: fdt: {node.Path}'s interrupts: {e.Message}");
             return;
         }
         foreach (var interrupt in interrupts)
@@ -145,7 +145,7 @@ internal static unsafe class FdtDevices
         var registers = node.Registers;
         if (registers.Length == 0)
         {
-            Serial.WriteLine($"csos: fdt: {node.Path} has no configuration space");
+            Log.WriteLine($"csos: fdt: {node.Path} has no configuration space");
             return;
         }
         uint[] buses = node.Property("bus-range")?.AsCells() ?? new uint[] { 0, 255 };
@@ -221,7 +221,7 @@ internal static unsafe class FdtDevices
 
     /// <summary>
     /// Logs to the console /chosen names, if it's a UART the kernel can drive (a PL011, or a
-    /// memory-mapped 16550): from then on, Serial writes there.
+    /// memory-mapped 16550): from then on, the log goes there.
     /// </summary>
     public static void StartConsole()
     {
@@ -235,8 +235,8 @@ internal static unsafe class FdtDevices
             return;
         void* mapped = KernelAddressSpace.MapPhysical(registers[0].Address, registers[0].Size, CacheMode.Uncached);
         if (pl011)
-            Serial.UsePl011(mapped);
+            Pl011.Start(mapped);
         else
-            Serial.Use16550(mapped, (int)(console.Property("reg-shift")?.AsU32() ?? 0), (int)(console.Property("reg-io-width")?.AsU32() ?? 1));
+            Uart16550.StartMemoryMapped(mapped, (int)(console.Property("reg-shift")?.AsU32() ?? 0), (int)(console.Property("reg-io-width")?.AsU32() ?? 1));
     }
 }

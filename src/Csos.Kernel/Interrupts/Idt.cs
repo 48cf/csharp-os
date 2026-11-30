@@ -2,7 +2,6 @@ using System;
 using System.Runtime.InteropServices;
 using Csos.Hardware;
 using Csos.Hardware.X64;
-using Csos.Kernel.Drivers;
 using Csos.Runtime;
 
 namespace Csos.Kernel.Interrupts;
@@ -99,9 +98,9 @@ internal static unsafe class Idt
             }
             catch (Exception)
             {
-                Serial.Write("csos: panic: an exception escaped the handler of interrupt ");
-                Serial.WriteDecimal((ulong)vector);
-                Serial.Write('\n');
+                Log.Write("csos: panic: an exception escaped the handler of interrupt ");
+                Log.WriteDecimal((ulong)vector);
+                Log.Write('\n');
                 Panic.Stop();
             }
         }
@@ -115,25 +114,25 @@ internal static unsafe class Idt
     private static void Fault(InterruptFrame* frame)
     {
         int vector = (int)frame->Vector;
-        Serial.Write("csos: panic: ");
-        Serial.Write(ExceptionName(vector));
-        Serial.Write(" (vector ");
-        Serial.WriteDecimal((ulong)vector);
-        Serial.Write(", error code ");
-        Serial.WriteHex(frame->ErrorCode);
-        Serial.Write(") at ");
-        Serial.WriteHex(frame->Rip);
+        Log.Write("csos: panic: ");
+        Log.Write(ExceptionName(vector));
+        Log.Write(" (vector ");
+        Log.WriteDecimal((ulong)vector);
+        Log.Write(", error code ");
+        Log.WriteHex(frame->ErrorCode);
+        Log.Write(") at ");
+        Log.WriteHex(frame->Rip);
         if (vector == 14)
         {
             // The page fault's address, and what the error code says about the access.
-            Serial.Write(", address ");
-            Serial.WriteHex(SystemRegisters.ReadCr2());
-            Serial.Write((frame->ErrorCode & 1) != 0 ? ", protection violation" : ", page not present");
-            Serial.Write((frame->ErrorCode & 2) != 0 ? ", writing" : ", reading");
+            Log.Write(", address ");
+            Log.WriteHex(SystemRegisters.ReadCr2());
+            Log.Write((frame->ErrorCode & 1) != 0 ? ", protection violation" : ", page not present");
+            Log.Write((frame->ErrorCode & 2) != 0 ? ", writing" : ", reading");
             if ((frame->ErrorCode & 16) != 0)
-                Serial.Write(", fetching an instruction");
+                Log.Write(", fetching an instruction");
         }
-        Serial.Write('\n');
+        Log.Write('\n');
         WriteRegisters(frame);
         Backtrace.Write();
         Panic.Stop();
@@ -141,45 +140,45 @@ internal static unsafe class Idt
 
     private static void WriteRegisters(InterruptFrame* frame)
     {
-        Serial.Write("csos:   rax ");
-        Serial.WriteHex(frame->Rax);
-        Serial.Write(" rbx ");
-        Serial.WriteHex(frame->Rbx);
-        Serial.Write(" rcx ");
-        Serial.WriteHex(frame->Rcx);
-        Serial.Write(" rdx ");
-        Serial.WriteHex(frame->Rdx);
-        Serial.Write("\ncsos:   rsi ");
-        Serial.WriteHex(frame->Rsi);
-        Serial.Write(" rdi ");
-        Serial.WriteHex(frame->Rdi);
-        Serial.Write(" rbp ");
-        Serial.WriteHex(frame->Rbp);
-        Serial.Write(" rsp ");
-        Serial.WriteHex(frame->Rsp);
-        Serial.Write("\ncsos:   r8  ");
-        Serial.WriteHex(frame->R8);
-        Serial.Write(" r9  ");
-        Serial.WriteHex(frame->R9);
-        Serial.Write(" r10 ");
-        Serial.WriteHex(frame->R10);
-        Serial.Write(" r11 ");
-        Serial.WriteHex(frame->R11);
-        Serial.Write("\ncsos:   r12 ");
-        Serial.WriteHex(frame->R12);
-        Serial.Write(" r13 ");
-        Serial.WriteHex(frame->R13);
-        Serial.Write(" r14 ");
-        Serial.WriteHex(frame->R14);
-        Serial.Write(" r15 ");
-        Serial.WriteHex(frame->R15);
-        Serial.Write("\ncsos:   rflags ");
-        Serial.WriteHex(frame->Rflags);
-        Serial.Write(" cs ");
-        Serial.WriteHex(frame->Cs);
-        Serial.Write(" ss ");
-        Serial.WriteHex(frame->Ss);
-        Serial.Write('\n');
+        Log.Write("csos:   rax ");
+        Log.WriteHex(frame->Rax);
+        Log.Write(" rbx ");
+        Log.WriteHex(frame->Rbx);
+        Log.Write(" rcx ");
+        Log.WriteHex(frame->Rcx);
+        Log.Write(" rdx ");
+        Log.WriteHex(frame->Rdx);
+        Log.Write("\ncsos:   rsi ");
+        Log.WriteHex(frame->Rsi);
+        Log.Write(" rdi ");
+        Log.WriteHex(frame->Rdi);
+        Log.Write(" rbp ");
+        Log.WriteHex(frame->Rbp);
+        Log.Write(" rsp ");
+        Log.WriteHex(frame->Rsp);
+        Log.Write("\ncsos:   r8  ");
+        Log.WriteHex(frame->R8);
+        Log.Write(" r9  ");
+        Log.WriteHex(frame->R9);
+        Log.Write(" r10 ");
+        Log.WriteHex(frame->R10);
+        Log.Write(" r11 ");
+        Log.WriteHex(frame->R11);
+        Log.Write("\ncsos:   r12 ");
+        Log.WriteHex(frame->R12);
+        Log.Write(" r13 ");
+        Log.WriteHex(frame->R13);
+        Log.Write(" r14 ");
+        Log.WriteHex(frame->R14);
+        Log.Write(" r15 ");
+        Log.WriteHex(frame->R15);
+        Log.Write("\ncsos:   rflags ");
+        Log.WriteHex(frame->Rflags);
+        Log.Write(" cs ");
+        Log.WriteHex(frame->Cs);
+        Log.Write(" ss ");
+        Log.WriteHex(frame->Ss);
+        Log.Write('\n');
     }
 
     private static string ExceptionName(int vector) => vector switch

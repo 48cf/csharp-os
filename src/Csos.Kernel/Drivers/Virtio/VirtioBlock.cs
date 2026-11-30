@@ -104,7 +104,7 @@ internal sealed class VirtioBlockDriver : VirtioDriver
     protected override Task StartAsync(VirtioDevice device)
     {
         var disk = new VirtioBlockDevice(device);
-        Serial.WriteLine($"csos: virtio-blk: {device.Transport.Device.Path} ({device.Transport.InterruptDescription}): {disk.Capacity} sectors ({disk.Capacity * VirtioBlockDevice.SectorSize / 1024} KiB){(disk.ReadOnly ? ", read-only" : "")}");
+        Log.WriteLine($"csos: virtio-blk: {device.Transport.Device.Path} ({device.Transport.InterruptDescription}): {disk.Capacity} sectors ({disk.Capacity * VirtioBlockDevice.SectorSize / 1024} KiB){(disk.ReadOnly ? ", read-only" : "")}");
         Disks.Add(disk);
         return Task.CompletedTask;
     }

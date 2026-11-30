@@ -1,7 +1,6 @@
 using System.Collections.Generic;
 using Csos.Acpi;
 using Csos.Kernel.Devices;
-using Csos.Kernel.Drivers;
 using Csos.Kernel.Interrupts;
 using Csos.Kernel.Pci;
 
@@ -65,11 +64,11 @@ internal sealed class AcpiPciBus(AmlInterpreter aml, AcpiNode scope) : PciBusFir
                 var configuration = new IrqConfiguration(route.LevelTriggered ? TriggerMode.Level : TriggerMode.Edge, route.ActiveLow ? Polarity.Low : Polarity.High);
                 interrupt = AcpiEnumerator.Interrupt(route.Interrupt, isa: false, configuration, route.Shared);
                 if (interrupt == null)
-                    Serial.WriteLine($"csos: pci: {address}'s interrupt is GSI {route.Interrupt}, which no interrupt controller has");
+                    Log.WriteLine($"csos: pci: {address}'s interrupt is GSI {route.Interrupt}, which no interrupt controller has");
             }
             catch (AmlException e)
             {
-                Serial.WriteLine($"csos: pci: {address}'s interrupt can't be routed: {e.Message}");
+                Log.WriteLine($"csos: pci: {address}'s interrupt can't be routed: {e.Message}");
             }
             break;
         }
@@ -87,7 +86,7 @@ internal sealed class AcpiPciBus(AmlInterpreter aml, AcpiNode scope) : PciBusFir
         }
         catch (AmlException e)
         {
-            Serial.WriteLine($"csos: pci: {scope.Path}._PRT failed: {e.Message}");
+            Log.WriteLine($"csos: pci: {scope.Path}._PRT failed: {e.Message}");
         }
         return _table;
     }
@@ -108,7 +107,7 @@ internal sealed class AcpiPciBus(AmlInterpreter aml, AcpiNode scope) : PciBusFir
             }
             catch (AmlException e)
             {
-                Serial.WriteLine($"csos: acpi: {adr.Path} failed: {e.Message}");
+                Log.WriteLine($"csos: acpi: {adr.Path} failed: {e.Message}");
             }
         }
         return companions;

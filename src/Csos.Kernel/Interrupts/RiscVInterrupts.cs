@@ -1,6 +1,5 @@
 using System.Threading;
 using Csos.Hardware.RiscV;
-using Csos.Kernel.Drivers;
 using Csos.Kernel.Memory;
 
 namespace Csos.Kernel.Interrupts;
@@ -92,7 +91,7 @@ internal sealed unsafe class Plic
         var external = hart.Pin(RiscVLocalInterrupts.ExternalCause);
         external.Configure(new IrqConfiguration(TriggerMode.Level, Polarity.High));
         external.Subscribe("plic", plic.ClaimAll);
-        Serial.WriteLine($"csos: interrupts: PLIC with {sources} sources, context {context}");
+        Log.WriteLine($"csos: interrupts: PLIC with {sources} sources, context {context}");
         return plic;
     }
 

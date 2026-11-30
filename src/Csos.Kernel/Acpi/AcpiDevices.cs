@@ -1,7 +1,6 @@
 using System.Collections.Generic;
 using Csos.Acpi;
 using Csos.Kernel.Devices;
-using Csos.Kernel.Drivers;
 using Csos.Kernel.Interrupts;
 using Csos.Kernel.Pci;
 
@@ -63,7 +62,7 @@ internal sealed class AcpiDevice : Device
         }
         catch (AmlException e)
         {
-            Serial.WriteLine($"csos: acpi: {node.Path}.{what} failed: {e.Message}");
+            Log.WriteLine($"csos: acpi: {node.Path}.{what} failed: {e.Message}");
             return fallback;
         }
     }
@@ -112,7 +111,7 @@ internal static class AcpiEnumerator
             }
             catch (AmlException e)
             {
-                Serial.WriteLine($"csos: acpi: {node.Path}._STA failed: {e.Message}");
+                Log.WriteLine($"csos: acpi: {node.Path}._STA failed: {e.Message}");
                 continue;
             }
             bool present = (status & DeviceStatus.Present) != 0;
@@ -163,7 +162,7 @@ internal static class AcpiEnumerator
         }
         catch (AmlException e)
         {
-            Serial.WriteLine($"csos: acpi: PCI host bridge {node.Path}: {e.Message}");
+            Log.WriteLine($"csos: acpi: PCI host bridge {node.Path}: {e.Message}");
             resources = new List<AcpiResource>();
         }
         Mcfg.Initialize();
@@ -207,7 +206,7 @@ internal static class AcpiEnumerator
                         if (Interrupt(number, isa: !irq.Extended, configuration, irq.Shared) is { } interrupt)
                             device.AddResource(interrupt);
                         else
-                            Serial.WriteLine($"csos: acpi: {device.Path}: no interrupt controller has {(irq.Extended ? "GSI" : "ISA IRQ")} {number}");
+                            Log.WriteLine($"csos: acpi: {device.Path}: no interrupt controller has {(irq.Extended ? "GSI" : "ISA IRQ")} {number}");
                     }
                     break;
                 case AcpiIoPorts io when io.Length > 0:

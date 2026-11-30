@@ -1,5 +1,4 @@
 using Csos.Kernel.Boot;
-using Csos.Kernel.Drivers;
 
 namespace Csos.Kernel.Memory;
 
@@ -43,11 +42,11 @@ internal static unsafe class KernelAddressSpace
         MapPhysicalMemory();
 
         Paging.Activate(Root);
-        Serial.Write("csos: paging: kernel at physical ");
-        Serial.WriteHex(executable->PhysicalBase);
-        Serial.Write(", ");
-        Serial.WriteDecimal(PhysicalMemory.FreeFrames * PhysicalMemory.FrameSize / 1024);
-        Serial.WriteLine(" KiB free after the page tables");
+        Log.Write("csos: paging: kernel at physical ");
+        Log.WriteHex(executable->PhysicalBase);
+        Log.Write(", ");
+        Log.WriteDecimal(PhysicalMemory.FreeFrames * PhysicalMemory.FrameSize / 1024);
+        Log.WriteLine(" KiB free after the page tables");
     }
 
     /// <summary>

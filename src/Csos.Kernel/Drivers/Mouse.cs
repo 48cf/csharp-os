@@ -200,7 +200,7 @@ internal sealed class Ps2MouseDriver : Driver
             throw new InvalidOperationException("its resources have no IRQ");
         var (pin, configuration) = (irq.Pin, irq.Configuration);
         Mouse.Start(pin, configuration);
-        Serial.WriteLine($"csos: mouse: {device.Path}, {(Mouse.HasWheel ? "with a wheel" : "no wheel")}");
+        Log.WriteLine($"csos: mouse: {device.Path}, {(Mouse.HasWheel ? "with a wheel" : "no wheel")}");
         return Task.CompletedTask;
     }
 }

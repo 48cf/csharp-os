@@ -20,8 +20,8 @@ internal static unsafe partial class Program
     [UnmanagedCallersOnly]
     private static void Main(KernelImage* image)
     {
-        Serial.Initialize();
-        Serial.WriteLine("csos: hello from C#");
+        Uart16550.StartCom1();
+        Log.WriteLine("csos: hello from C#");
         if (Arch.IsAArch64)
             ExceptionVectors.Initialize(image);
         else if (Arch.IsRiscV64)
@@ -54,9 +54,9 @@ internal static unsafe partial class Program
         if (framebuffers != null && framebuffers->FramebufferCount > 0)
             Draw(framebuffers->Framebuffers[0]);
         else
-            Serial.WriteLine("csos: no framebuffer");
+            Log.WriteLine("csos: no framebuffer");
 
-        Serial.WriteLine("csos: boot ok");
+        Log.WriteLine("csos: boot ok");
         EventLoop.Run(Task.WhenAll(EchoKeysAsync(), EchoMouseAsync()));
     }
 
@@ -82,7 +82,7 @@ internal static unsafe partial class Program
         else if (Arch.IsRiscV64)
         {
             if (FdtInterruptControllers.StartRiscV(FdtDevices.Tree, Limine.RiscVBootHartId) == null)
-                Serial.WriteLine("csos: interrupts: no PLIC, so devices' interrupts won't come");
+                Log.WriteLine("csos: interrupts: no PLIC, so devices' interrupts won't come");
         }
         else if (FdtInterruptControllers.StartGic(FdtDevices.Tree) == null)
         {
@@ -108,7 +108,7 @@ internal static unsafe partial class Program
         if (depth > 0)
         {
             CauseAPageFault(depth - 1);
-            Serial.WriteLine("not reached");
+            Log.WriteLine("not reached");
             return;
         }
         *(int*)0xDEAD_0000 = 1;
@@ -129,13 +129,13 @@ internal static unsafe partial class Program
     /// <summary>Fills the screen with a gradient.</summary>
     private static void Draw(Framebuffer* framebuffer)
     {
-        Serial.Write("csos: framebuffer ");
-        Serial.WriteDecimal(framebuffer->Width);
-        Serial.Write("x");
-        Serial.WriteDecimal(framebuffer->Height);
-        Serial.Write(", ");
-        Serial.WriteDecimal(framebuffer->Bpp);
-        Serial.WriteLine(" bits per pixel");
+        Log.Write("csos: framebuffer ");
+        Log.WriteDecimal(framebuffer->Width);
+        Log.Write("x");
+        Log.WriteDecimal(framebuffer->Height);
+        Log.Write(", ");
+        Log.WriteDecimal(framebuffer->Bpp);
+        Log.WriteLine(" bits per pixel");
         if (framebuffer->Bpp != 32)
             return;
 
@@ -157,8 +157,8 @@ internal static unsafe partial class Program
     /// <summary>What happens to an exception nothing catches: it's reported, and the kernel stops.</summary>
     private static void OnUnhandledException(Exception exception)
     {
-        Serial.Write("csos: unhandled exception: ");
-        Serial.WriteLine(exception.ToString());
+        Log.Write("csos: unhandled exception: ");
+        Log.WriteLine(exception.ToString());
         Panic.Stop();
     }
 }

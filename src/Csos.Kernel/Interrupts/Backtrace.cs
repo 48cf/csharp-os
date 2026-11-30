@@ -1,5 +1,4 @@
 using System.Runtime.InteropServices;
-using Csos.Kernel.Drivers;
 
 namespace Csos.Kernel.Interrupts;
 
@@ -15,17 +14,17 @@ internal static unsafe class Backtrace
     public static void Write()
     {
         int frames = 0;
-        Serial.Write("csos: backtrace:");
+        Log.Write("csos: backtrace:");
         UnwindBacktrace(&Frame, &frames);
-        Serial.Write('\n');
+        Log.Write('\n');
     }
 
     [UnmanagedCallersOnly]
     private static int Frame(void* context, void* argument)
     {
         int* frames = (int*)argument;
-        Serial.Write(' ');
-        Serial.WriteHex(GetIP(context));
+        Log.Write(' ');
+        Log.WriteHex(GetIP(context));
         // Stop eventually, whatever the stack looks like.
         return ++*frames < 64 ? 0 : 1;
     }

@@ -2,7 +2,6 @@ using System;
 using System.Runtime.InteropServices;
 using Csos.Hardware;
 using Csos.Kernel.Boot;
-using Csos.Kernel.Drivers;
 using Csos.Runtime;
 using ArmRegisters = Csos.Hardware.Arm64.SystemRegisters;
 
@@ -121,7 +120,7 @@ internal static unsafe class ExceptionVectors
         using var noAllocation = Heap.ForbidAllocation();
         if ((frame->KindAndStack & ExceptionFrame.OnExceptionStack) != 0)
         {
-            Serial.Write("csos: panic: an exception in an exception handler\n");
+            Log.Write("csos: panic: an exception in an exception handler\n");
             Fault(frame);
         }
         switch (frame->Kind)
@@ -154,7 +153,7 @@ internal static unsafe class ExceptionVectors
         }
         else if (++s_unclaimedFiqs == UnclaimedFiqLimit)
         {
-            Serial.Write("csos: panic: FIQs keep coming, and nothing says where from\n");
+            Log.Write("csos: panic: FIQs keep coming, and nothing says where from\n");
             Fault(frame);
         }
     }
@@ -170,7 +169,7 @@ internal static unsafe class ExceptionVectors
             }
             catch (Exception)
             {
-                Serial.Write("csos: panic: an exception escaped the breakpoint handler\n");
+                Log.Write("csos: panic: an exception escaped the breakpoint handler\n");
                 Panic.Stop();
             }
             // The exception returns to the brk itself: go on after it.
@@ -184,21 +183,21 @@ internal static unsafe class ExceptionVectors
     private static void Fault(ExceptionFrame* frame)
     {
         uint exceptionClass = (uint)(frame->Esr >> 26) & 0x3F;
-        Serial.Write("csos: panic: ");
-        Serial.Write(frame->Kind switch
+        Log.Write("csos: panic: ");
+        Log.Write(frame->Kind switch
         {
             ExceptionKind.Synchronous => Describe(exceptionClass, frame),
             ExceptionKind.Irq => "an IRQ, with no interrupt controller to take it",
             ExceptionKind.Fiq => "an FIQ nobody takes",
             _ => "an SError (an asynchronous abort)",
         });
-        Serial.Write(" (ESR ");
-        Serial.WriteHex(frame->Esr);
-        Serial.Write(") at ");
-        Serial.WriteHex(frame->Elr);
+        Log.Write(" (ESR ");
+        Log.WriteHex(frame->Esr);
+        Log.Write(") at ");
+        Log.WriteHex(frame->Elr);
         if (exceptionClass is ClassDataAbort or ClassInstructionAbort && frame->Kind == ExceptionKind.Synchronous)
             DescribeAbort(exceptionClass, frame);
-        Serial.Write('\n');
+        Log.Write('\n');
         WriteRegisters(frame);
         Backtrace.Write();
         Panic.Stop();
@@ -228,11 +227,11 @@ internal static unsafe class ExceptionVectors
         ulong iss = frame->Esr & 0x1FF_FFFF;
         if ((iss & (1 << 10)) == 0)
         {
-            Serial.Write(", address ");
-            Serial.WriteHex(frame->Far);
+            Log.Write(", address ");
+            Log.WriteHex(frame->Far);
         }
         uint status = (uint)iss & 0x3F;
-        Serial.Write(status switch
+        Log.Write(status switch
         {
             >= 0x04 and <= 0x07 => ", page not present",
             >= 0x08 and <= 0x0B => ", access flag not set",
@@ -243,14 +242,14 @@ internal static unsafe class ExceptionVectors
         });
         if (status is >= 0x04 and <= 0x0F)
         {
-            Serial.Write(" (level ");
-            Serial.WriteDecimal(status & 3);
-            Serial.Write(')');
+            Log.Write(" (level ");
+            Log.WriteDecimal(status & 3);
+            Log.Write(')');
         }
         if (exceptionClass == ClassDataAbort)
-            Serial.Write((iss & (1 << 6)) != 0 ? ", writing" : ", reading");
+            Log.Write((iss & (1 << 6)) != 0 ? ", writing" : ", reading");
         else
-            Serial.Write(", fetching an instruction");
+            Log.Write(", fetching an instruction");
     }
 
     private static void WriteRegisters(ExceptionFrame* frame)
@@ -258,21 +257,21 @@ internal static unsafe class ExceptionVectors
         ulong* x = ExceptionFrame.Registers(frame);
         for (int i = 0; i < 31; i++)
         {
-            Serial.Write(i % 4 == 0 ? "csos:   x" : " x");
-            Serial.WriteDecimal((ulong)i);
-            Serial.Write(i < 10 ? "  " : " ");
-            Serial.WriteHex(x[i]);
+            Log.Write(i % 4 == 0 ? "csos:   x" : " x");
+            Log.WriteDecimal((ulong)i);
+            Log.Write(i < 10 ? "  " : " ");
+            Log.WriteHex(x[i]);
             if (i % 4 == 3)
-                Serial.Write('\n');
+                Log.Write('\n');
         }
-        Serial.Write(" sp  ");
-        Serial.WriteHex(frame->Sp);
-        Serial.Write("\ncsos:   spsr ");
-        Serial.WriteHex(frame->Spsr);
-        Serial.Write(" far ");
-        Serial.WriteHex(frame->Far);
-        Serial.Write(" el ");
-        Serial.WriteDecimal(ArmRegisters.ReadCurrentEl());
-        Serial.Write('\n');
+        Log.Write(" sp  ");
+        Log.WriteHex(frame->Sp);
+        Log.Write("\ncsos:   spsr ");
+        Log.WriteHex(frame->Spsr);
+        Log.Write(" far ");
+        Log.WriteHex(frame->Far);
+        Log.Write(" el ");
+        Log.WriteDecimal(ArmRegisters.ReadCurrentEl());
+        Log.Write('\n');
     }
 }

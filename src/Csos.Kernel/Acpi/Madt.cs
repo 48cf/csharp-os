@@ -1,6 +1,5 @@
 using System.Collections.Generic;
 using System.Runtime.InteropServices;
-using Csos.Kernel.Drivers;
 
 namespace Csos.Kernel.Acpi;
 
@@ -54,7 +53,7 @@ internal static unsafe class Madt
         var madt = (Header*)Acpi.Find("APIC");
         if (madt == null)
         {
-            Serial.WriteLine("csos: madt: none");
+            Log.WriteLine("csos: madt: none");
             return;
         }
         LocalApicAddress = madt->LocalApicAddress;
@@ -86,6 +85,6 @@ internal static unsafe class Madt
             entry += entry[1];
         }
         Available = true;
-        Serial.WriteLine($"csos: madt: {Processors.Count} processors, {IoApics.Count} I/O APICs, {Overrides.Count} interrupt overrides, local APICs at 0x{LocalApicAddress:X}");
+        Log.WriteLine($"csos: madt: {Processors.Count} processors, {IoApics.Count} I/O APICs, {Overrides.Count} interrupt overrides, local APICs at 0x{LocalApicAddress:X}");
     }
 }

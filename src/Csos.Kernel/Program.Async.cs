@@ -27,7 +27,7 @@ internal static partial class Program
             {
                 buttons = e.Buttons;
                 string wheel = e.Wheel != 0 ? $", wheel {e.Wheel}" : "";
-                Serial.WriteLine($"csos: mouse: at {x},{y}, buttons {(buttons == MouseButtons.None ? "up" : buttons.ToString())}{wheel}");
+                Log.WriteLine($"csos: mouse: at {x},{y}, buttons {(buttons == MouseButtons.None ? "up" : buttons.ToString())}{wheel}");
             }
         }
     }
@@ -36,6 +36,6 @@ internal static partial class Program
     private static async Task EchoKeysAsync()
     {
         while (true)
-            Serial.Write(await Keyboard.ReadAsync());
+            Log.Write(await Keyboard.ReadAsync());
     }
 }

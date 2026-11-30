@@ -45,7 +45,7 @@ internal sealed class VirtioEntropyDriver : VirtioDriver
         var hex = new string[bytes.Length];
         for (int i = 0; i < hex.Length; i++)
             hex[i] = bytes[i].ToString("x2");
-        Serial.WriteLine($"csos: virtio-rng: {device.Transport.Device.Path} ({device.Transport.InterruptDescription}): {string.Join("", hex)}");
+        Log.WriteLine($"csos: virtio-rng: {device.Transport.Device.Path} ({device.Transport.InterruptDescription}): {string.Join("", hex)}");
         Sources.Add(source);
     }
 }

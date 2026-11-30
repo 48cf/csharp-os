@@ -1,5 +1,4 @@
 using Csos.Kernel.Boot;
-using Csos.Kernel.Drivers;
 
 namespace Csos.Kernel.Memory;
 
@@ -83,11 +82,11 @@ internal static unsafe class PhysicalMemory
         MarkUsed(0, 1);
         MarkUsed(bitmapBase / FrameSize, bitmapBytes / FrameSize);
 
-        Serial.Write("csos: physical memory: ");
-        Serial.WriteDecimal(s_freeFrames * FrameSize / (1024 * 1024));
-        Serial.Write(" MiB free, up to ");
-        Serial.WriteHex(end);
-        Serial.Write('\n');
+        Log.Write("csos: physical memory: ");
+        Log.WriteDecimal(s_freeFrames * FrameSize / (1024 * 1024));
+        Log.Write(" MiB free, up to ");
+        Log.WriteHex(end);
+        Log.Write('\n');
     }
 
     /// <summary>A free frame's physical address, now in use; 0 if there's none left. Its contents are whatever they were.</summary>

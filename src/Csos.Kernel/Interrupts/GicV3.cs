@@ -1,6 +1,5 @@
 using System.Threading;
 using Csos.Hardware.Arm64;
-using Csos.Kernel.Drivers;
 using Csos.Kernel.Memory;
 
 namespace Csos.Kernel.Interrupts;
@@ -90,7 +89,7 @@ internal sealed unsafe class GicV3 : IArmInterruptController
         gic.InitializeRedistributor();
         InitializeCpuInterface();
         ExceptionVectors.InterruptController = gic;
-        Serial.WriteLine($"csos: interrupts: GICv3 with {gic._lines} INTIDs, this processor's affinity 0x{affinity:x}");
+        Log.WriteLine($"csos: interrupts: GICv3 with {gic._lines} INTIDs, this processor's affinity 0x{affinity:x}");
         return gic;
     }
 

@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Threading.Tasks;
-using Csos.Kernel.Drivers;
 
 namespace Csos.Kernel.Devices;
 
@@ -58,7 +57,7 @@ internal static class DeviceTree
     /// <summary>Writes the tree to the serial port: each device, its driver, and its resources.</summary>
     public static void Print()
     {
-        Serial.WriteLine("csos: devices:");
+        Log.WriteLine("csos: devices:");
         foreach (var child in Root.Children)
             Print(child, 1);
     }
@@ -76,9 +75,9 @@ internal static class DeviceTree
         string description = device.Description.Length > 0 ? " " + device.Description : "";
         if (device.FirmwareNode != null)
             description += $", {device.FirmwareNode}";
-        Serial.WriteLine($"csos: {indent}{device.Name}{description}{driver}");
+        Log.WriteLine($"csos: {indent}{device.Name}{description}{driver}");
         foreach (var resource in device.Resources)
-            Serial.WriteLine($"csos: {indent}    {resource}");
+            Log.WriteLine($"csos: {indent}    {resource}");
         foreach (var child in device.Children)
             Print(child, depth + 1);
     }
@@ -110,7 +109,7 @@ internal static class DeviceTree
         {
             device.State = DeviceState.Failed;
             device.Failure = e;
-            Serial.WriteLine($"csos: devices: {driver} failed to start {device.Path}: {e.Message}");
+            Log.WriteLine($"csos: devices: {driver} failed to start {device.Path}: {e.Message}");
         }
     }
 }

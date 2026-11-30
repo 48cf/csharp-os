@@ -1,6 +1,5 @@
 using System.Threading;
 using Csos.Hardware.X64;
-using Csos.Kernel.Drivers;
 using Csos.Kernel.Memory;
 
 namespace Csos.Kernel.Interrupts;
@@ -58,9 +57,9 @@ internal static unsafe class Lapic
         Idt.Register(ErrorVector, frame =>
         {
             Write(ErrorStatus, 0);
-            Serial.Write("csos: local APIC error ");
-            Serial.WriteHex(Read(ErrorStatus));
-            Serial.Write('\n');
+            Log.Write("csos: local APIC error ");
+            Log.WriteHex(Read(ErrorStatus));
+            Log.Write('\n');
             EndOfInterrupt();
         });
         // A spurious interrupt needs no end of interrupt: its handler is to do nothing.

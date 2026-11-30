@@ -1,6 +1,5 @@
 using System.Collections.Generic;
 using System.Runtime.InteropServices;
-using Csos.Kernel.Drivers;
 using Csos.Kernel.Pci;
 
 namespace Csos.Kernel.Acpi;
@@ -42,7 +41,7 @@ internal static unsafe class Mcfg
         var mcfg = (Header*)Acpi.Find("MCFG");
         if (mcfg == null)
         {
-            Serial.WriteLine("csos: mcfg: none");
+            Log.WriteLine("csos: mcfg: none");
             return;
         }
         int count = (int)((mcfg->Table.Length - (uint)sizeof(Header)) / (uint)sizeof(Allocation));

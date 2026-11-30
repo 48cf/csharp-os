@@ -1,5 +1,4 @@
 using System.Collections.Generic;
-using Csos.Kernel.Drivers;
 using Csos.Kernel.Interrupts;
 
 namespace Csos.Kernel.Acpi;
@@ -37,7 +36,7 @@ internal static class GlobalIrqs
                 s_pins[(uint)irq] = pins[irq];
                 IsaIrqs.Register(irq, pins[irq], new IrqConfiguration(TriggerMode.Edge, Polarity.High));
             }
-            Serial.WriteLine("csos: interrupts: no APICs, using the 8259 PICs");
+            Log.WriteLine("csos: interrupts: no APICs, using the 8259 PICs");
             return;
         }
 
@@ -52,7 +51,7 @@ internal static class GlobalIrqs
         }
         UsingApic = true;
         RegisterIsaIrqs();
-        Serial.WriteLine($"csos: interrupts: local APIC {Lapic.ApicId}, {Madt.IoApics.Count} I/O APIC with {inputs} inputs");
+        Log.WriteLine($"csos: interrupts: local APIC {Lapic.ApicId}, {Madt.IoApics.Count} I/O APIC with {inputs} inputs");
     }
 
     /// <summary>The line with the GSI number; null if no controller has it.</summary>

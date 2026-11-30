@@ -165,7 +165,7 @@ internal static unsafe class Timer
             measuring = pin.Subscribe("pit (measuring the local APIC timer)", countTick);
             if (!PitInterruptArrives())
                 Panic.Halt($"timer: the PIT's interrupt doesn't come, where the firmware says or on {pin.Name}");
-            Serial.WriteLine($"csos: timer: the PIT interrupts on {pin.Name}, which the firmware doesn't say");
+            Log.WriteLine($"csos: timer: the PIT interrupts on {pin.Name}, which the firmware doesn't say");
         }
         WaitForPitTicks(1);
         Lapic.StartCountdown(uint.MaxValue);
