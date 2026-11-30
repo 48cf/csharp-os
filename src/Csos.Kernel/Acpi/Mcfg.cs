@@ -33,6 +33,18 @@ internal static unsafe class Mcfg
 
     private static bool s_initialized;
 
+    /// <summary>The region with the segment's bus; null if there's none.</summary>
+    public static EcamRegion RegionFor(ushort segment, byte bus)
+    {
+        Initialize();
+        foreach (var region in Regions)
+        {
+            if (region.Segment == segment && region.Contains(bus))
+                return region;
+        }
+        return null;
+    }
+
     /// <summary>Reads the MCFG, the first time it's called.</summary>
     public static void Initialize()
     {

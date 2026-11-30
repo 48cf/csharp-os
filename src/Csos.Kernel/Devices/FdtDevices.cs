@@ -31,6 +31,31 @@ internal sealed class FdtDevice(FdtNode node) : Device
     public bool IsCompatible(string compatible) => Node.IsCompatible(compatible);
 }
 
+/// <summary>
+/// What the device tree says about a host bridge's first bus: its interrupt-map routes the pins
+/// of the functions on its buses (those behind bridges swizzled up to it), matched by the
+/// function's unit address (its bus, device and function, in phys.hi) and the pin (1 to 4).
+/// </summary>
+internal sealed class FdtPciBus(FdtNode node) : PciBusFirmware
+{
+    public override bool TryRoute(PciAddress address, int pin, out IrqResource interrupt)
+    {
+        interrupt = null;
+        uint unit = (uint)address.Bus << 16 | (uint)address.Device << 11 | (uint)address.Function << 8;
+        try
+        {
+            var (irqPin, configuration) = FdtDevices.Resolve(FdtInterrupts.Map(node, [unit, 0, 0], [(uint)pin + 1]));
+            if (irqPin != null)
+                interrupt = new IrqResource(irqPin, configuration);
+        }
+        catch (FdtException e)
+        {
+            Serial.WriteLine($"csos: pci: {address}'s interrupt can't be routed: {e.Message}");
+        }
+        return true;
+    }
+}
+
 /// <summary>The device tree the firmware describes the machine with, when it gives one (on AArch64, instead of ACPI).</summary>
 internal static unsafe class FdtDevices
 {
@@ -125,12 +150,12 @@ internal static unsafe class FdtDevices
         byte first = (byte)buses[0], last = (byte)(buses.Length > 1 ? buses[1] : 255);
         ushort segment = (ushort)(node.Property("linux,pci-domain")?.AsU32() ?? 0);
         var region = new EcamRegion(segment, first, last, registers[0].Address);
-        var host = new PciHostBridge(region, segment, first, null) { Node = node };
+        var host = new PciHostBridge(region, segment, first) { FirmwareName = node.Name };
         host.AddResource(new BusRangeResource(first, last));
         AddWindows(host, node);
         DeviceTree.Add(parent, host);
         Devices++;
-        PciEnumerator.ScanHostBridge(host, null, null);
+        PciEnumerator.Scan(host, new FdtPciBus(node));
     }
 
     /// <summary>

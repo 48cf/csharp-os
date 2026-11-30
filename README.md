@@ -221,7 +221,10 @@ swizzled through those that don't (device d's pin p is its bridge's pin (p + d) 
 GSI, or to an interrupt link device (`PNP0C0F`), whose `_CRS` says where it's routed (one
 that's disabled is routed, with `_SRS`, to the first interrupt its `_PRS` offers). The 8259s'
 lines can be level-triggered for it (the ELCR). The route is among the function's resources,
-and its `LegacyInterrupt`. Not yet: assigning resources the firmware didn't.
+and its `LegacyInterrupt`. Scanning PCI knows nothing of ACPI or the device tree: what the
+firmware says about a bus (companions, routing) comes from the `PciBusFirmware` that whatever
+describes its host bridge gives (`AcpiPciBus`, `FdtPciBus`). Not yet: assigning resources the
+firmware didn't.
 
 Where the firmware gives a device tree (on AArch64), the kernel's tree is built from it rather
 than from ACPI (`FdtDevices.Enumerate`): each node of the root's that's compatible with

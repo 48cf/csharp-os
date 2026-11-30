@@ -38,7 +38,7 @@ internal static partial class Program
             Aml.Initialize();
             if (Aml.Interpreter != null)
                 AcpiEnumerator.Enumerate(Aml.Interpreter);
-            PciEnumerator.EnumerateUnclaimed();
+            AcpiEnumerator.AddUnclaimedHostBridges();
             Serial.WriteLine($"csos: devices: {AcpiEnumerator.Devices} from ACPI, {PciEnumerator.Functions} PCI functions");
             if (Mcfg.Regions.Count > 0 && PciEnumerator.Functions == 0)
                 Panic.Halt("pci: the MCFG lists configuration space, but no function is there");

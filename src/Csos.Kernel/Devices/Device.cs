@@ -48,7 +48,7 @@ internal abstract class Device
     /// <summary>What its driver threw, if it failed to start it.</summary>
     public Exception Failure { get; internal set; }
 
-    /// <summary>The ACPI namespace's device for it (a PCI function's, matched by _ADR); null if there's none.</summary>
+    /// <summary>The ACPI namespace's device for a device found otherwise (a PCI function's, matched by _ADR; a host bridge's); null if there's none.</summary>
     public AcpiNode AcpiCompanion { get; internal set; }
 
     /// <summary>Its names from the root down: "PCI0/00:1f.2".</summary>

@@ -18,7 +18,6 @@ internal sealed class AcpiDevice : Device
     public AcpiDevice(AcpiNode node, AmlInterpreter aml)
     {
         Node = node;
-        AcpiCompanion = node;
         HardwareId = TryOr(() => aml.HardwareId(node), null, node, "_HID");
         CompatibleIds = TryOr(() => aml.CompatibleIds(node), new string[0], node, "_CID");
         var uid = node.Child("_UID");
@@ -78,6 +77,7 @@ internal sealed class AcpiDevice : Device
 /// </summary>
 internal static class AcpiEnumerator
 {
+    private static readonly List<EcamRegion> s_claimed = new();
     private static AmlInterpreter s_aml;
 
     public static int Devices { get; private set; }
@@ -166,12 +166,30 @@ internal static class AcpiEnumerator
             Serial.WriteLine($"csos: acpi: PCI host bridge {node.Path}: {e.Message}");
             resources = new List<AcpiResource>();
         }
-        var host = new PciHostBridge(PciEnumerator.RegionFor((ushort)segment, (byte)bus), (ushort)segment, (byte)bus, node);
+        var region = Mcfg.RegionFor((ushort)segment, (byte)bus);
+        var host = new PciHostBridge(region, (ushort)segment, (byte)bus) { FirmwareName = ShortName(node), AcpiCompanion = node };
         AddResources(host, resources);
         DeviceTree.Add(parent, host);
         Devices++;
-        PciEnumerator.ScanHostBridge(host, s_aml, (companion, device) => AddChildren(companion, device, underPci: true));
+        if (region != null)
+            s_claimed.Add(region);
+        PciEnumerator.Scan(host, new AcpiPciBus(s_aml, node));
         AddChildren(node, host, underPci: true);
+    }
+
+    /// <summary>Adds a host bridge for each ECAM region the MCFG lists that no host bridge in the namespace claimed (every region, without the namespace), and scans it.</summary>
+    public static void AddUnclaimedHostBridges()
+    {
+        Mcfg.Initialize();
+        foreach (var region in Mcfg.Regions)
+        {
+            if (s_claimed.Contains(region))
+                continue;
+            s_claimed.Add(region);
+            var host = new PciHostBridge(region, region.Segment, region.StartBus);
+            DeviceTree.Add(DeviceTree.Root, host);
+            PciEnumerator.Scan(host, null);
+        }
     }
 
     /// <summary>Adds what a _CRS lists to the device's resources: interrupts, I/O ports, memory, and a bridge's windows.</summary>
