@@ -114,9 +114,12 @@ internal static unsafe class Idt
             Cpu.EnableInterrupts();
     }
 
+    /// <summary>Where platform/x86_64/interrupts.S's stubs send every vector. (AArch64's exceptions don't come here.)</summary>
     [UnmanagedCallersOnly(EntryPoint = "csos_interrupt_dispatch")]
     private static void Dispatch(InterruptFrame* frame)
     {
+        if (!Arch.IsX86_64)
+            return;
         s_depth++;
         using var noAllocation = Heap.ForbidAllocation();
         int vector = (int)frame->Vector;

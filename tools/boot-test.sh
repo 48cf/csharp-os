@@ -1,7 +1,8 @@
 #!/bin/sh
 # Boots an ISO in QEMU without a display, and waits until the serial output has a line, or a
-# timeout passes. Prints the serial output; fails if the line never came. QEMUFLAGS, if set,
-# replaces the machine's flags (-M q35 -m 256M).
+# timeout passes. Prints the serial output; fails if the line never came. QEMU, if set, is the
+# QEMU to run (qemu-system-x86_64, or qemu-system-aarch64, which boots the image from a virtio
+# disk); QEMUFLAGS, if set, replaces the machine's flags (-M q35 -m 256M).
 #
 #   tools/boot-test.sh ISO LINE [TIMEOUT_SECONDS]
 
@@ -12,11 +13,21 @@ timeout=${3:-30}
 log=$(mktemp)
 trap 'rm -f "$log"' EXIT
 
-accel=""
-[ -w /dev/kvm ] && accel="-enable-kvm -cpu host"
+qemu=${QEMU:-qemu-system-x86_64}
+case "$qemu" in
+*aarch64*)
+    accel=""
+    boot="-drive file=$iso,if=none,id=boot,format=raw,readonly=on -device virtio-blk-pci,drive=boot,bootindex=0"
+    ;;
+*)
+    accel=""
+    [ -w /dev/kvm ] && accel="-enable-kvm -cpu host"
+    boot="-cdrom $iso"
+    ;;
+esac
 
 # shellcheck disable=SC2086
-qemu-system-x86_64 ${QEMUFLAGS:--M q35 -m 256M} $accel -cdrom "$iso" -display none -serial "file:$log" -no-reboot &
+"$qemu" ${QEMUFLAGS:--M q35 -m 256M} $accel $boot -display none -serial "file:$log" -no-reboot &
 qemu=$!
 
 status=1

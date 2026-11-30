@@ -32,7 +32,8 @@ An operating system written in C#, compiled ahead of time to native code through
   - `Csos.Runtime`: what compiled code calls into: the garbage-collected heap (`Heap`, `GC`),
     allocation, type checks, throwing exceptions and the personality routine that dispatches
     them, `memcpy` and friends; and `Csos.Hardware`,
-    the CPU's instructions as inline assembly (`Cpu`, for every architecture; `X64`: port I/O, control registers, MSRs)
+    the CPU's instructions as inline assembly (`Cpu`, for every architecture; `X64`: port I/O,
+    control registers, MSRs; `Arm64`: system registers, barriers, TLB maintenance)
   - `Csos.Unwinder`: the `_Unwind_*` functions exceptions are thrown with, for the kernel: it walks
     the stack with the unwind tables (`.eh_frame`) LLVM writes for every function
   - `Csos.Acpi`: ACPI's namespace and the AML interpreter that builds it from the DSDT and
@@ -50,19 +51,20 @@ An operating system written in C#, compiled ahead of time to native code through
   - `Csos.Fdt.Tests`: Csos.Fdt's tests, on .NET too: on trees `dtc` compiles from source in the
     tests, and on QEMU's arm `virt` machine's (`Trees/`, from `make fdt-dump`)
   - `Csos.Kernel`: the kernel: the Limine boot protocol (`Boot/`), drivers (`Drivers/`), memory
-    (`Memory/`: physical memory by 4 KiB frame (`PhysicalMemory`), x86-64 page tables (`Paging`),
+    (`Memory/`: physical memory by 4 KiB frame (`PhysicalMemory`), page tables (`Paging`: x86-64's, and AArch64's for the upper half),
     the kernel's own address space (`KernelAddressSpace`), and the heap `new` allocates from
     (`KernelHeap`), which gets frames mapped as it grows), ACPI's tables (`Acpi/`: finding them,
-    the MADT and the MCFG, and loading the namespace with the hardware behind `IAcpiHost`), the device tree and drivers' binding to it (`Devices/`), PCI
+    the MADT and the MCFG, and loading the namespace with the hardware behind `IAcpiHost`), the device tree and drivers' binding to it (`Devices/`; and `FdtDevices`, the firmware's flattened device tree, where it gives one), PCI
     (`Pci/`: enumerating functions through ECAM), interrupts (`Interrupts/`: the GDT and TSS, the IDT and dispatching to
     handlers, the local and I/O APICs, and the 8259 PICs where there are no APICs), drivers
     for the timer and the PS/2 keyboard and mouse, and the event loop async code runs on (`Tasks/`).
     `Acpi/` also puts the namespace's devices in the device tree; `Pci/` has message-signaled
     interrupts too; `Virtio/` is virtio's transports (PCI, MMIO), virtqueues, and the drivers
     for its entropy and block devices
-- `platform/x86_64/`: what isn't C#: the entry stub that turns on SSE, switches to the kernel's
-  own stack and tells `Main` where the kernel's sections are (`entry.S`), the interrupt stubs
-  (`interrupts.S`), the linker script and Limine's configuration
+- `platform/`: what isn't C#, for each architecture: the entry stub that turns floating point
+  on, switches to the kernel's own stack and tells `Main` where the kernel's sections are
+  (`entry.S`), the linker script, and on x86-64 the interrupt stubs (`interrupts.S`); and
+  Limine's configuration (`limine.conf`)
 - `tools/boot-test.sh`: boots an image in QEMU without a display and waits for a line on the serial port
 - `tools/dump-acpi.sh`: takes the ACPI tables a kernel booted with `acpi-dump` prints out of its log
 - `csosc.Tests/`: csosc's tests. Test programs are C# compiled in memory against Csos.CoreLib's
@@ -208,7 +210,7 @@ host bridge claims (or every region, without ACPI) gets a host bridge of its own
 keyboard driver binds to the `PNP0303` device, and takes its ports and IRQ from it (without
 one, it tries the usual ones); the PS/2 mouse driver binds to the `PNP0F13` device (the
 controller's second port, with a wheel if the mouse says it's an IntelliMouse), and
-`Mouse.ReadAsync` gives what it does (`MouseEvent`: movement, wheel, buttons). `make run` and `make boot-test` give QEMU a PCI Express root port
+`Mouse.ReadAsync` gives what it does (`MouseEvent`: movement, wheel, buttons). `make run` and `make boot-test` give QEMU (on x86-64) a PCI Express root port
 with a virtio device behind it, so there's a bridge to go through. A function's interrupt pin
 (INTx) is routed by the routing table (`_PRT`) of the nearest bridge above it that has one,
 swizzled through those that don't (device d's pin p is its bridge's pin (p + d) mod 4): to a
@@ -267,7 +269,7 @@ registers, and its SSE state, which compiled C# uses too, and calls `Idt.Dispatc
 the handler registered for the vector (a delegate). A handler mustn't allocate, since it may
 have interrupted an allocation: the heap fails fast if one does. The collector disables
 interrupts while it runs. A CPU exception without a handler stops the kernel with its
-registers and a backtrace (return addresses, for `llvm-symbolizer --obj=build/kernel.elf`): the
+registers and a backtrace (return addresses, for `llvm-symbolizer --obj=build/x86_64/kernel.elf`): the
 stub's unwind information describes the interrupted code's registers, so the unwinder walks
 from the handler into the code that faulted. Double faults, NMIs and machine checks get stacks
 of their own, and the boot stack has an unmapped guard page below it, so a stack overflow is a
@@ -284,13 +286,19 @@ linker to find: in C under lli, in assembly, or exported by another csos assembl
 
 Needs the .NET 10 SDK, LLVM (clang, ld.lld, and `opt` and `lli` for the tests), ACPICA's tools
 (`iasl` for the tests, `acpixtract` for `make acpi-dump`), and xorriso and QEMU to boot (with its
-SeaBIOS for microvm, `bios-microvm.bin`, for `make boot-test`). The first `make iso` downloads
-Limine's binary release into `build/limine`.
+SeaBIOS for microvm, `bios-microvm.bin`, for `make boot-test`; and for arm, `qemu-system-aarch64`
+and AAVMF, EDK2's UEFI for it). The first `make iso` downloads Limine's binary release into
+`build/limine`.
+
+`ARCH` says which architecture the kernel is built and booted for: `x86_64` (the default) or
+`aarch64`, as in `make ARCH=aarch64 run`. On arm, QEMU's `virt` machine boots it by UEFI, which
+passes the kernel QEMU's device tree; so far it gets as far as the heap and the collector,
+with the PL011 the device tree's `/chosen` names as its console, but no interrupts or devices.
 
     make        # build csosc and the IL under build/bin/
-    make kernel # compile and link the kernel: build/kernel.ll, build/kernel.elf
+    make kernel # compile and link the kernel: build/$ARCH/kernel.ll, build/$ARCH/kernel.elf
     make run    # boot it in QEMU (the serial port on stdio; what you type in its window comes out there)
-    make boot-test  # boot it without a display, and check it gets to "csos: boot ok" (with APICs, without, and on microvm)
+    make boot-test  # boot it without a display, and check it gets to "csos: boot ok" (with APICs, without, and on microvm; on arm, on virt)
                     # (QEMUFLAGS overrides QEMU's machine and devices for both)
     make fault-test # boot it to fault on purpose (a page fault, a stack overflow), and check it stops with a backtrace
     make dump   # print the kernel's, runtime's and core library's IL

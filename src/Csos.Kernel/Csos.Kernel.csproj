@@ -5,6 +5,7 @@
     <ProjectReference Include="../Csos.CoreLib/Csos.CoreLib.csproj" />
     <ProjectReference Include="../Csos.Runtime/Csos.Runtime.csproj" />
     <ProjectReference Include="../Csos.Acpi/Csos.Acpi.csproj" />
+    <ProjectReference Include="../Csos.Fdt/Csos.Fdt.csproj" />
     <!-- Nothing in it is called from C#; it's here so building the kernel builds it. -->
     <ProjectReference Include="../Csos.Unwinder/Csos.Unwinder.csproj" />
   </ItemGroup>

@@ -17,7 +17,7 @@ namespace Csos.Kernel.Boot;
 internal static unsafe class Limine
 {
     /// <summary>The base revision of the protocol the kernel follows.</summary>
-    public const ulong Revision = 3;
+    public const ulong Revision = 6;
 
     private static BaseRevisionTag s_baseRevision = new(Revision);
     private static Request s_framebuffer = new(0x9d5827dcd881dd75, 0xa3148604f6fab11b);
@@ -26,6 +26,7 @@ internal static unsafe class Limine
     private static Request s_executableAddress = new(0x71ba76863cc55f63, 0xb2644a48c516a487);
     private static Request s_executableCmdline = new(0x4b161536e598651e, 0xb390ad4a2f1f303a);
     private static Request s_rsdp = new(0xc5e77b6b397e7b43, 0x27637845accdcf3c);
+    private static Request s_deviceTree = new(0xb40ddb48fb54bac7, 0x545081493f81ffb7);
 
     /// <summary>Whether the bootloader follows the base revision the kernel asked for (it then zeroes the tag's last field).</summary>
     public static bool BaseRevisionSupported => Volatile.Read(ref s_baseRevision.Revision) == 0;
@@ -42,6 +43,9 @@ internal static unsafe class Limine
 
     /// <summary>Where ACPI's root system description pointer is, or null if there's no ACPI.</summary>
     public static RsdpResponse* Rsdp => (RsdpResponse*)s_rsdp.Response;
+
+    /// <summary>The device tree blob the firmware gave, or null if there's none.</summary>
+    public static DeviceTreeResponse* DeviceTree => (DeviceTreeResponse*)s_deviceTree.Response;
 
     /// <summary>The kernel's command line (limine.conf's cmdline), or null.</summary>
     public static string CommandLine
@@ -152,8 +156,16 @@ internal unsafe struct ExecutableCmdlineResponse
 internal struct RsdpResponse
 {
     public ulong Revision;
-    /// <summary>The RSDP's address: physical in base revision 3 (older ones gave its address in the direct map).</summary>
+    /// <summary>The RSDP's address, in the direct map (base revision 3 alone gave it physical).</summary>
     public ulong Address;
+}
+
+[StructLayout(LayoutKind.Sequential)]
+internal unsafe struct DeviceTreeResponse
+{
+    public ulong Revision;
+    /// <summary>The blob, in the direct map (in memory the bootloader may reclaim).</summary>
+    public byte* Blob;
 }
 
 internal enum MemoryType : ulong

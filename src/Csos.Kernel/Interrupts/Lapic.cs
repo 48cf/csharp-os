@@ -63,6 +63,14 @@ internal static unsafe class Lapic
         EndOfInterrupt();
     }
 
+    /// <summary>
+    /// Turns the local APIC off (IA32_APIC_BASE's global enable), for when interrupts come from
+    /// the 8259s: then their INTR goes straight to the CPU. Enabled, the APIC would take it on
+    /// LINT0, which the bootloader leaves masked.
+    /// </summary>
+    public static void Disable() =>
+        SystemRegisters.WriteMsr(ApicBaseMsr, SystemRegisters.ReadMsr(ApicBaseMsr) & ~ApicGlobalEnable);
+
     /// <summary>Acknowledges the interrupt being handled, so the APIC delivers the next.</summary>
     public static void EndOfInterrupt() => Write(EndOfInterruptRegister, 0);
 

@@ -4,6 +4,7 @@ using System.Threading.Tasks;
 using Csos.Hardware;
 using Csos.Kernel.Acpi;
 using Csos.Kernel.Boot;
+using Csos.Kernel.Devices;
 using Csos.Kernel.Drivers;
 using Csos.Kernel.Interrupts;
 using Csos.Kernel.Memory;
@@ -14,7 +15,7 @@ namespace Csos.Kernel;
 
 internal static unsafe partial class Program
 {
-    /// <summary>The kernel's entry point, called by platform/x86_64/entry.S once SSE is on, on the kernel's own stack.</summary>
+    /// <summary>The kernel's entry point, called by platform/*/entry.S on the kernel's own stack, with floating point on.</summary>
     [UnmanagedCallersOnly]
     private static void Main(KernelImage* image)
     {
@@ -23,17 +24,41 @@ internal static unsafe partial class Program
         Exceptions.UnhandledExceptionHandler = &OnUnhandledException;
 
         if (!Limine.BaseRevisionSupported)
-            Panic.Halt("the bootloader doesn't support Limine base revision 3");
+            Panic.Halt("the bootloader doesn't support Limine base revision 6");
 
         // Nothing may allocate until the heap is up.
         PhysicalMemory.Initialize();
         KernelAddressSpace.Initialize(image);
         KernelHeap.Initialize();
         GC.SetStackTop((void*)image->StackTop);
+        FdtDevices.Load();
+        if (!Arch.IsX86_64)
+        {
+            // Where the console is the device tree's to say, there's been none until now.
+            FdtDevices.StartConsole();
+            Serial.WriteLine("csos: hello from C#");
+            Serial.WriteLine($"csos: device tree: {FdtDevices.Tree?.Root.Property("model")?.AsString() ?? "none"}");
+        }
         CheckHeap();
         CheckGarbageCollection();
-        CheckExceptions();
+        if (Arch.IsX86_64)
+            CheckExceptions();  // Csos.Unwinder is x86-64 only, so far
         CheckLibrary();
+        if (Arch.IsX86_64)
+        {
+            StartMachine();
+        }
+        else
+        {
+            // Interrupts and devices aren't there yet on AArch64.
+            Serial.WriteLine("csos: boot ok");
+            Panic.Stop();
+        }
+    }
+
+    /// <summary>Interrupts, the event loop and devices, then what the kernel does once it's up: echo the keyboard and mouse.</summary>
+    private static void StartMachine()
+    {
         EventLoop.Initialize();
         StartInterrupts();
         CheckAsync();

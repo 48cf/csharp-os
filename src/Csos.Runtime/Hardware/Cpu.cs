@@ -7,7 +7,7 @@ namespace Csos.Hardware;
 /// <summary>
 /// What every processor csos runs on can do, each the architecture's own instruction (see
 /// InlineAssemblyAttribute). What only one architecture has is in its own namespace
-/// (Csos.Hardware.X64, Csos.Hardware.AArch64).
+/// (Csos.Hardware.X64, Csos.Hardware.Arm64).
 /// </summary>
 public static class Cpu
 {

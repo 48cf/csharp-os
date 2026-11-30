@@ -1,10 +1,16 @@
+using System.Threading;
 using Csos.Hardware;
 using Csos.Hardware.X64;
 
 namespace Csos.Kernel.Drivers;
 
-/// <summary>The first serial port (COM1, a 16550 UART): the kernel's log. QEMU shows it with -serial stdio.</summary>
-internal static class Serial
+/// <summary>
+/// The serial port the kernel logs to: on x86-64, the first one (COM1, a 16550 UART at its I/O
+/// ports); elsewhere, the console the firmware names (a PL011's registers, from the device tree's
+/// /chosen), from once the kernel has found it (<see cref="UsePl011"/>): until then, what's
+/// written goes nowhere. QEMU shows it with -serial stdio.
+/// </summary>
+internal static unsafe class Serial
 {
     private const ushort Com1 = 0x3F8;
     private const ushort Data = Com1;
@@ -15,9 +21,18 @@ internal static class Serial
     private const ushort LineStatus = Com1 + 5;
     private const byte TransmitterEmpty = 0x20;
 
-    /// <summary>115200 baud, 8 data bits, no parity, 1 stop bit; no interrupts.</summary>
+    // A PL011's registers (32 bits wide): the data register, and the flag register, whose TXFF
+    // says the transmit FIFO is full.
+    private const int Pl011Data = 0x00, Pl011Flags = 0x18;
+    private const uint Pl011TransmitFull = 1 << 5;
+
+    private static uint* s_pl011;
+
+    /// <summary>On x86-64, sets COM1 up: 115200 baud, 8 data bits, no parity, 1 stop bit; no interrupts.</summary>
     public static void Initialize()
     {
+        if (!Arch.IsX86_64)
+            return;
         Port.Out8(InterruptEnable, 0x00);
         Port.Out8(LineControl, 0x80);   // the next two writes set the baud rate divisor
         Port.Out8(Data, 0x01);          // 115200 / 1
@@ -27,13 +42,25 @@ internal static class Serial
         Port.Out8(ModemControl, 0x03);  // DTR and RTS
     }
 
+    /// <summary>Logs to the PL011 whose registers (mapped uncached) are here, as the firmware set it up.</summary>
+    public static void UsePl011(void* registers) => s_pl011 = (uint*)registers;
+
     public static void Write(char c)
     {
         if (c == '\n')
             Write('\r');
-        while ((Port.In8(LineStatus) & TransmitterEmpty) == 0)
-            Cpu.Pause();
-        Port.Out8(Data, (byte)c);
+        if (Arch.IsX86_64)
+        {
+            while ((Port.In8(LineStatus) & TransmitterEmpty) == 0)
+                Cpu.Pause();
+            Port.Out8(Data, (byte)c);
+        }
+        else if (s_pl011 != null)
+        {
+            while ((Volatile.Read(ref s_pl011[Pl011Flags / 4]) & Pl011TransmitFull) != 0)
+                Cpu.Pause();
+            Volatile.Write(ref s_pl011[Pl011Data / 4], c);
+        }
     }
 
     public static void Write(string text)

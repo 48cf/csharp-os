@@ -26,6 +26,7 @@ internal static class InterruptControllers
         }
         else
         {
+            Lapic.Disable();
             Pic.RegisterPins();
             Serial.WriteLine("csos: interrupts: no APICs, using the 8259 PICs");
         }

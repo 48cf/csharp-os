@@ -1,4 +1,6 @@
-using Csos.Hardware.X64;
+using Csos.Hardware;
+using ArmRegisters = Csos.Hardware.Arm64.SystemRegisters;
+using X64Registers = Csos.Hardware.X64.SystemRegisters;
 
 namespace Csos.Kernel.Memory;
 
@@ -22,16 +24,18 @@ internal enum CacheMode
 }
 
 /// <summary>
-/// x86-64 four-level page tables: an address space's PML4, mapping virtual addresses to physical
-/// ones in 4 KiB pages or 2 MiB large pages. The tables are frames from PhysicalMemory, reached
-/// through the direct map.
+/// Four-level page tables, mapping virtual addresses to physical ones in 4 KiB pages or 2 MiB
+/// large pages: x86-64's (whose root is the PML4), or AArch64's with a 4 KiB granule and 48-bit
+/// addresses (the same shape: level 4 here is its level 0, and a large page is a level 2 block).
+/// On AArch64 they're the kernel's half of the address space, TTBR1's. The tables are frames from
+/// PhysicalMemory, reached through the direct map.
 /// </summary>
 internal static unsafe class Paging
 {
     public const ulong PageSize = 4096;
     public const ulong LargePageSize = 2 * 1024 * 1024;
 
-    // Page table entry bits.
+    // x86-64's page table entry bits.
     private const ulong Present = 1UL << 0;
     private const ulong Writable = 1UL << 1;
     private const ulong WriteThrough = 1UL << 3;
@@ -42,7 +46,35 @@ internal static unsafe class Paging
     private const ulong PatSmall = 1UL << 7;
     private const ulong PatLarge = 1UL << 12;
     private const ulong NoExecute = 1UL << 63;
-    private const ulong AddressMask = 0x000F_FFFF_FFFF_F000;
+
+    // AArch64's descriptor bits. Bit 0 (valid) is Present's; bit 1 says, above the last level,
+    // that the entry points to a table rather than mapping a block, and at the last level that
+    // it maps a page (it must be set there).
+    private const ulong ArmTableOrPage = 1UL << 1;
+    /// <summary>AttrIndx, bits 2 to 4: the entry of MAIR_EL1 with the memory's type and caching.</summary>
+    private const int ArmAttributeShift = 2;
+    /// <summary>AP[2]: read only.</summary>
+    private const ulong ArmReadOnly = 1UL << 7;
+    /// <summary>SH = 0b11: inner shareable (what normal memory every CPU sees coherently must be).</summary>
+    private const ulong ArmInnerShareable = 3UL << 8;
+    /// <summary>The access flag: unset, the first access faults (the kernel doesn't track accesses).</summary>
+    private const ulong ArmAccessed = 1UL << 10;
+    /// <summary>PXN and UXN: not executable, at EL1 and at EL0.</summary>
+    private const ulong ArmPrivilegedNoExecute = 1UL << 53;
+    private const ulong ArmUnprivilegedNoExecute = 1UL << 54;
+
+    /// <summary>
+    /// The MAIR_EL1 entries the kernel's mappings use: write-back normal memory, non-cacheable
+    /// normal memory (for framebuffers: writes may be combined) and Device-nGnRnE (registers).
+    /// The last three entries, which the bootloader's mappings don't use, so changing them doesn't
+    /// change those while they're still in use.
+    /// </summary>
+    private const int ArmWriteBack = 5, ArmNonCacheable = 6, ArmDevice = 7;
+    private const ulong ArmMairMask = 0xFFFF_FF00_0000_0000;
+    private const ulong ArmMairValue = 0xFFUL << (8 * ArmWriteBack) | 0x44UL << (8 * ArmNonCacheable) | 0x00UL << (8 * ArmDevice);
+
+    /// <summary>The physical address in an entry (x86-64 has room for 52 bits; AArch64, without LPA2, 48).</summary>
+    private static ulong AddressMask => Arch.IsX86_64 ? 0x000F_FFFF_FFFF_F000UL : 0x0000_FFFF_FFFF_F000UL;
 
     private const uint EferMsr = 0xC000_0080;
     private const ulong EferNoExecuteEnable = 1UL << 11;
@@ -56,23 +88,42 @@ internal static unsafe class Paging
     private const ulong PatValue = 0x06UL | 0x04UL << 8 | 0x07UL << 16 | 0x00UL << 24 | 0x05UL << 32 | 0x01UL << 40 | 0x07UL << 48 | 0x00UL << 56;
 
     /// <summary>
-    /// Sets the CPU up for the kernel's page tables: no-execute pages (EFER.NXE) and the
-    /// page attribute table, with write-combining at entry 5.
+    /// Sets the CPU up for the kernel's page tables: on x86-64, no-execute pages (EFER.NXE) and
+    /// the page attribute table, with write-combining at entry 5; on AArch64, the memory types
+    /// in MAIR_EL1, after checking the translation regime is the one these tables are for.
     /// </summary>
     public static void InitializeCpu()
     {
-        SystemRegisters.WriteMsr(EferMsr, SystemRegisters.ReadMsr(EferMsr) | EferNoExecuteEnable);
-        SystemRegisters.WriteMsr(PatMsr, PatValue);
+        if (Arch.IsX86_64)
+        {
+            X64Registers.WriteMsr(EferMsr, X64Registers.ReadMsr(EferMsr) | EferNoExecuteEnable);
+            X64Registers.WriteMsr(PatMsr, PatValue);
+        }
+        else
+        {
+            // TCR_EL1: TG1 (bits 30-31) 0b10 is a 4 KiB granule; T1SZ (bits 16-21) 16 is 48 bits.
+            ulong tcr = ArmRegisters.ReadTcr();
+            if ((tcr >> 30 & 3) != 2 || (tcr >> 16 & 63) != 16)
+                Panic.Halt("paging: the kernel's half of the address space isn't 48 bits in 4 KiB pages");
+            ArmRegisters.WriteMair(ArmRegisters.ReadMair() & ~ArmMairMask | ArmMairValue);
+            ArmRegisters.InstructionBarrier();
+        }
     }
 
-    /// <summary>A new, empty PML4: the root of a new address space. 0 if out of memory.</summary>
+    /// <summary>A new, empty top-level table (the PML4): the root of a new address space. 0 if out of memory.</summary>
     public static ulong NewAddressSpace() => PhysicalMemory.AllocateZeroedFrame();
 
-    /// <summary>Makes the address space the current one.</summary>
-    public static void Activate(ulong root) => SystemRegisters.WriteCr3(root);
+    /// <summary>Makes the address space the current one (on AArch64, the kernel's half: TTBR1).</summary>
+    public static void Activate(ulong root)
+    {
+        if (Arch.IsX86_64)
+            X64Registers.WriteCr3(root);
+        else
+            ArmRegisters.SwitchKernelTables(root);
+    }
 
-    /// <summary>The current address space's PML4.</summary>
-    public static ulong Current => SystemRegisters.ReadCr3() & AddressMask;
+    /// <summary>The current address space's top-level table.</summary>
+    public static ulong Current => (Arch.IsX86_64 ? X64Registers.ReadCr3() : ArmRegisters.ReadTtbr1()) & AddressMask;
 
     /// <summary>
     /// Maps the 4 KiB page at virt to the frame at physical. Returns false if a page table
@@ -84,6 +135,7 @@ internal static unsafe class Paging
         if (entry == null || (*entry & Present) != 0)
             return false;
         *entry = (physical & AddressMask) | Flags(access, cache, large: false);
+        Published();
         return true;
     }
 
@@ -93,7 +145,8 @@ internal static unsafe class Paging
         ulong* entry = Walk(root, virt, level: 2, create: true);
         if (entry == null || (*entry & Present) != 0)
             return false;
-        *entry = (physical & AddressMask) | Flags(access, cache, large: true) | Large;
+        *entry = (physical & AddressMask) | Flags(access, cache, large: true);
+        Published();
         return true;
     }
 
@@ -137,7 +190,12 @@ internal static unsafe class Paging
         ulong physical = *entry & AddressMask;
         *entry = 0;
         if (root == Current)
-            SystemRegisters.InvalidatePage(virt);
+        {
+            if (Arch.IsX86_64)
+                X64Registers.InvalidatePage(virt);
+            else
+                ArmRegisters.InvalidatePage(virt);
+        }
         return physical;
     }
 
@@ -150,7 +208,7 @@ internal static unsafe class Paging
             ulong entry = ((ulong*)PhysicalMemory.ToVirtual(table))[Index(virt, level)];
             if ((entry & Present) == 0)
                 return ulong.MaxValue;
-            if (level == 1 || (level <= 3 && (entry & Large) != 0))
+            if (level == 1 || (level <= 3 && IsLargePage(entry)))
             {
                 ulong pageSize = 1UL << (12 + 9 * (level - 1));
                 return (entry & AddressMask & ~(pageSize - 1)) + virt % pageSize;
@@ -179,9 +237,10 @@ internal static unsafe class Paging
                 if (next == 0)
                     return null;
                 // Tables allow everything; the last level's entry says what the page allows.
-                *entry = next | Present | Writable;
+                *entry = next | (Arch.IsX86_64 ? Present | Writable : Present | ArmTableOrPage);
+                Published();
             }
-            else if ((*entry & Large) != 0)
+            else if (IsLargePage(*entry))
             {
                 return null;
             }
@@ -193,9 +252,26 @@ internal static unsafe class Paging
     /// <summary>The index of virt's entry in its level's table (4: the PML4, 1: a page table).</summary>
     private static ulong Index(ulong virt, int level) => (virt >> (12 + 9 * (level - 1))) & 511;
 
+    /// <summary>Whether an entry above the last level maps a large page (a block) rather than pointing to a table.</summary>
+    private static bool IsLargePage(ulong entry) => Arch.IsX86_64 ? (entry & Large) != 0 : (entry & ArmTableOrPage) == 0;
+
+    /// <summary>
+    /// Makes entries just written visible to the CPU's table walks. x86-64's walks see them
+    /// anyway; AArch64's may not until a barrier (and an instruction barrier, for instruction
+    /// fetches from the new mapping). New entries need no TLB invalidation: TLBs don't hold
+    /// invalid ones.
+    /// </summary>
+    private static void Published()
+    {
+        if (Arch.IsAArch64)
+            ArmRegisters.TableWriteBarrier();
+    }
+
     private static ulong Flags(PageAccess access, CacheMode cache, bool large)
     {
-        ulong flags = Present;
+        if (Arch.IsAArch64)
+            return ArmFlags(access, cache, large);
+        ulong flags = Present | (large ? Large : 0);
         if ((access & PageAccess.Write) != 0)
             flags |= Writable;
         if ((access & PageAccess.Execute) == 0)
@@ -206,6 +282,26 @@ internal static unsafe class Paging
             CacheMode.Uncached => CacheDisable | WriteThrough,                         // PAT entry 3
             _ => 0,                                                                    // PAT entry 0
         };
+        return flags;
+    }
+
+    private static ulong ArmFlags(PageAccess access, CacheMode cache, bool large)
+    {
+        ulong flags = Present | ArmAccessed | ArmUnprivilegedNoExecute | (large ? 0 : ArmTableOrPage);
+        if ((access & PageAccess.Write) == 0)
+            flags |= ArmReadOnly;
+        if ((access & PageAccess.Execute) == 0)
+            flags |= ArmPrivilegedNoExecute;
+        int attribute = cache switch
+        {
+            CacheMode.WriteCombining => ArmNonCacheable,
+            CacheMode.Uncached => ArmDevice,
+            _ => ArmWriteBack,
+        };
+        flags |= (ulong)attribute << ArmAttributeShift;
+        // Device memory is outer shareable whatever SH says.
+        if (cache != CacheMode.Uncached)
+            flags |= ArmInnerShareable;
         return flags;
     }
 }
