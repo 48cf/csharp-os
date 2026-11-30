@@ -38,18 +38,21 @@ internal static unsafe class Scheduler
 
     private const ulong IdleStackSize = 16 * 1024;
 
-    private static KernelThread s_current;
-    private static KernelThread s_idle;
+    // Each processor's: the thread it's running, the one it runs when none is ready, a thread that
+    // finished on it (whose stack the next thread it runs frees), whether something more urgent
+    // than its thread is ready (or its slice is up), and how many ticks are left of the slice.
+    [ProcessorStatic] private static KernelThread s_current;
+    [ProcessorStatic] private static KernelThread s_idle;
+    [ProcessorStatic] private static KernelThread s_finished;
+    [ProcessorStatic] private static bool s_rescheduleRequested;
+    [ProcessorStatic] private static int s_sliceLeft;
+
     // The ready threads, by priority.
     private static ThreadQueue[] s_ready;
     // The threads blocked until a tick (a sleep, or a wait's timeout), soonest first.
     private static KernelThread s_sleepers;
     // Every thread with a stack the collector must scan.
     private static List<KernelThread> s_threads;
-    // A thread that has finished, whose stack the next thread to run frees.
-    private static KernelThread s_finished;
-    private static bool s_rescheduleRequested;
-    private static int s_sliceLeft;
 
     [DllImport("*", EntryPoint = "csos_switch_stack")]
     private static extern void SwitchStack(void** saved, void* next);
@@ -57,7 +60,7 @@ internal static unsafe class Scheduler
     [DllImport("*", EntryPoint = "csos_thread_start_address")]
     private static extern ulong ThreadStartAddress();
 
-    /// <summary>The thread that's running (null until the scheduler is initialized).</summary>
+    /// <summary>The thread this processor is running (null until the scheduler is initialized).</summary>
     public static KernelThread Current => s_current;
 
     /// <summary>How many times a thread has been switched to.</summary>
