@@ -14,7 +14,9 @@
 
 DOTNET ?= dotnet
 QEMU ?= qemu-system-x86_64
-QEMUFLAGS ?= -M q35 -m 256M
+# A PCI Express root port with a device behind it, so there's a bridge to enumerate through.
+QEMUFLAGS ?= -M q35 -m 256M -device pcie-root-port,id=rp0,chassis=1 -device virtio-rng-pci,bus=rp0
+export QEMUFLAGS
 KVM := $(shell [ -w /dev/kvm ] && echo -enable-kvm -cpu host)
 
 BIN := build/bin

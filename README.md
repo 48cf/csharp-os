@@ -38,7 +38,8 @@ An operating system written in C#, compiled ahead of time to native code through
     (`Memory/`: physical memory by 4 KiB frame (`PhysicalMemory`), x86-64 page tables (`Paging`),
     the kernel's own address space (`KernelAddressSpace`), and the heap `new` allocates from
     (`KernelHeap`), which gets frames mapped as it grows), ACPI's tables (`Acpi/`: finding them,
-    and the MADT), interrupts (`Interrupts/`: the GDT and TSS, the IDT and dispatching to
+    the MADT and the MCFG), the device tree and drivers' binding to it (`Devices/`), PCI
+    (`Pci/`: enumerating functions through ECAM), interrupts (`Interrupts/`: the GDT and TSS, the IDT and dispatching to
     handlers, the local and I/O APICs, and the 8259 PICs where there are no APICs), drivers
     for the timer and the PS/2 keyboard, and the event loop async code runs on (`Tasks/`)
 - `platform/x86_64/`: what isn't C#: the entry stub that turns on SSE, switches to the kernel's
@@ -163,6 +164,20 @@ programming, masking and acknowledging a line. The kernel's clock is the local A
 (`KernelAddressSpace.MapPhysical`; registers uncached). Only one processor runs, so far: the
 others the MADT lists aren't started.
 
+Devices form a tree (`DeviceTree`): each is found by the bus it's on, whose device is its
+parent, and lists the resources it decodes (memory and I/O port ranges). A driver says which
+devices it matches (`Driver<PciFunction>` is only offered PCI functions), and the first
+registered one that matches a device starts it, asynchronously, on the event loop: a device
+added gets a driver that's registered, and a driver registered gets the devices already there.
+A driver whose start throws leaves its device failed; the rest carry on. PCI is enumerated
+through ECAM, PCI Express's memory-mapped configuration space, which the MCFG locates: each
+region is a host bridge in the tree, and its first bus is scanned depth first, through
+PCI-to-PCI bridges, as the firmware numbered the buses. Each function's BARs are sized
+(with decoding and interrupts off meanwhile), and its capabilities listed. `make run` and
+`make boot-test` give QEMU a PCI Express root port with a virtio device behind it, so there's a
+bridge to go through. Not yet: ACPI's namespace (no AML interpreter), so no PnP devices and
+no PCI interrupt routing; and assigning resources the firmware didn't.
+
 Each interrupt vector's stub (`platform/x86_64/interrupts.S`) saves the interrupted code's
 registers, and its SSE state, which compiled C# uses too, and calls `Idt.Dispatch`, which calls
 the handler registered for the vector (a delegate). A handler mustn't allocate, since it may
@@ -190,6 +205,7 @@ QEMU to boot. The first `make iso` downloads Limine's binary release into `build
     make kernel # compile and link the kernel: build/kernel.ll, build/kernel.elf
     make run    # boot it in QEMU (the serial port on stdio; what you type in its window comes out there)
     make boot-test  # boot it without a display, and check it gets to "csos: boot ok" (with APICs, and without)
+                    # (QEMUFLAGS overrides QEMU's machine and devices for both)
     make fault-test # boot it to fault on purpose (a page fault, a stack overflow), and check it stops with a backtrace
     make dump   # print the kernel's, runtime's and core library's IL
     make roots  # list the [UnmanagedCallersOnly] methods and the symbols they're exported as

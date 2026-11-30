@@ -1,7 +1,9 @@
 using System;
 using System.Threading.Tasks;
+using Csos.Kernel.Acpi;
 using Csos.Kernel.Devices;
 using Csos.Kernel.Drivers;
+using Csos.Kernel.Pci;
 using Csos.Kernel.Tasks;
 
 namespace Csos.Kernel;
@@ -9,11 +11,14 @@ namespace Csos.Kernel;
 // The device tree, and checks of it: apart from the rest of Program, which is unsafe, since await isn't allowed in unsafe code.
 internal static partial class Program
 {
-    /// <summary>Builds the device tree, starts the drivers that match, and prints it.</summary>
+    /// <summary>Builds the device tree (PCI, so far), starts the drivers that match, and prints it.</summary>
     private static void StartDevices()
     {
         DeviceTree.Initialize();
         CheckDeviceTree();
+        int functions = PciEnumerator.Enumerate();
+        if (Mcfg.Regions.Count > 0 && functions == 0)
+            Panic.Halt("pci: the MCFG lists configuration space, but no function is there");
         EventLoop.Run(DeviceTree.WhenStarted());
         DeviceTree.Print();
     }

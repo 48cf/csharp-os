@@ -1,6 +1,7 @@
 #!/bin/sh
 # Boots an ISO in QEMU without a display, and waits until the serial output has a line, or a
-# timeout passes. Prints the serial output; fails if the line never came.
+# timeout passes. Prints the serial output; fails if the line never came. QEMUFLAGS, if set,
+# replaces the machine's flags (-M q35 -m 256M).
 #
 #   tools/boot-test.sh ISO LINE [TIMEOUT_SECONDS]
 
@@ -15,7 +16,7 @@ accel=""
 [ -w /dev/kvm ] && accel="-enable-kvm -cpu host"
 
 # shellcheck disable=SC2086
-qemu-system-x86_64 -M q35 -m 256M $accel -cdrom "$iso" -display none -serial "file:$log" -no-reboot &
+qemu-system-x86_64 ${QEMUFLAGS:--M q35 -m 256M} $accel -cdrom "$iso" -display none -serial "file:$log" -no-reboot &
 qemu=$!
 
 status=1
