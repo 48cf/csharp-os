@@ -3,6 +3,7 @@ using Csos.Kernel.Boot;
 using Csos.Kernel.Drivers;
 using Csos.Kernel.Interrupts;
 using Csos.Kernel.Memory;
+using Csos.Kernel.Pci;
 
 namespace Csos.Kernel.Devices;
 
@@ -15,6 +16,20 @@ internal interface IFdtInterruptController
     (IrqPin Pin, IrqConfiguration Configuration) Translate(uint[] specifier);
 }
 
+/// <summary>A device the firmware's device tree describes: a node, which drivers match by what it's compatible with.</summary>
+internal sealed class FdtDevice(FdtNode node) : Device
+{
+    public FdtNode Node { get; } = node;
+
+    /// <summary>"pl011@9000000".</summary>
+    public override string Name => Node.Name;
+
+    /// <summary>What it's compatible with: "arm,pl011 arm,primecell".</summary>
+    public override string Description => string.Join(" ", Node.Compatible);
+
+    public bool IsCompatible(string compatible) => Node.IsCompatible(compatible);
+}
+
 /// <summary>The device tree the firmware describes the machine with, when it gives one (on AArch64, instead of ACPI).</summary>
 internal static unsafe class FdtDevices
 {
@@ -22,6 +37,137 @@ internal static unsafe class FdtDevices
 
     /// <summary>The firmware's device tree; null if it gave none.</summary>
     public static FlattenedDeviceTree Tree { get; private set; }
+
+    /// <summary>How many devices Enumerate added (PCI functions aside).</summary>
+    public static int Devices { get; private set; }
+
+    /// <summary>
+    /// Adds the device tree's devices to the kernel's: the root's nodes that are compatible with
+    /// something and enabled, and, the same way, the nodes on simple buses among them (buses whose
+    /// children need nothing from them to be reached). A PCI host bridge (pci-host-ecam-generic)
+    /// becomes one, whose buses are scanned. The interrupt controllers' drivers must be registered
+    /// already: devices' interrupts are resolved to pins as they're added.
+    /// </summary>
+    public static void Enumerate()
+    {
+        foreach (var node in Tree.Root.Children)
+            Add(node, DeviceTree.Root);
+    }
+
+    private static void Add(FdtNode node, Device parent)
+    {
+        if (!node.IsEnabled || !node.HasProperty("compatible"))
+            return;
+        if (node.IsCompatible("pci-host-ecam-generic"))
+        {
+            AddPciHostBridge(node, parent);
+            return;
+        }
+        var device = new FdtDevice(node);
+        AddResources(device, node);
+        DeviceTree.Add(parent, device);
+        Devices++;
+        if (node.IsCompatible("simple-bus") || node.IsCompatible("simple-mfd") || node.IsCompatible("arm,amba-bus"))
+        {
+            foreach (var child in node.Children)
+                Add(child, device);
+        }
+    }
+
+    /// <summary>The node's registers, as the CPU addresses them, and its interrupts, as the pins they come in on.</summary>
+    private static void AddResources(Device device, FdtNode node)
+    {
+        try
+        {
+            foreach (var register in node.Registers)
+                device.AddResource(new MemoryResource(register.Address, register.Size, prefetchable: false));
+        }
+        catch (FdtException e)
+        {
+            Serial.WriteLine($"csos: fdt: {node.Path}'s registers: {e.Message}");
+        }
+        FdtInterrupt[] interrupts;
+        try
+        {
+            interrupts = FdtInterrupts.Of(node);
+        }
+        catch (FdtException e)
+        {
+            Serial.WriteLine($"csos: fdt: {node.Path}'s interrupts: {e.Message}");
+            return;
+        }
+        foreach (var interrupt in interrupts)
+        {
+            // An interrupt controller with no driver (a GIC's ITS, an interrupt nobody takes) leaves it out.
+            if (!s_interruptControllers.ContainsKey(interrupt.Controller))
+                continue;
+            var (pin, configuration) = Resolve(interrupt);
+            device.AddResource(new IrqResource(pin, configuration));
+        }
+    }
+
+    /// <summary>
+    /// A PCI host bridge the generic ECAM binding describes: its configuration space (reg) for
+    /// its buses (bus-range), in its segment (linux,pci-domain), and the windows its ranges map
+    /// from the CPU's addresses to its bus's; its functions' INTx go through its interrupt-map.
+    /// </summary>
+    private static void AddPciHostBridge(FdtNode node, Device parent)
+    {
+        var registers = node.Registers;
+        if (registers.Length == 0)
+        {
+            Serial.WriteLine($"csos: fdt: {node.Path} has no configuration space");
+            return;
+        }
+        uint[] buses = node.Property("bus-range")?.AsCells() ?? new uint[] { 0, 255 };
+        byte first = (byte)buses[0], last = (byte)(buses.Length > 1 ? buses[1] : 255);
+        ushort segment = (ushort)(node.Property("linux,pci-domain")?.AsU32() ?? 0);
+        var region = new EcamRegion(segment, first, last, registers[0].Address);
+        var host = new PciHostBridge(region, segment, first, null) { Node = node };
+        host.AddResource(new BusRangeResource(first, last));
+        AddWindows(host, node);
+        DeviceTree.Add(parent, host);
+        Devices++;
+        PciEnumerator.ScanHostBridge(host, null, null);
+    }
+
+    /// <summary>
+    /// The host bridge's windows, from its ranges: each a PCI address (three cells: phys.hi says
+    /// the space, I/O or 32- or 64-bit memory, and whether it's prefetchable), the CPU's address
+    /// for it, and the size.
+    /// </summary>
+    private static void AddWindows(PciHostBridge host, FdtNode node)
+    {
+        uint[] ranges = node.Property("ranges")?.AsCells();
+        if (ranges == null)
+            return;
+        int childCells = node.AddressCells, parentCells = node.Parent.AddressCells, sizeCells = node.SizeCells;
+        int entry = childCells + parentCells + sizeCells;
+        if (childCells != 3 || ranges.Length % entry != 0)
+            return;
+        for (int i = 0; i < ranges.Length; i += entry)
+        {
+            uint high = ranges[i];
+            ulong pciAddress = (ulong)ranges[i + 1] << 32 | ranges[i + 2];
+            ulong cpuAddress = 0;
+            for (int c = 0; c < parentCells; c++)
+                cpuAddress = cpuAddress << 32 | ranges[i + childCells + c];
+            ulong size = 0;
+            for (int c = 0; c < sizeCells; c++)
+                size = size << 32 | ranges[i + childCells + parentCells + c];
+            switch (high >> 24 & 3)
+            {
+                case 1:
+                    // I/O ports (memory-mapped at the CPU's address, where there's no port space).
+                    host.AddResource(new IoPortResource((ushort)pciAddress, (ushort)(size > 0xFFFF ? 0xFFFF : size), window: true));
+                    break;
+                case 2:
+                case 3:
+                    host.AddResource(new MemoryResource(cpuAddress, size, prefetchable: (high & 1u << 30) != 0, window: true));
+                    break;
+            }
+        }
+    }
 
     /// <summary>Has the driver translate the interrupts that go to the controller's node.</summary>
     public static void RegisterInterruptController(FdtNode node, IFdtInterruptController controller) =>

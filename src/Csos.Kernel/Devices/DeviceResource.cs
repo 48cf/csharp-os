@@ -42,22 +42,44 @@ internal sealed class BusRangeResource(uint first, uint last) : DeviceResource
 }
 
 /// <summary>
-/// An interrupt a device raises: an ISA IRQ (which the MADT may wire to another GSI, signaling
-/// another way), or a global system interrupt, signaling as the configuration says.
+/// An interrupt a device raises: ACPI's way, an ISA IRQ (which the MADT may wire to another GSI,
+/// signaling another way) or a global system interrupt, signaling as the configuration says; or
+/// a controller's pin itself, as a device tree interrupt resolves to.
 /// </summary>
-internal sealed class IrqResource(uint number, bool isa, IrqConfiguration configuration, bool shared) : DeviceResource
+internal sealed class IrqResource : DeviceResource
 {
-    public uint Number { get; } = number;
-    public bool IsIsa { get; } = isa;
-    public IrqConfiguration Configuration { get; } = configuration;
-    public bool Shared { get; } = shared;
+    private readonly IrqPin _pin;
+
+    public IrqResource(uint number, bool isa, IrqConfiguration configuration, bool shared)
+    {
+        Number = number;
+        IsIsa = isa;
+        Configuration = configuration;
+        Shared = shared;
+    }
+
+    /// <summary>The interrupt that comes in on the pin, signaling as the configuration says.</summary>
+    public IrqResource(IrqPin pin, IrqConfiguration configuration)
+    {
+        _pin = pin;
+        Configuration = configuration;
+    }
+
+    /// <summary>The GSI or ISA IRQ number (ACPI's), or 0 for a pin.</summary>
+    public uint Number { get; }
+    public bool IsIsa { get; }
+    public IrqConfiguration Configuration { get; }
+    public bool Shared { get; }
 
     /// <summary>The pin it comes in on, and how to configure it.</summary>
     public (IrqPin Pin, IrqConfiguration Configuration) Resolve() =>
-        IsIsa ? GlobalIrqs.Isa((int)Number) : (GlobalIrqs.Get(Number), Configuration);
+        _pin != null ? (_pin, Configuration)
+        : IsIsa ? GlobalIrqs.Isa((int)Number)
+        : (GlobalIrqs.Get(Number), Configuration);
 
-    public override string ToString() => IsIsa
-        ? $"irq {Number} (ISA)"
+    public override string ToString() =>
+        _pin != null ? $"irq {_pin.Name} ({Configuration})"
+        : IsIsa ? $"irq {Number} (ISA)"
         : $"gsi {Number} ({Configuration}{(Shared ? ", shared" : "")})";
 }
 

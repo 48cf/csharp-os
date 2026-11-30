@@ -52,11 +52,11 @@ internal static unsafe partial class Program
         }
         else
         {
-            // Devices aren't there yet on AArch64.
             CheckBreakpoint();
             EventLoop.Initialize();
             StartArmInterrupts();
             CheckAsync();
+            StartDevices();
             RunFaultTests();
             Serial.WriteLine("csos: boot ok");
             EventLoop.Run(new TaskCompletionSource().Task);

@@ -1,6 +1,7 @@
 using System.Threading;
 using Csos.Acpi;
 using Csos.Hardware;
+using Csos.Hardware.Arm64;
 using Csos.Hardware.X64;
 using Csos.Kernel.Drivers;
 using Csos.Kernel.Memory;
@@ -39,15 +40,23 @@ internal sealed unsafe class AmlHost : IAcpiHost
         }
     }
 
-    public ulong ReadIo(ushort port, int width) => width switch
+    /// <summary>An I/O port (on x86-64; elsewhere there's no port space, and AML that uses one fails).</summary>
+    public ulong ReadIo(ushort port, int width)
     {
-        1 => Port.In8(port),
-        2 => Port.In16(port),
-        _ => Port.In32(port),
-    };
+        if (!Arch.IsX86_64)
+            throw new AmlException($"I/O port 0x{port:x}: there's no I/O port space on this architecture");
+        return width switch
+        {
+            1 => Port.In8(port),
+            2 => Port.In16(port),
+            _ => Port.In32(port),
+        };
+    }
 
     public void WriteIo(ushort port, int width, ulong value)
     {
+        if (!Arch.IsX86_64)
+            throw new AmlException($"I/O port 0x{port:x}: there's no I/O port space on this architecture");
         switch (width)
         {
             case 1: Port.Out8(port, (byte)value); break;
@@ -68,7 +77,7 @@ internal sealed unsafe class AmlHost : IAcpiHost
                 _ => ConfigSpace.Read32(config, offset),
             };
         }
-        if (!SelectLegacy(function, offset))
+        if (!Arch.IsX86_64 || !SelectLegacy(function, offset))
             return ulong.MaxValue >> (64 - 8 * width);
         ushort data = (ushort)(0xCFC + (offset & 3));
         return width switch
@@ -92,7 +101,7 @@ internal sealed unsafe class AmlHost : IAcpiHost
             }
             return;
         }
-        if (!SelectLegacy(function, offset))
+        if (!Arch.IsX86_64 || !SelectLegacy(function, offset))
             return;
         ushort data = (ushort)(0xCFC + (offset & 3));
         switch (width)
@@ -114,7 +123,7 @@ internal sealed unsafe class AmlHost : IAcpiHost
         return null;
     }
 
-    /// <summary>Points the legacy configuration mechanism (ports 0xCF8 and 0xCFC) at the register; false if it can't reach it.</summary>
+    /// <summary>Points x86's legacy configuration mechanism (ports 0xCF8 and 0xCFC) at the register; false if it can't reach it.</summary>
     private static bool SelectLegacy(PciLocation function, ushort offset)
     {
         if (function.Segment != 0 || offset >= 256)
@@ -123,11 +132,22 @@ internal sealed unsafe class AmlHost : IAcpiHost
         return true;
     }
 
-    /// <summary>Waits busily: each read of port 0x80 (the POST code port, which nothing decodes) takes about a microsecond.</summary>
+    /// <summary>
+    /// Waits busily: on x86-64, each read of port 0x80 (the POST code port, which nothing decodes)
+    /// takes about a microsecond; on AArch64, the generic timer's counter says when it's been long enough.
+    /// </summary>
     public void Stall(uint microseconds)
     {
-        for (uint i = 0; i < microseconds; i++)
-            Port.In8(0x80);
+        if (Arch.IsX86_64)
+        {
+            for (uint i = 0; i < microseconds; i++)
+                Port.In8(0x80);
+            return;
+        }
+        ulong frequency = GenericTimer.ReadFrequency();
+        ulong end = GenericTimer.ReadVirtualCount() + (frequency * microseconds + 999_999) / 1_000_000;
+        while (GenericTimer.ReadVirtualCount() < end)
+            Cpu.Pause();
     }
 
     /// <summary>Waits for the timer to tick past the time, halting between ticks.</summary>

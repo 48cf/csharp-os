@@ -211,7 +211,7 @@ host bridge claims (or every region, without ACPI) gets a host bridge of its own
 keyboard driver binds to the `PNP0303` device, and takes its ports and IRQ from it (without
 one, it tries the usual ones); the PS/2 mouse driver binds to the `PNP0F13` device (the
 controller's second port, with a wheel if the mouse says it's an IntelliMouse), and
-`Mouse.ReadAsync` gives what it does (`MouseEvent`: movement, wheel, buttons). `make run` and `make boot-test` give QEMU (on x86-64) a PCI Express root port
+`Mouse.ReadAsync` gives what it does (`MouseEvent`: movement, wheel, buttons). `make run` and `make boot-test` give QEMU a PCI Express root port
 with a virtio device behind it, so there's a bridge to go through. A function's interrupt pin
 (INTx) is routed by the routing table (`_PRT`) of the nearest bridge above it that has one,
 swizzled through those that don't (device d's pin p is its bridge's pin (p + d) mod 4): to a
@@ -219,6 +219,16 @@ GSI, or to an interrupt link device (`PNP0C0F`), whose `_CRS` says where it's ro
 that's disabled is routed, with `_SRS`, to the first interrupt its `_PRS` offers). The 8259s'
 lines can be level-triggered for it (the ELCR). The route is among the function's resources,
 and its `LegacyInterrupt`. Not yet: assigning resources the firmware didn't.
+
+Where the firmware gives a device tree (on AArch64), the kernel's tree is built from it rather
+than from ACPI (`FdtDevices.Enumerate`): each node of the root's that's compatible with
+something and enabled is an `FdtDevice`, which drivers match by its `compatible` strings, and
+so are those on simple buses among them (`simple-bus`). Its resources are its registers,
+translated through its buses' `ranges`, and its interrupts, resolved through the interrupt tree
+to the pins of their controller's driver. A `pci-host-ecam-generic` node is a PCI host bridge:
+its ECAM (`reg`) for its buses (`bus-range`) is scanned as ACPI's are, its windows are its
+`ranges`, and its functions' INTx are swizzled through bridges up to it, then mapped through
+its `interrupt-map`. `virtio,mmio` nodes are virtio-mmio devices, as `LNRO0005` is in ACPI.
 
 A PCI function can interrupt with messages instead of a line (`MessageSignaledInterrupts`):
 MSI-X (an entry per message in a table in one of its BARs, each with its own mask) or MSI (one
@@ -319,8 +329,9 @@ and AAVMF, EDK2's UEFI for it). The first `make iso` downloads Limine's binary r
 `ARCH` says which architecture the kernel is built and booted for: `x86_64` (the default) or
 `aarch64`, as in `make ARCH=aarch64 run`. On arm, QEMU's `virt` machine boots it by UEFI, which
 passes the kernel QEMU's device tree; so far it gets as far as the heap, the collector,
-exceptions, CPU exceptions (`make ARCH=aarch64 fault-test` works), interrupts, the timer and
-the event loop, with the PL011 the device tree's `/chosen` names as its console, but no devices.
+exceptions, CPU exceptions (`make ARCH=aarch64 fault-test` works), interrupts, the timer, the
+event loop and devices, with the PL011 the device tree's `/chosen` names as its console: virtio
+over PCI (INTx, so far: no MSIs without a GICv3 ITS driver) and over virtio-mmio.
 
     make        # build csosc and the IL under build/bin/
     make kernel # compile and link the kernel: build/$ARCH/kernel.ll, build/$ARCH/kernel.elf

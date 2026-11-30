@@ -10,13 +10,13 @@ namespace Csos.Kernel.Virtio;
 
 /// <summary>
 /// Virtio over memory-mapped registers (virtio-mmio, version 2: the modern interface), as
-/// machines without PCI have it: the ACPI namespace describes each device (LNRO0005) with its
-/// registers and one interrupt, shared by its queues (the interrupt status register says what
-/// happened, and is acknowledged).
+/// machines without PCI have it: the ACPI namespace (LNRO0005) or the device tree (virtio,mmio)
+/// describes each device with its registers and one interrupt, shared by its queues (the
+/// interrupt status register says what happened, and is acknowledged).
 /// </summary>
 internal sealed unsafe class VirtioMmioTransport : VirtioTransport
 {
-    private const string AcpiId = "LNRO0005";
+    private const string AcpiId = "LNRO0005", Compatible = "virtio,mmio";
     private const uint Magic = 0x7472_6976; // "virt"
 
     private const int MagicValue = 0x000, Version = 0x004, DeviceId = 0x008;
@@ -33,9 +33,9 @@ internal sealed unsafe class VirtioMmioTransport : VirtioTransport
     private Virtqueue[] _interruptQueues = new Virtqueue[0];
     private bool _subscribed;
 
-    public VirtioMmioTransport(AcpiDevice device) : base(device)
+    public VirtioMmioTransport(Device device) : base(device)
     {
-        var registers = Registers(device) ?? throw new InvalidOperationException("its _CRS has no registers");
+        var registers = Registers(device) ?? throw new InvalidOperationException("it has no registers");
         _length = (uint)registers.Length;
         _registers = (byte*)KernelAddressSpace.MapPhysical(registers.Start, registers.Length, CacheMode.Uncached);
         if (Read32(MagicValue) != Magic)
@@ -52,10 +52,16 @@ internal sealed unsafe class VirtioMmioTransport : VirtioTransport
         }
     }
 
-    public static bool IsVirtioMmio(AcpiDevice device) => device.HasId(AcpiId);
+    /// <summary>Whether the firmware describes the device as virtio-mmio.</summary>
+    public static bool IsVirtioMmio(Device device) => device switch
+    {
+        AcpiDevice acpi => acpi.HasId(AcpiId),
+        FdtDevice fdt => fdt.IsCompatible(Compatible),
+        _ => false,
+    };
 
     /// <summary>The device type its registers say (reading them has no side effects); None if they don't look like virtio-mmio's.</summary>
-    public static VirtioDeviceType TypeOf(AcpiDevice device)
+    public static VirtioDeviceType TypeOf(Device device)
     {
         var registers = Registers(device);
         if (registers == null || registers.Length < Configuration)
@@ -67,7 +73,7 @@ internal sealed unsafe class VirtioMmioTransport : VirtioTransport
         return (VirtioDeviceType)Volatile.Read(ref *(uint*)(mapped + DeviceId));
     }
 
-    private static MemoryResource Registers(AcpiDevice device)
+    private static MemoryResource Registers(Device device)
     {
         foreach (var resource in device.Resources)
         {

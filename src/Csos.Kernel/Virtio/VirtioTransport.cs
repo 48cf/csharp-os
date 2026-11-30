@@ -78,7 +78,7 @@ internal abstract class VirtioTransport
     public static VirtioDeviceType TypeOf(Device device) => device switch
     {
         PciFunction function => VirtioPciTransport.TypeOf(function),
-        AcpiDevice acpi when VirtioMmioTransport.IsVirtioMmio(acpi) => VirtioMmioTransport.TypeOf(acpi),
+        _ when VirtioMmioTransport.IsVirtioMmio(device) => VirtioMmioTransport.TypeOf(device),
         _ => VirtioDeviceType.None,
     };
 
@@ -86,7 +86,7 @@ internal abstract class VirtioTransport
     public static VirtioTransport Create(Device device) => device switch
     {
         PciFunction function => new VirtioPciTransport(function),
-        AcpiDevice acpi => new VirtioMmioTransport(acpi),
+        _ when VirtioMmioTransport.IsVirtioMmio(device) => new VirtioMmioTransport(device),
         _ => throw new ArgumentException($"{device} isn't a virtio device"),
     };
 }

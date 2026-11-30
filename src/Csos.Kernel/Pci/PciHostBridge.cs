@@ -9,8 +9,8 @@ namespace Csos.Kernel.Pci;
 
 /// <summary>
 /// Where a PCI segment's buses meet the rest of the machine: the ACPI namespace's host bridge
-/// (PNP0A08, PNP0A03), or, for an ECAM region no host bridge in it claims, just the region.
-/// Its first bus's functions are its children.
+/// (PNP0A08, PNP0A03), the device tree's (pci-host-ecam-generic), or, for an ECAM region no host
+/// bridge in ACPI claims, just the region. Its first bus's functions are its children.
 /// </summary>
 internal sealed class PciHostBridge : Device
 {
@@ -26,8 +26,13 @@ internal sealed class PciHostBridge : Device
     public EcamRegion Region { get; }
     public ushort Segment { get; }
     public byte Bus { get; }
+    /// <summary>The device tree's node for it, whose interrupt-map routes its functions' INTx; null if it isn't the device tree's.</summary>
+    public Csos.Fdt.FdtNode Node { get; init; }
 
-    public override string Name => AcpiCompanion != null ? AcpiEnumerator.ShortName(AcpiCompanion) : $"pci{Segment:x4}:{Bus:x2}";
+    public override string Name =>
+        AcpiCompanion != null ? AcpiEnumerator.ShortName(AcpiCompanion)
+        : Node != null ? Node.Name
+        : $"pci{Segment:x4}:{Bus:x2}";
 
     public override string Description =>
         $"PCI host bridge: segment {Segment}, bus {Bus:x2}, " + (Region != null ? $"ECAM at 0x{Region.PhysicalBase:x}" : "no ECAM");
@@ -110,7 +115,7 @@ internal static unsafe class PciEnumerator
                 {
                     try
                     {
-                        pci.LegacyInterrupt = PciInterruptRouting.Route(aml, parent, device, pci.InterruptPin);
+                        pci.LegacyInterrupt = PciInterruptRouting.Route(aml, parent, pci.Address, pci.InterruptPin);
                         if (pci.LegacyInterrupt != null)
                             pci.AddResource(pci.LegacyInterrupt);
                     }

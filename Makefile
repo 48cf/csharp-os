@@ -38,9 +38,11 @@ EFI_LOADER := BOOTX64.EFI
 else ifeq ($(ARCH),aarch64)
 QEMU ?= qemu-system-aarch64
 # QEMU's arm virt machine, booted by UEFI (AAVMF, EDK2 for arm), which passes Limine QEMU's device
-# tree once there's no ACPI. (The ISO goes on a virtio disk: virt has no CD-ROM drive.)
+# tree once there's no ACPI; with a virtio-rng on virtio-mmio too (modern, not legacy). (The ISO
+# goes on a virtio disk: virt has no CD-ROM drive.)
 AAVMF ?= $(firstword $(wildcard /usr/share/AAVMF/AAVMF_CODE.fd /usr/share/qemu-efi-aarch64/QEMU_EFI.fd /usr/share/edk2/aarch64/QEMU_EFI.fd))
-QEMUFLAGS ?= -M virt,gic-version=3,acpi=off -cpu cortex-a72 -m 256M -bios $(AAVMF) $(DEVICES)
+QEMUFLAGS ?= -M virt,gic-version=3,acpi=off -cpu cortex-a72 -m 256M -bios $(AAVMF) $(DEVICES) \
+	-global virtio-mmio.force-legacy=false -device virtio-rng-device
 KVM :=
 CLANGFLAGS :=
 LDEMULATION := aarch64elf
