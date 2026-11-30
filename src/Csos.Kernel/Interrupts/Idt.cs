@@ -47,6 +47,7 @@ internal static unsafe class Idt
     {
         Gdt.Initialize();
         s_handlers = new InterruptHandler[256];
+        IrqVectors.Initialize();
         fixed (Table* table = &s_table)
         {
             ulong* entries = (ulong*)table;
@@ -105,7 +106,13 @@ internal static unsafe class Idt
         Heap.ForbidAllocation();
         int vector = (int)frame->Vector;
         var handler = s_handlers[vector];
-        if (handler != null)
+        if (IrqVectors.PinFor(vector) is { } pin)
+        {
+            // A device's: the pin calls its subscribers, and acknowledges it.
+            if (!pin.IsSpurious())
+                pin.Raise();
+        }
+        else if (handler != null)
         {
             try
             {
@@ -123,7 +130,6 @@ internal static unsafe class Idt
         {
             Fault(frame);
         }
-        Irqs.EndOfInterrupt(vector);
         Heap.AllowAllocation();
         s_depth--;
     }

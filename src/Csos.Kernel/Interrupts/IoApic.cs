@@ -1,4 +1,3 @@
-using System.Collections.Generic;
 using System.Threading;
 using Csos.Kernel.Acpi;
 using Csos.Kernel.Memory;
@@ -6,115 +5,92 @@ using Csos.Kernel.Memory;
 namespace Csos.Kernel.Interrupts;
 
 /// <summary>
-/// The I/O APICs: each takes some of the global system interrupts (GSIs), the devices' interrupt
-/// lines, and sends each to a processor's local APIC as a vector, by its redirection table.
+/// An I/O APIC: it takes some of the machine's interrupt lines (GSIs), and sends each to a
+/// processor's local APIC as a vector, as its redirection table says. Each input is an IRQ pin.
 /// </summary>
-internal static unsafe class IoApic
+internal sealed unsafe class IoApic
 {
-    private sealed class Chip
-    {
-        public byte* Registers;
-        public uint GsiBase;
-        public int Inputs;
-    }
-
     private const int VersionRegister = 1;
     private const uint Masked = 1 << 16, ActiveLow = 1 << 13, LevelTriggered = 1 << 15;
 
-    private static List<Chip> s_chips;
+    private readonly byte* _registers;
 
-    /// <summary>Maps the MADT's I/O APICs, and masks all their inputs.</summary>
-    public static void Initialize()
+    private IoApic(IoApicInfo info)
     {
-        s_chips = new List<Chip>();
+        Id = info.Id;
+        GsiBase = info.GsiBase;
+        _registers = (byte*)KernelAddressSpace.MapPhysical(info.Address, 4096, CacheMode.Uncached);
+        int count = (int)((Read(VersionRegister) >> 16) & 0xFF) + 1;
+        Pins = new Pin[count];
+        for (int i = 0; i < count; i++)
+        {
+            Write(0x10 + i * 2, Masked); // masked until configured
+            Pins[i] = new Pin(this, i);
+        }
+    }
+
+    public byte Id { get; }
+    public uint GsiBase { get; }
+    public Pin[] Pins { get; }
+
+    /// <summary>Starts the MADT's I/O APICs, and registers their inputs as the GSIs they are.</summary>
+    public static int StartAll()
+    {
+        int inputs = 0;
         foreach (var info in Madt.IoApics)
         {
-            var chip = new Chip { Registers = (byte*)KernelAddressSpace.MapPhysical(info.Address, 4096, CacheMode.Uncached), GsiBase = info.GsiBase };
-            chip.Inputs = (int)((Read(chip, VersionRegister) >> 16) & 0xFF) + 1;
-            for (int i = 0; i < chip.Inputs; i++)
-                SetEntry(chip, i, Masked, 0);
-            s_chips.Add(chip);
+            var chip = new IoApic(info);
+            for (int i = 0; i < chip.Pins.Length; i++)
+                GlobalIrqs.Register(chip.GsiBase + (uint)i, chip.Pins[i]);
+            inputs += chip.Pins.Length;
         }
+        return inputs;
     }
 
-    /// <summary>How many inputs (GSIs) the I/O APICs have in all.</summary>
-    public static int InputCount
+    /// <summary>An I/O APIC input: sent to the boot processor, on a vector of its own.</summary>
+    public sealed class Pin(IoApic chip, int index) : IrqPin($"ioapic{chip.Id}:{index}")
     {
-        get
+        private int _vector = -1;
+        private uint _flags;
+
+        protected override void Program(TriggerMode trigger, Polarity polarity)
         {
-            int count = 0;
-            foreach (var chip in s_chips)
-                count += chip.Inputs;
-            return count;
+            _flags = (trigger == TriggerMode.Level ? LevelTriggered : 0) | (polarity == Polarity.Low ? ActiveLow : 0);
+            if (_vector < 0)
+                _vector = IrqVectors.Allocate(this);
+            chip.Write(0x11 + index * 2, (uint)Lapic.ApicId << 24);
+            WriteEntry(masked: true);
         }
-    }
 
-    /// <summary>
-    /// Sends the ISA IRQ to the vector, on the processor with the APIC ID: through the GSI an
-    /// interrupt override in the MADT says, or else the one with its number, edge-triggered and
-    /// active high (as ISA IRQs are) unless the override says otherwise.
-    /// </summary>
-    public static void RouteIsaIrq(int irq, int vector, byte apicId)
-    {
-        uint gsi = (uint)irq;
-        uint flags = 0;
-        foreach (var o in Madt.Overrides)
+        protected override void Mask()
         {
-            if (o.Irq != irq)
-                continue;
-            gsi = o.Gsi;
-            if (o.ActiveLow)
-                flags |= ActiveLow;
-            if (o.LevelTriggered)
-                flags |= LevelTriggered;
+            WriteEntry(masked: true);
+            // Read it back, so the mask has taken effect before the local APIC's end of interrupt
+            // (which isn't serializing): otherwise the I/O APIC can still send it.
+            chip.Read(0x10 + index * 2);
         }
-        var chip = ChipFor(gsi);
-        SetEntry(chip, (int)(gsi - chip.GsiBase), flags | (uint)vector, apicId);
-    }
 
-    /// <summary>Stops the ISA IRQ.</summary>
-    public static void MaskIsaIrq(int irq)
-    {
-        uint gsi = (uint)irq;
-        foreach (var o in Madt.Overrides)
+        protected override void Unmask() => WriteEntry(masked: false);
+
+        protected override void EndOfInterrupt() => Lapic.EndOfInterrupt();
+
+        private void WriteEntry(bool masked)
         {
-            if (o.Irq == irq)
-                gsi = o.Gsi;
+            if (_vector >= 0)
+                chip.Write(0x10 + index * 2, (uint)_vector | _flags | (masked ? Masked : 0));
         }
-        var chip = ChipFor(gsi);
-        SetEntry(chip, (int)(gsi - chip.GsiBase), Masked, 0);
-    }
-
-    private static Chip ChipFor(uint gsi)
-    {
-        foreach (var chip in s_chips)
-        {
-            if (gsi >= chip.GsiBase && gsi < chip.GsiBase + chip.Inputs)
-                return chip;
-        }
-        Panic.Halt("no I/O APIC has the GSI");
-        return null;
-    }
-
-    /// <summary>Sets an input's redirection entry: low is the vector and flags (fixed delivery, physical destination), the destination its APIC ID.</summary>
-    private static void SetEntry(Chip chip, int input, uint low, byte destination)
-    {
-        // Masked first, so a half-written entry never fires.
-        Write(chip, 0x10 + input * 2, Masked);
-        Write(chip, 0x11 + input * 2, (uint)destination << 24);
-        Write(chip, 0x10 + input * 2, low);
     }
 
     // The registers are read and written through a window: select one at offset 0, then access it at 0x10.
-    private static uint Read(Chip chip, int register)
+    private uint Read(int register)
     {
-        Volatile.Write(ref *(uint*)chip.Registers, (uint)register);
-        return Volatile.Read(ref *(uint*)(chip.Registers + 0x10));
+        Volatile.Write(ref *(uint*)_registers, (uint)register);
+        return Volatile.Read(ref *(uint*)(_registers + 0x10));
     }
 
-    private static void Write(Chip chip, int register, uint value)
+    private void Write(int register, uint value)
     {
-        Volatile.Write(ref *(uint*)chip.Registers, (uint)register);
-        Volatile.Write(ref *(uint*)(chip.Registers + 0x10), value);
+        Volatile.Write(ref *(uint*)_registers, (uint)register);
+        Volatile.Write(ref *(uint*)(_registers + 0x10), value);
     }
 }

@@ -2,7 +2,7 @@
 # make kernel     ... and compile and link the kernel: build/kernel.ll, build/kernel.elf
 # make iso        ... and make a bootable image with Limine: build/csos.iso
 # make run        ... and boot it in QEMU, with the serial port on stdio
-# make boot-test  ... and boot it without a display, checking that it gets to "csos: boot ok"
+# make boot-test  ... and boot it without a display, checking that it gets to "csos: boot ok" (with APICs, and without)
 # make fault-test ... and boot it to fault on purpose, checking that it stops with a backtrace
 # make dump       ... print what csosc reads from the kernel, runtime and core library
 # make roots      ... list the [UnmanagedCallersOnly] methods csosc starts compiling from
@@ -70,8 +70,11 @@ iso: kernel $(LIMINE)/limine
 run: iso
 	$(QEMU) $(QEMUFLAGS) $(KVM) -cdrom $(ISO) -serial stdio
 
+# Boots it twice: as it is, and with noapic on the command line (the 8259 PICs, and the PIT as the clock).
 boot-test: iso
 	tools/boot-test.sh $(ISO) "csos: boot ok"
+	$(call make-iso,build/csos-noapic.iso,noapic)
+	tools/boot-test.sh build/csos-noapic.iso "csos: boot ok"
 
 # Boots with test=page-fault, then test=stack-overflow, on the command line: the kernel faults
 # on purpose, and must stop with a backtrace.

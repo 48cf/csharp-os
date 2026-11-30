@@ -24,7 +24,8 @@ An operating system written in C#, compiled ahead of time to native code through
   - `Csos.CoreLib`: the core library: `System.Object` and the primitive types (with `Equals`,
     `GetHashCode`, `ToString` and number formatting), `String` (concatenation, interpolation,
     `string.Format`, searching and slicing; ordinal and ASCII-only, there are no cultures),
-    exceptions, delegates, `Span<T>`, `List<T>`, `Dictionary<TKey, TValue>` and comparers
+    exceptions, delegates, nullable value types, tuples, enums (with their names), `Span<T>`,
+    `List<T>`, `Dictionary<TKey, TValue>` and comparers
   - `Csos.Runtime`: what compiled code calls into: the garbage-collected heap (`Heap`, `GC`),
     allocation, type checks, throwing exceptions and the personality routine that dispatches
     them, `memcpy` and friends; and `Csos.Hardware`,
@@ -83,7 +84,9 @@ it, so values aren't boxed, and generic code comparing a `T` with null doesn't b
 `String`'s constructors are static `Ctor` methods, since a string is allocated at its length.
 `ValueType.Equals` compares a struct's bits (.NET compares its fields): structs used as keys
 should implement `IEquatable<T>`. Floating-point numbers print with up to 15 (or 7) significant
-digits, not always .NET's shortest round-trip text.
+digits, not always .NET's shortest round-trip text. `Nullable<T>` boxes as .NET's does (no
+value is null, a value is the boxed `T`), and each enum's `TypeInfo` lists its members, for
+`Enum.ToString()`.
 
 Generic code gets compiled once per instantiation it's used with: `List<int>` and `List<Thread>`
 each get their own methods, layout, statics and `TypeInfo`, so calls through a `T` are direct
@@ -119,9 +122,21 @@ weak references, and more than one thread. An object only a pointer (rather than
 points to isn't kept alive.
 
 Devices' interrupts come through the I/O APIC, which the MADT describes (with how the ISA
-IRQs are wired to it), to the local APIC; the 8259 PICs are masked, unless there's no MADT.
-The kernel's clock is the local APIC's timer, at 100 Hz, its rate measured against the PIT's
-at boot. The kernel maps ACPI tables and device registers into the direct map as it needs them
+IRQs are wired to it), to the local APIC; the 8259 PICs are masked, unless there's no MADT (or
+the command line says `noapic`). Each interrupt line is an `IrqPin`: an I/O APIC input, or an
+8259 IRQ, registered by its GSI number (`GlobalIrqs`; `GlobalIrqs.Isa(n)` for ISA IRQ n). A
+driver configures the pin (trigger mode, polarity) and subscribes a handler to it:
+
+    var (pin, configuration) = GlobalIrqs.Isa(1);
+    pin.Configure(configuration);
+    using var subscription = pin.Subscribe("ps2-keyboard", () => ReadScanCode() ? IrqResult.Handled : IrqResult.NotMine);
+
+Handlers run in the interrupt (so they mustn't allocate) and say whether it was their
+device's, so several can share a line; then the pin sends the controller its end of interrupt.
+A line that keeps interrupting with nobody handling it (100 times in a row) is masked, until
+someone new subscribes or a handler calls `subscription.Kick()`. The controllers only implement
+programming, masking and acknowledging a line. The kernel's clock is the local APIC's timer, at
+100 Hz, its rate measured against the PIT's at boot. The kernel maps ACPI tables and device registers into the direct map as it needs them
 (`KernelAddressSpace.MapPhysical`; registers uncached). Only one processor runs, so far: the
 others the MADT lists aren't started.
 
@@ -151,7 +166,7 @@ QEMU to boot. The first `make iso` downloads Limine's binary release into `build
     make        # build csosc and the IL under build/bin/
     make kernel # compile and link the kernel: build/kernel.ll, build/kernel.elf
     make run    # boot it in QEMU (the serial port on stdio; what you type in its window comes out there)
-    make boot-test  # boot it without a display, and check it gets to "csos: boot ok"
+    make boot-test  # boot it without a display, and check it gets to "csos: boot ok" (with APICs, and without)
     make fault-test # boot it to fault on purpose (a page fault, a stack overflow), and check it stops with a backtrace
     make dump   # print the kernel's, runtime's and core library's IL
     make roots  # list the [UnmanagedCallersOnly] methods and the symbols they're exported as

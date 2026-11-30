@@ -1,6 +1,7 @@
 using System.Threading;
 using Csos.Hardware.X64;
 using Csos.Kernel.Acpi;
+using Csos.Kernel.Drivers;
 using Csos.Kernel.Memory;
 
 namespace Csos.Kernel.Interrupts;
@@ -32,7 +33,10 @@ internal static unsafe class Lapic
     /// <summary>This processor's APIC ID.</summary>
     public static byte ApicId => (byte)(Read(Id) >> 24);
 
-    /// <summary>Enables the local APIC, with LINT0 masked (the 8259s are, too) and NMIs on the pin the MADT says.</summary>
+    /// <summary>
+    /// Enables the local APIC, with LINT0 masked (the 8259s are, too) and NMIs on the pin the
+    /// MADT says. Its error and spurious vectors get handlers.
+    /// </summary>
     public static void Initialize()
     {
         Cpu.WriteMsr(ApicBaseMsr, Cpu.ReadMsr(ApicBaseMsr) | ApicGlobalEnable);
@@ -46,6 +50,16 @@ internal static unsafe class Lapic
         Write(ErrorStatus, 0);
         Write(TimerLvt, Masked);
         Write(SpuriousInterrupt, 0x100 | SpuriousVector); // software enable
+        Idt.Register(ErrorVector, frame =>
+        {
+            Write(ErrorStatus, 0);
+            Serial.Write("csos: local APIC error ");
+            Serial.WriteHex(Read(ErrorStatus));
+            Serial.Write('\n');
+            EndOfInterrupt();
+        });
+        // A spurious interrupt needs no end of interrupt: its handler is to do nothing.
+        Idt.Register(SpuriousVector, frame => { });
         EndOfInterrupt();
     }
 

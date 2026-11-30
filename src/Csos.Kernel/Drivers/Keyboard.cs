@@ -20,6 +20,7 @@ internal static unsafe class Keyboard
     private static bool s_shift, s_capsLock, s_extended;
 
     private static string s_normal, s_shifted;
+    private static IrqSubscription s_subscription;
 
     public static void Initialize()
     {
@@ -30,7 +31,9 @@ internal static unsafe class Keyboard
         // Drop anything the controller has buffered.
         while ((Port.In8(StatusPort) & 1) != 0)
             Port.In8(DataPort);
-        Irqs.Enable(Irq, OnInterrupt);
+        var (pin, configuration) = GlobalIrqs.Isa(Irq);
+        pin.Configure(configuration);
+        s_subscription = pin.Subscribe("ps2-keyboard", OnInterrupt);
     }
 
     /// <summary>The next character typed, if there is one.</summary>
@@ -47,9 +50,18 @@ internal static unsafe class Keyboard
         return true;
     }
 
-    private static void OnInterrupt(InterruptFrame* frame)
+    private static IrqResult OnInterrupt()
     {
+        // The controller says whether it has a byte; on a shared line, this may not be its interrupt.
+        if ((Port.In8(StatusPort) & 1) == 0)
+            return IrqResult.NotMine;
         byte code = Port.In8(DataPort);
+        HandleScanCode(code);
+        return IrqResult.Handled;
+    }
+
+    private static void HandleScanCode(byte code)
+    {
         if (code == 0xE0)
         {
             s_extended = true; // the next code is an extended key's (arrows, right control, ...)

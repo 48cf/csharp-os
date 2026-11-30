@@ -55,7 +55,7 @@ internal static unsafe class Program
         Acpi.Acpi.Initialize();
         Madt.Initialize();
         Idt.Initialize();
-        Irqs.Initialize();
+        InterruptControllers.Initialize(allowApic: !(Limine.CommandLine ?? "").Contains("noapic"));
         ulong breakpoints = 0;
         Idt.Register(3, frame => breakpoints++);
         Cpu.Breakpoint();
@@ -65,10 +65,68 @@ internal static unsafe class Program
         Keyboard.Initialize();
         ulong start = Timer.Ticks;
         Timer.Sleep(10);
-        string clock = Irqs.UsingApic ? $"the local APIC timer ({Timer.ApicTimerRate / 1000} kHz)" : "the PIT";
+        string clock = InterruptControllers.UsingApic ? $"the local APIC timer ({Timer.ApicTimerRate / 1000} kHz)" : "the PIT";
         Serial.WriteLine($"csos: interrupts: {breakpoints} breakpoint, {clock} at {Timer.Frequency} Hz, {Timer.Ticks - start} ticks in a 10-tick sleep");
         if (breakpoints != 1)
             Panic.Halt("interrupts: the breakpoint handler didn't run once");
+        CheckIrqPins();
+    }
+
+    /// <summary>An IRQ pin no hardware is behind, raised by hand: to check what pins do.</summary>
+    private sealed class SoftwarePin() : IrqPin("software")
+    {
+        protected override void Program(TriggerMode trigger, Polarity polarity) { }
+        protected override void Mask() { }
+        protected override void Unmask() { }
+        protected override void EndOfInterrupt() { }
+
+        public void RaiseNow()
+        {
+            nuint flags = Idt.Disable();
+            Raise();
+            Idt.Restore(flags);
+        }
+    }
+
+    /// <summary>Takes a software IRQ pin through what interrupts and handlers can do.</summary>
+    private static void CheckIrqPins()
+    {
+        var pin = new SoftwarePin();
+        bool maskedUntilConfigured = pin.IsMasked;
+        pin.Configure(new IrqConfiguration(TriggerMode.Edge, Polarity.High));
+        int firstCalls = 0, secondCalls = 0;
+        var firstAnswer = IrqResult.Handled;
+        using var first = pin.Subscribe("first", () =>
+        {
+            firstCalls++;
+            return firstAnswer;
+        });
+        bool unmasked = !pin.IsMasked;
+
+        // A line shared with another handler, whose interrupt it isn't.
+        using (pin.Subscribe("second", () =>
+        {
+            secondCalls++;
+            return IrqResult.NotMine;
+        }))
+        {
+            pin.RaiseNow();
+        }
+        bool shared = firstCalls == 1 && secondCalls == 1;
+
+        // Nobody's: just over, until it keeps happening. Then masked, until kicked.
+        firstAnswer = IrqResult.NotMine;
+        pin.RaiseNow();
+        bool unhandled = !pin.IsMasked;
+        for (int i = 1; i < IrqPin.RunawayLimit; i++)
+            pin.RaiseNow();
+        bool runaway = pin.IsMasked;
+        first.Kick();
+        bool kicked = !pin.IsMasked;
+
+        Serial.WriteLine($"csos: irq pins: masked until configured {maskedUntilConfigured}, unmasked {unmasked}, shared {shared}, unhandled {unhandled}, runaway masked {runaway}, kicked {kicked}");
+        if (!(maskedUntilConfigured && unmasked && shared && unhandled && runaway && kicked))
+            Panic.Halt("irq pins: wrong");
     }
 
     /// <summary>For make fault-test: a page fault some calls deep, which stops the kernel with a backtrace.</summary>
