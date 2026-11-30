@@ -51,6 +51,12 @@ SECTIONS
         *(.data .data.*)
     } :data
 
+    /* Addresses of symbols code reaches indirectly (AArch64's small code model reaches external
+       ones, such as __eh_frame_hdr_start, through it): inside __kernel_end, so it's mapped. */
+    .got : {
+        *(.got .got.*)
+    } :data
+
     .bss : {
         *(.bss .bss.*)
         *(COMMON)
