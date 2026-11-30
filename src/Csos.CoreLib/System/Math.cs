@@ -50,28 +50,28 @@ public static unsafe class Math
     public static int Clamp(int value, int min, int max)
     {
         if (min > max)
-            ThrowMinMaxException(min, max);
+            ThrowMinMaxException();
         return value < min ? min : value > max ? max : value;
     }
 
     public static uint Clamp(uint value, uint min, uint max)
     {
         if (min > max)
-            ThrowMinMaxException(min, max);
+            ThrowMinMaxException();
         return value < min ? min : value > max ? max : value;
     }
 
     public static long Clamp(long value, long min, long max)
     {
         if (min > max)
-            ThrowMinMaxException(min, max);
+            ThrowMinMaxException();
         return value < min ? min : value > max ? max : value;
     }
 
     public static ulong Clamp(ulong value, ulong min, ulong max)
     {
         if (min > max)
-            ThrowMinMaxException(min, max);
+            ThrowMinMaxException();
         return value < min ? min : value > max ? max : value;
     }
 
@@ -82,14 +82,14 @@ public static unsafe class Math
     public static float Clamp(float value, float min, float max)
     {
         if (min > max)
-            ThrowMinMaxException(min, max);
+            ThrowMinMaxException();
         return value < min ? min : value > max ? max : value;
     }
 
     public static double Clamp(double value, double min, double max)
     {
         if (min > max)
-            ThrowMinMaxException(min, max);
+            ThrowMinMaxException();
         return value < min ? min : value > max ? max : value;
     }
 
@@ -97,6 +97,9 @@ public static unsafe class Math
 
     private static bool IsNegative(double value) => *(long*)&value < 0;
 
-    private static void ThrowMinMaxException<T>(T min, T max) =>
-        throw new ArgumentException($"'{min}' cannot be greater than {max}.");
+    /// <summary>
+    /// A constant message, not .NET's with the values in it: formatting them would pull string
+    /// formatting into everything that clamps, the runtime's heap among it.
+    /// </summary>
+    private static void ThrowMinMaxException() => throw new ArgumentException("min cannot be greater than max.");
 }
