@@ -52,6 +52,7 @@ internal static unsafe partial class Program
 
         EventLoop.Initialize();
         StartInterrupts();
+        Processor.StartOthers();
         if (FdtDevices.Tree == null && (Limine.CommandLine ?? "").Contains("acpi-dump"))
             Acpi.Acpi.Dump();
         StartDevices();

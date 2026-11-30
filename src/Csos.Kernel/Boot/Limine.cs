@@ -1,5 +1,6 @@
 using System.Runtime.InteropServices;
 using System.Threading;
+using Csos.Hardware;
 
 namespace Csos.Kernel.Boot;
 
@@ -28,6 +29,7 @@ internal static unsafe class Limine
     private static Request s_rsdp = new(0xc5e77b6b397e7b43, 0x27637845accdcf3c);
     private static Request s_deviceTree = new(0xb40ddb48fb54bac7, 0x545081493f81ffb7);
     private static Request s_riscVBootHart = new(0x1369359f025525f9, 0x2ff2a56178391bb6);
+    private static MpRequest s_mp = new();
 
     /// <summary>Whether the bootloader follows the base revision the kernel asked for (it then zeroes the tag's last field).</summary>
     public static bool BaseRevisionSupported => Volatile.Read(ref s_baseRevision.Revision) == 0;
@@ -47,6 +49,12 @@ internal static unsafe class Limine
 
     /// <summary>On RISC-V, the boot hart's ID (its mhartid, its cpu node's reg); 0 if the bootloader doesn't say.</summary>
     public static ulong RiscVBootHartId => s_riscVBootHart.Response != null ? ((ulong*)s_riscVBootHart.Response)[1] : 0;
+
+    /// <summary>
+    /// The processors, if the bootloader started them: all but the boot processor wait, parked,
+    /// until told where to go (<see cref="MpResponse.Start"/>). Null if it didn't.
+    /// </summary>
+    public static MpResponse* Mp => (MpResponse*)s_mp.Response;
 
     /// <summary>The device tree blob the firmware gave, or null if there's none.</summary>
     public static DeviceTreeResponse* DeviceTree => (DeviceTreeResponse*)s_deviceTree.Response;
@@ -76,6 +84,16 @@ internal static unsafe class Limine
         public ulong Magic0 = 0xf9562b2d5c95a6c8;
         public ulong Magic1 = 0x6a7b384944536bdc;
         public ulong Revision = revision;
+    }
+
+    /// <summary>The MP request: a request, with flags (none: on x86-64, x2APIC isn't asked for).</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    private struct MpRequest()
+    {
+        public Request Request = new(0x95a67b819a1b857e, 0xa0b61b723b6a73e0);
+        public ulong Flags = 0;
+
+        public readonly void* Response => Request.Response;
     }
 
     /// <summary>A request: the common magic, then the request's own ID, its revision, and the bootloader's response.</summary>
@@ -184,3 +202,45 @@ internal enum MemoryType : ulong
     Framebuffer = 7,
     ReservedMapped = 8,
 }
+
+/// <summary>
+/// The MP response: the processors, and the boot processor's hardware ID. Its layout, and each
+/// processor's, is the architecture's own, so it's read through these.
+/// </summary>
+[StructLayout(LayoutKind.Sequential)]
+internal unsafe struct MpResponse
+{
+    private ulong _revision;
+    private ulong _flagsAndBootId;
+    private ulong _third, _fourth, _fifth;
+
+    /// <summary>How many processors there are, the boot processor among them.</summary>
+    public readonly ulong Count => Arch.IsX86_64 ? _third : _fourth;
+
+    /// <summary>The boot processor's hardware ID: its local APIC ID, MPIDR (affinity fields) or hart ID.</summary>
+    public readonly ulong BootHardwareId => Arch.IsX86_64 ? _flagsAndBootId >> 32 : _third;
+
+    /// <summary>Each processor's information (Limine's struct limine_mp_info).</summary>
+    public readonly void* Processor(ulong index) => ((void**)(Arch.IsX86_64 ? _fourth : _fifth))[index];
+
+    /// <summary>A processor's hardware ID, as BootHardwareId gives the boot processor's.</summary>
+    public static ulong HardwareId(void* processor) =>
+        Arch.IsX86_64 ? ((uint*)processor)[1] : ((ulong*)processor)[1];
+
+    /// <summary>
+    /// Sends a parked processor to the entry point, which it calls with its information: the
+    /// argument (its extra_argument) is there first, then the entry point is published, atomically.
+    /// </summary>
+    public static void Start(void* processor, void* entry, void* argument)
+    {
+        // goto_address, then extra_argument: the third and fourth words on x86-64, the fourth and fifth elsewhere.
+        int gotoWord = Arch.IsX86_64 ? 2 : 3;
+        ulong* words = (ulong*)processor;
+        Volatile.Write(ref words[gotoWord + 1], (ulong)argument);
+        Interlocked.Exchange(ref words[gotoWord], (ulong)entry);
+    }
+
+    /// <summary>A started processor's argument, as Start gave it.</summary>
+    public static void* Argument(void* processor) => (void*)((ulong*)processor)[Arch.IsX86_64 ? 3 : 4];
+}
+

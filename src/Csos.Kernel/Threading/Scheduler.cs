@@ -97,6 +97,27 @@ internal static unsafe class Scheduler
         StaticConstructors.SetThreadHooks(&ThreadToken, &WaitForStaticConstructor);
     }
 
+    /// <summary>
+    /// For a processor about to be started (the boot processor's is Initialize's): the thread its
+    /// stack, which ends at the top, will be, once it runs: its idle thread, which it runs when
+    /// nothing's ready there. Created by the processor starting it, which can allocate.
+    /// </summary>
+    internal static KernelThread CreateIdleThread(string name, ulong stackTop)
+    {
+        var idle = new KernelThread(name, stackTop) { Priority = ThreadPriority.Low };
+        using (Lock())
+            s_threads.Add(idle);
+        return idle;
+    }
+
+    /// <summary>On a processor just started, on its idle thread's stack: makes what's running that thread. Allocates nothing.</summary>
+    internal static void StartProcessor(KernelThread idle)
+    {
+        s_sliceLeft = SliceTicks;
+        s_idle = idle;
+        s_current = idle;
+    }
+
     /// <summary>The running thread's token for StaticConstructors: its ID, made even and past what the runtime's states use.</summary>
     private static nint ThreadToken() => (nint)s_current.Id * 2 + 2;
 

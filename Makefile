@@ -27,6 +27,7 @@ DOTNET ?= dotnet
 # is build/disk.img (a snapshot: writes don't change it); and an xHCI controller, with a USB
 # keyboard, a mouse, and a USB stick whose image is build/usb.img (a snapshot too); and a virtio
 # network adapter on QEMU's user-mode network (10.0.2.0/24, its DHCP server and gateway at 10.0.2.2).
+# Each machine has four processors.
 DEVICES := -device pcie-root-port,id=rp0,chassis=1 -device virtio-rng-pci,bus=rp0,vectors=0 \
 	-drive file=build/disk.img,if=none,id=disk0,format=raw,snapshot=on -device virtio-blk-pci,drive=disk0 \
 	-netdev user,id=net0 -device virtio-net-pci,netdev=net0 \
@@ -36,7 +37,7 @@ DEVICES := -device pcie-root-port,id=rp0,chassis=1 -device virtio-rng-pci,bus=rp
 ifeq ($(ARCH),x86_64)
 QEMU ?= qemu-system-x86_64
 # A virtio tablet too: the pointer, absolutely (the keyboard stays the PS/2 one).
-QEMUFLAGS ?= -M q35 -m 256M $(DEVICES) -device virtio-tablet-pci
+QEMUFLAGS ?= -M q35 -smp 4 -m 256M $(DEVICES) -device virtio-tablet-pci
 KVM := $(shell [ -w /dev/kvm ] && echo -enable-kvm -cpu host)
 # -mcmodel=kernel: the kernel lives in the top 2 GiB of the address space (platform/x86_64/linker.ld).
 CLANGFLAGS := -mcmodel=kernel
@@ -51,7 +52,7 @@ QEMU ?= qemu-system-aarch64
 # tree once there's no ACPI; with a virtio-rng on virtio-mmio too (modern, not legacy), and a
 # ramfb: a framebuffer in RAM, which UEFI sets up and Limine passes on; and a virtio keyboard and
 # tablet, which are its only input. (The ISO goes on a virtio disk: virt has no CD-ROM drive.)
-QEMUFLAGS ?= -M virt,gic-version=3,acpi=off -cpu cortex-a72 -m 256M \
+QEMUFLAGS ?= -M virt,gic-version=3,acpi=off -cpu cortex-a72 -smp 4 -m 256M \
 	-drive if=pflash,unit=0,format=raw,file=$(EDK2)/ovmf-code-aarch64.fd,readonly=on $(DEVICES) \
 	-global virtio-mmio.force-legacy=false -device virtio-rng-device -device ramfb \
 	-device virtio-keyboard-device -device virtio-tablet-device
@@ -64,7 +65,7 @@ else ifeq ($(ARCH),riscv64)
 QEMU ?= qemu-system-riscv64
 # QEMU's RISC-V virt machine, as arm's: booted by UEFI (EDK2, on OpenSBI) with QEMU's device tree,
 # a virtio-rng on virtio-mmio too, a ramfb, and a virtio keyboard and tablet.
-QEMUFLAGS ?= -M virt,acpi=off -cpu rv64 -m 256M \
+QEMUFLAGS ?= -M virt,acpi=off -cpu rv64 -smp 4 -m 256M \
 	-drive if=pflash,unit=0,format=raw,file=$(EDK2)/ovmf-code-riscv64.fd,readonly=on $(DEVICES) \
 	-global virtio-mmio.force-legacy=false -device virtio-rng-device -device ramfb \
 	-device virtio-keyboard-device -device virtio-tablet-device

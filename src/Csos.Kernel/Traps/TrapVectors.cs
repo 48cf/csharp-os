@@ -81,8 +81,11 @@ internal static unsafe class TrapVectors
     public static void Initialize(KernelImage* image)
     {
         s_stackGuard = image->StackBottom;
-        Supervisor.WriteTrapVector(TrapVector());
+        InitializeProcessor();
     }
+
+    /// <summary>Points this hart's stvec at the trap vector: the boot hart's Initialize does, then each other as it starts.</summary>
+    public static void InitializeProcessor() => Supervisor.WriteTrapVector(TrapVector());
 
     /// <summary>Where traps.S sends every trap. At the end of an interrupt, the scheduler may switch threads.</summary>
     [UnmanagedCallersOnly(EntryPoint = "csos_trap_dispatch")]

@@ -110,8 +110,11 @@ internal static unsafe class ExceptionVectors
     public static void Initialize(KernelImage* image)
     {
         s_stackGuard = image->StackBottom;
-        ArmRegisters.WriteVbar(VectorTable());
+        InitializeProcessor();
     }
+
+    /// <summary>Points this processor's VBAR_EL1 at the vector table: the boot processor's Initialize does, then each other as it starts.</summary>
+    public static void InitializeProcessor() => ArmRegisters.WriteVbar(VectorTable());
 
     /// <summary>Where vectors.S sends every exception. At the end of an IRQ or FIQ, the scheduler may switch threads.</summary>
     [UnmanagedCallersOnly(EntryPoint = "csos_exception_dispatch")]

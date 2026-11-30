@@ -63,6 +63,15 @@ internal static unsafe class Idt
                 entries[vector * 2] = (stub & 0xFFFF) | ((ulong)Gdt.KernelCode << 16) | ((ulong)ist << 32) | (0x8EUL << 40) | (((stub >> 16) & 0xFFFF) << 48);
                 entries[vector * 2 + 1] = stub >> 32;
             }
+        }
+        LoadOnThisProcessor();
+    }
+
+    /// <summary>Loads the IDT (one for every processor): the boot processor's Initialize does, then each other as it starts.</summary>
+    public static void LoadOnThisProcessor()
+    {
+        fixed (Table* table = &s_table)
+        {
             Gdt.Descriptor descriptor;
             descriptor.Limit = (ushort)(sizeof(Table) - 1);
             descriptor.Base = (ulong)table;

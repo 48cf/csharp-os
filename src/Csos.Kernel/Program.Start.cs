@@ -33,26 +33,10 @@ internal static unsafe partial class Program
     [TargetFeatures(AArch64, "-neon,-fp-armv8")]
     private static void Start()
     {
-        ulong trapStackTop = 0;
-        if (Arch.IsX86_64)
-        {
-            // CR0: clear EM (no x87 emulation), set MP (monitor coprocessor). CR4: set OSFXSR
-            // (SSE, fxsave and fxrstor) and OSXMMEXCPT (SIMD floating point exceptions).
-            X64Registers.WriteCr0((X64Registers.ReadCr0() & ~(1UL << 2)) | (1UL << 1));
-            X64Registers.WriteCr4(X64Registers.ReadCr4() | (1UL << 9) | (1UL << 10));
-        }
-        else if (Arch.IsAArch64)
-        {
-            // CPACR_EL1.FPEN: FP/SIMD doesn't trap at EL1.
-            Arm64Registers.WriteCpacr(Arm64Registers.ReadCpacr() | (3UL << 20));
-            trapStackTop = (ulong)(delegate*<void>)&ExceptionStackTop;
-        }
-        else
-        {
-            // sstatus.FS: Initial, so the FP registers can be used.
-            Supervisor.SetStatus(1UL << 13);
-            trapStackTop = (ulong)(delegate*<void>)&TrapStackTop;
-        }
+        EnableFloatingPoint();
+        ulong trapStackTop = Arch.IsAArch64 ? (ulong)(delegate*<void>)&ExceptionStackTop
+            : Arch.IsRiscV64 ? (ulong)(delegate*<void>)&TrapStackTop
+            : 0;
 
         s_image.TextStart = (ulong)(delegate*<void>)&KernelStart;
         s_image.TextEnd = (ulong)(delegate*<void>)&TextEnd;
@@ -74,6 +58,33 @@ internal static unsafe partial class Program
     }
 
     /// <summary>
+    /// Lets this processor use its FP/SIMD registers, which compiled C# uses freely: for Start,
+    /// and the entry point of each other processor, which are compiled without them (as this is).
+    /// </summary>
+    [TargetFeatures(X86_64, "-mmx,-sse,-sse2")]
+    [TargetFeatures(AArch64, "-neon,-fp-armv8")]
+    internal static void EnableFloatingPoint()
+    {
+        if (Arch.IsX86_64)
+        {
+            // CR0: clear EM (no x87 emulation), set MP (monitor coprocessor). CR4: set OSFXSR
+            // (SSE, fxsave and fxrstor) and OSXMMEXCPT (SIMD floating point exceptions).
+            X64Registers.WriteCr0((X64Registers.ReadCr0() & ~(1UL << 2)) | (1UL << 1));
+            X64Registers.WriteCr4(X64Registers.ReadCr4() | (1UL << 9) | (1UL << 10));
+        }
+        else if (Arch.IsAArch64)
+        {
+            // CPACR_EL1.FPEN: FP/SIMD doesn't trap at EL1.
+            Arm64Registers.WriteCpacr(Arm64Registers.ReadCpacr() | (3UL << 20));
+        }
+        else
+        {
+            // sstatus.FS: Initial, so the FP registers can be used.
+            Supervisor.SetStatus(1UL << 13);
+        }
+    }
+
+    /// <summary>
     /// Sets the stack traps switch to, on AArch64 (SP_EL1, where the kernel runs on SP_EL0) and
     /// RISC-V (sscratch; x86-64 has none, so ignores it), switches to the stack, and jumps to
     /// the function with the argument, as if called from nowhere: its return address is 0 (as
@@ -84,7 +95,7 @@ internal static unsafe partial class Program
         "msr spsel, #1\n\tmov sp, $0\n\tmsr spsel, #0\n\tmov sp, $1\n\tmov x29, xzr\n\tmov x30, xzr\n\tbr $2",
         "r,r,r,{x0},~{x29},~{x30},~{memory}")]
     [InlineAssembly(RiscV64, "csrw sscratch, $0\n\tmv sp, $1\n\tli s0, 0\n\tli ra, 0\n\tjr $2", "r,r,r,{x10},~{x1},~{x8},~{memory}")]
-    private static extern void SwitchStacksAndJump(ulong trapStackTop, ulong stackTop, void* function, KernelImage* argument);
+    internal static extern void SwitchStacksAndJump(ulong trapStackTop, ulong stackTop, void* function, void* argument);
 
     // The linker script's symbols. C# can't declare an external variable, so each is declared as
     // a function, whose address is the symbol's.
