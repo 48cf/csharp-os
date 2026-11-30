@@ -33,8 +33,8 @@ internal static partial class Program
     }
 
     /// <summary>
-    /// Waits (a few seconds, at most) for each network interface to be configured, and pings
-    /// its gateway, writing what happened to the serial port.
+    /// Waits (a few seconds, at most) for each network interface to be configured, pings its
+    /// gateway, and resolves a name, writing what happened to the serial port.
     /// </summary>
     private static async Task ShowNetworkAsync()
     {
@@ -58,6 +58,22 @@ internal static partial class Program
             {
                 Log.WriteLine($"csos: {netif.Name}: couldn't ping the gateway: {e.Message}");
             }
+        }
+
+        // Past the gateway, if the network goes anywhere (QEMU's user network goes where its host does).
+        if (NetworkInterfaces.All.Count == 0)
+            return;
+        try
+        {
+            var addresses = await Dns.ResolveAsync("example.com");
+            var text = new string[addresses.Length];
+            for (int i = 0; i < text.Length; i++)
+                text[i] = addresses[i].ToString();
+            Log.WriteLine($"csos: dns: example.com is {string.Join(", ", text)}");
+        }
+        catch (Exception e)
+        {
+            Log.WriteLine($"csos: dns: couldn't resolve example.com: {e.Message}");
         }
     }
 
