@@ -50,6 +50,24 @@ internal abstract class Device
     /// <summary>What the firmware describes it with, for a device its bus found (a PCI function's companion in the ACPI namespace, matched by _ADR; a host bridge's); null if there's nothing.</summary>
     public FirmwareNode FirmwareNode { get; internal set; }
 
+    /// <summary>
+    /// Whether the firmware that describes it identifies it by the ID: an ACPI hardware or
+    /// compatible ID ("PNP0303"), or a device tree compatible string ("virtio,mmio"). A driver
+    /// names the IDs of each firmware its devices may be described by.
+    /// </summary>
+    public virtual bool HasId(string id) => false;
+
+    /// <summary>Whether it has any of the IDs.</summary>
+    public bool HasAnyId(string[] ids)
+    {
+        foreach (string id in ids)
+        {
+            if (HasId(id))
+                return true;
+        }
+        return false;
+    }
+
     /// <summary>Its names from the root down: "PCI0/00:1f.2".</summary>
     public string Path => Parent == null || Parent.Parent == null ? Name : Parent.Path + "/" + Name;
 

@@ -29,7 +29,8 @@ internal sealed class FdtDevice(FdtNode node) : Device
     /// <summary>What it's compatible with: "arm,pl011 arm,primecell".</summary>
     public override string Description => string.Join(" ", Node.Compatible);
 
-    public bool IsCompatible(string compatible) => Node.IsCompatible(compatible);
+    /// <summary>Whether it's compatible with the ID.</summary>
+    public override bool HasId(string id) => Node.IsCompatible(id);
 }
 
 /// <summary>

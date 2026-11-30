@@ -2,7 +2,6 @@ using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 using Csos.Hardware.X64;
-using Csos.Kernel.Acpi;
 using Csos.Kernel.Devices;
 using Csos.Kernel.Interrupts;
 using Csos.Kernel.Tasks;
@@ -163,15 +162,16 @@ internal static unsafe class Keyboard
     }
 }
 
-/// <summary>Drives the PS/2 keyboard the ACPI namespace describes: its _CRS lists the data port, the status port, and its IRQ.</summary>
-internal sealed class Ps2KeyboardDriver : Driver<AcpiDevice>
+/// <summary>Drives the PS/2 keyboard the firmware describes (ACPI's PNP0303 and the like): its resources are the data port, the status port, and its IRQ.</summary>
+internal sealed class Ps2KeyboardDriver : Driver
 {
+    private static readonly string[] s_ids = { "PNP0303", "PNP030B", "PNP0320" };
+
     public override string Name => "ps2-keyboard";
 
-    protected override bool Matches(AcpiDevice device) =>
-        !Keyboard.Started && (device.HasId("PNP0303") || device.HasId("PNP030B") || device.HasId("PNP0320"));
+    public override bool Matches(Device device) => !Keyboard.Started && device.HasAnyId(s_ids);
 
-    protected override Task StartAsync(AcpiDevice device)
+    public override Task StartAsync(Device device)
     {
         IoPortResource data = null, status = null;
         IrqResource irq = null;

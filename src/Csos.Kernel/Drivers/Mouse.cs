@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 using Csos.Hardware.X64;
-using Csos.Kernel.Acpi;
 using Csos.Kernel.Devices;
 using Csos.Kernel.Interrupts;
 using Csos.Kernel.Tasks;
@@ -177,26 +176,16 @@ internal static class Mouse
     }
 }
 
-/// <summary>Drives the PS/2 mouse the ACPI namespace describes: its _CRS lists its IRQ (its ports are the controller's, which the keyboard's device lists).</summary>
-internal sealed class Ps2MouseDriver : Driver<AcpiDevice>
+/// <summary>Drives the PS/2 mouse the firmware describes (ACPI's PNP0F13 and the like): its resources are its IRQ (its ports are the controller's, which the keyboard's device lists).</summary>
+internal sealed class Ps2MouseDriver : Driver
 {
     private static readonly string[] s_ids = { "PNP0F13", "PNP0F03", "PNP0F0B", "PNP0F0E", "PNP0F12" };
 
     public override string Name => "ps2-mouse";
 
-    protected override bool Matches(AcpiDevice device)
-    {
-        if (Mouse.Started)
-            return false;
-        foreach (string id in s_ids)
-        {
-            if (device.HasId(id))
-                return true;
-        }
-        return false;
-    }
+    public override bool Matches(Device device) => !Mouse.Started && device.HasAnyId(s_ids);
 
-    protected override Task StartAsync(AcpiDevice device)
+    public override Task StartAsync(Device device)
     {
         IrqResource irq = null;
         foreach (var resource in device.Resources)

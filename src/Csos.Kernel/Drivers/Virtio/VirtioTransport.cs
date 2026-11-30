@@ -1,5 +1,4 @@
 using System;
-using Csos.Kernel.Acpi;
 using Csos.Kernel.Devices;
 using Csos.Kernel.Pci;
 

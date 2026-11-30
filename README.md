@@ -196,7 +196,9 @@ others the MADT lists aren't started.
 Devices form a tree (`DeviceTree`): each is found by the bus it's on, whose device is its
 parent, and lists the resources it decodes (memory and I/O port ranges, interrupts; a bridge's
 windows). A driver says which devices it matches (`Driver<PciFunction>` is only offered PCI
-functions), and the first
+functions; a device the firmware describes answers `HasId` for its ACPI `_HID` and `_CID`s or
+its device tree `compatible` strings, so a driver names both without knowing which it came
+from), and the first
 registered one that matches a device starts it, asynchronously, on the event loop: a device
 added gets a driver that's registered, and a driver registered gets the devices already there.
 A driver whose start throws leaves its device failed; the rest carry on.

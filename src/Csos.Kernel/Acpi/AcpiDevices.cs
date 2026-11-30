@@ -43,7 +43,7 @@ internal sealed class AcpiDevice : Device
     public override string Description => _description;
 
     /// <summary>Whether its _HID or one of its _CID's IDs is the ID.</summary>
-    public bool HasId(string id)
+    public override bool HasId(string id)
     {
         if (HardwareId == id)
             return true;
