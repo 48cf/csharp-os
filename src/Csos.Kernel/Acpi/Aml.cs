@@ -1,6 +1,7 @@
 using System;
 using Csos.Acpi;
 using Csos.Kernel.Drivers;
+using Csos.Kernel.Interrupts;
 
 namespace Csos.Kernel.Acpi;
 
@@ -40,28 +41,23 @@ internal static class Aml
         }
         Interpreter = interpreter;
 
-        int objects = 0, devices = 0, present = 0, failed = 0;
-        AcpiNamespace.Walk(interpreter.Namespace.Root, node =>
+        // Tell the firmware which interrupt model is in use (its _PRT answers for it), then
+        // initialize the devices.
+        if (interpreter.Namespace.Root.Child("_PIC") is { } pic)
         {
-            objects++;
-            if (node.Object is not AmlDevice)
-                return;
-            devices++;
-            // _STA: bit 0 says it's present; without one, it is.
-            var status = node.Child("_STA");
             try
             {
-                if (status == null || (interpreter.EvaluateInteger(status) & 1) != 0)
-                    present++;
+                interpreter.Evaluate(pic, new AmlInteger(InterruptControllers.UsingApic ? 1UL : 0UL));
             }
             catch (AmlException e)
             {
-                failed++;
-                Serial.WriteLine($"csos: aml: {node.Path}._STA failed: {e.Message}");
+                Serial.WriteLine($"csos: aml: \\_PIC failed: {e.Message}");
             }
-        });
-        Serial.WriteLine($"csos: aml: DSDT and {ssdts} SSDTs, {interpreter.IntegerBits}-bit integers: {objects} objects, {devices} devices ({present} present)");
-        if (failed > 0)
-            Panic.Halt("aml: evaluating _STA failed");
+        }
+        interpreter.InitializeDevices();
+
+        int objects = 0;
+        AcpiNamespace.Walk(interpreter.Namespace.Root, node => objects++);
+        Serial.WriteLine($"csos: aml: DSDT and {ssdts} SSDTs, {interpreter.IntegerBits}-bit integers: {objects} objects");
     }
 }

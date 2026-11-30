@@ -11,17 +11,29 @@ namespace Csos.Kernel;
 // The device tree, and checks of it: apart from the rest of Program, which is unsafe, since await isn't allowed in unsafe code.
 internal static partial class Program
 {
-    /// <summary>Builds the device tree (PCI, so far), starts the drivers that match, and prints it.</summary>
+    /// <summary>
+    /// Builds the device tree, from the ACPI namespace and the PCI buses under its host bridges
+    /// (or, without it, the MCFG's), starts the drivers that match, and prints it.
+    /// </summary>
     private static void StartDevices()
     {
         DeviceTree.Initialize();
         CheckDeviceTree();
-        int functions = PciEnumerator.Enumerate();
-        if (Mcfg.Regions.Count > 0 && functions == 0)
-            Panic.Halt("pci: the MCFG lists configuration space, but no function is there");
+        DeviceTree.Register(new Ps2KeyboardDriver());
         Aml.Initialize();
+        if (Aml.Interpreter != null)
+            AcpiEnumerator.Enumerate(Aml.Interpreter);
+        PciEnumerator.EnumerateUnclaimed();
+        Serial.WriteLine($"csos: devices: {AcpiEnumerator.Devices} from ACPI, {PciEnumerator.Functions} PCI functions");
+        if (Mcfg.Regions.Count > 0 && PciEnumerator.Functions == 0)
+            Panic.Halt("pci: the MCFG lists configuration space, but no function is there");
         EventLoop.Run(DeviceTree.WhenStarted());
         DeviceTree.Print();
+        if (!Keyboard.Started)
+        {
+            Serial.WriteLine("csos: keyboard: none in the device tree; trying the usual PS/2 ports");
+            Keyboard.StartLegacy();
+        }
     }
 
     /// <summary>A device no hardware is behind, to check what the tree does with drivers.</summary>

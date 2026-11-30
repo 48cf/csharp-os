@@ -117,6 +117,8 @@ internal sealed unsafe class PciFunction : Device
                 }
                 text += ", " + string.Join(" ", names.ToArray());
             }
+            if (AcpiCompanion != null)
+                text += $", ACPI {AcpiCompanion.Path}";
             return text;
         }
     }

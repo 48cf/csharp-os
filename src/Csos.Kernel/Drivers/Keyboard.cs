@@ -2,21 +2,22 @@ using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 using Csos.Hardware.X64;
+using Csos.Kernel.Acpi;
+using Csos.Kernel.Devices;
 using Csos.Kernel.Interrupts;
 using Csos.Kernel.Tasks;
 
 namespace Csos.Kernel.Drivers;
 
 /// <summary>
-/// The PS/2 keyboard, on IRQ 1: its interrupt handler turns scan codes (set 1, which the
-/// controller translates to) into characters, US layout, and queues them for TryRead and
-/// ReadAsync.
+/// The PS/2 keyboard: its interrupt handler turns scan codes (set 1, which the controller
+/// translates to) into characters, US layout, and queues them for TryRead and ReadAsync. Its
+/// ports and IRQ come from the ACPI device it's bound to (Ps2KeyboardDriver), or are the usual
+/// ones (0x60, 0x64, IRQ 1) on a machine without one.
 /// </summary>
 internal static unsafe class Keyboard
 {
-    private const ushort DataPort = 0x60;
-    private const ushort StatusPort = 0x64;
-    private const int Irq = 1;
+    private static ushort s_dataPort, s_statusPort;
 
     // The characters the handler queued and TryRead hasn't taken: a ring buffer, which the
     // handler only writes at _tail and TryRead only reads at _head.
@@ -32,6 +33,10 @@ internal static unsafe class Keyboard
     private static List<TaskCompletionSource<char>> s_readers;
     private static InterruptSignal s_typed;
 
+    /// <summary>Whether a keyboard has been started: until one is, nothing is typed.</summary>
+    public static bool Started => s_subscription != null;
+
+    /// <summary>Gets reading ready (ReadAsync can wait from now on), before the keyboard itself is found.</summary>
     public static void Initialize()
     {
         s_buffer = new char[256];
@@ -40,12 +45,25 @@ internal static unsafe class Keyboard
         // Scan codes 0x00 to 0x39 (escape to space), unshifted and shifted; '\0' for keys with no character.
         s_normal = "\0\x1b" + "1234567890-=\b\tqwertyuiop[]\n\0asdfghjkl;'`\0\\zxcvbnm,./\0*\0 ";
         s_shifted = "\0\x1b" + "!@#$%^&*()_+\b\tQWERTYUIOP{}\n\0ASDFGHJKL:\"~\0|ZXCVBNM<>?\0*\0 ";
+    }
+
+    /// <summary>Starts the keyboard behind the controller's data and status ports, interrupting on the pin.</summary>
+    public static void Start(ushort dataPort, ushort statusPort, IrqPin pin, IrqConfiguration configuration)
+    {
+        s_dataPort = dataPort;
+        s_statusPort = statusPort;
         // Drop anything the controller has buffered.
-        while ((Port.In8(StatusPort) & 1) != 0)
-            Port.In8(DataPort);
-        var (pin, configuration) = GlobalIrqs.Isa(Irq);
+        while ((Port.In8(s_statusPort) & 1) != 0)
+            Port.In8(s_dataPort);
         pin.Configure(configuration);
         s_subscription = pin.Subscribe("ps2-keyboard", OnInterrupt);
+    }
+
+    /// <summary>Starts the keyboard where PCs have always had it: ports 0x60 and 0x64, ISA IRQ 1.</summary>
+    public static void StartLegacy()
+    {
+        var (pin, configuration) = GlobalIrqs.Isa(1);
+        Start(0x60, 0x64, pin, configuration);
     }
 
     /// <summary>The next character typed, if there is one.</summary>
@@ -97,9 +115,9 @@ internal static unsafe class Keyboard
     private static IrqResult OnInterrupt()
     {
         // The controller says whether it has a byte; on a shared line, this may not be its interrupt.
-        if ((Port.In8(StatusPort) & 1) == 0)
+        if ((Port.In8(s_statusPort) & 1) == 0)
             return IrqResult.NotMine;
-        byte code = Port.In8(DataPort);
+        byte code = Port.In8(s_dataPort);
         HandleScanCode(code);
         return IrqResult.Handled;
     }
@@ -142,5 +160,39 @@ internal static unsafe class Keyboard
         s_buffer[tail] = c;
         System.Threading.Volatile.Write(ref s_tail, next);
         s_typed.Raise();
+    }
+}
+
+/// <summary>Drives the PS/2 keyboard the ACPI namespace describes: its _CRS lists the data port, the status port, and its IRQ.</summary>
+internal sealed class Ps2KeyboardDriver : Driver<AcpiDevice>
+{
+    public override string Name => "ps2-keyboard";
+
+    protected override bool Matches(AcpiDevice device) =>
+        !Keyboard.Started && (device.HasId("PNP0303") || device.HasId("PNP030B") || device.HasId("PNP0320"));
+
+    protected override Task StartAsync(AcpiDevice device)
+    {
+        IoPortResource data = null, status = null;
+        IrqResource irq = null;
+        foreach (var resource in device.Resources)
+        {
+            if (resource is IoPortResource io)
+            {
+                if (data == null)
+                    data = io;
+                else
+                    status ??= io;
+            }
+            else if (resource is IrqResource i)
+            {
+                irq ??= i;
+            }
+        }
+        if (data == null || status == null || irq == null)
+            throw new System.InvalidOperationException("its resources aren't two I/O ports and an IRQ");
+        var (pin, configuration) = irq.Resolve();
+        Keyboard.Start(data.Start, status.Start, pin, configuration);
+        return Task.CompletedTask;
     }
 }

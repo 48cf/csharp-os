@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using Csos.Acpi;
 
 namespace Csos.Kernel.Devices;
 
@@ -47,10 +48,13 @@ internal abstract class Device
     /// <summary>What its driver threw, if it failed to start it.</summary>
     public Exception Failure { get; internal set; }
 
-    /// <summary>Its names from the root down: "pci0000:00/00:1f.2".</summary>
+    /// <summary>The ACPI namespace's device for it (a PCI function's, matched by _ADR); null if there's none.</summary>
+    public AcpiNode AcpiCompanion { get; internal set; }
+
+    /// <summary>Its names from the root down: "PCI0/00:1f.2".</summary>
     public string Path => Parent == null || Parent.Parent == null ? Name : Parent.Path + "/" + Name;
 
-    protected void AddResource(DeviceResource resource) => _resources.Add(resource);
+    internal void AddResource(DeviceResource resource) => _resources.Add(resource);
 
     internal void AddChild(Device child)
     {

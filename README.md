@@ -49,7 +49,8 @@ An operating system written in C#, compiled ahead of time to native code through
     the MADT and the MCFG, and loading the namespace with the hardware behind `IAcpiHost`), the device tree and drivers' binding to it (`Devices/`), PCI
     (`Pci/`: enumerating functions through ECAM), interrupts (`Interrupts/`: the GDT and TSS, the IDT and dispatching to
     handlers, the local and I/O APICs, and the 8259 PICs where there are no APICs), drivers
-    for the timer and the PS/2 keyboard, and the event loop async code runs on (`Tasks/`)
+    for the timer and the PS/2 keyboard, and the event loop async code runs on (`Tasks/`).
+    `Acpi/` also puts the namespace's devices in the device tree
 - `platform/x86_64/`: what isn't C#: the entry stub that turns on SSE, switches to the kernel's
   own stack and tells `Main` where the kernel's sections are (`entry.S`), the interrupt stubs
   (`interrupts.S`), the linker script and Limine's configuration
@@ -160,7 +161,7 @@ the command line says `noapic`). Each interrupt line is an `IrqPin`: an I/O APIC
 8259 IRQ, registered by its GSI number (`GlobalIrqs`; `GlobalIrqs.Isa(n)` for ISA IRQ n). A
 driver configures the pin (trigger mode, polarity) and subscribes a handler to it:
 
-    var (pin, configuration) = GlobalIrqs.Isa(1);
+    var (pin, configuration) = irq.Resolve();   // a device's IrqResource; for ISA IRQ 1, GlobalIrqs.Isa(1)
     pin.Configure(configuration);
     using var subscription = pin.Subscribe("ps2-keyboard", () => ReadScanCode() ? IrqResult.Handled : IrqResult.NotMine);
 
@@ -174,18 +175,28 @@ programming, masking and acknowledging a line. The kernel's clock is the local A
 others the MADT lists aren't started.
 
 Devices form a tree (`DeviceTree`): each is found by the bus it's on, whose device is its
-parent, and lists the resources it decodes (memory and I/O port ranges). A driver says which
-devices it matches (`Driver<PciFunction>` is only offered PCI functions), and the first
+parent, and lists the resources it decodes (memory and I/O port ranges, interrupts; a bridge's
+windows). A driver says which devices it matches (`Driver<PciFunction>` is only offered PCI
+functions), and the first
 registered one that matches a device starts it, asynchronously, on the event loop: a device
 added gets a driver that's registered, and a driver registered gets the devices already there.
-A driver whose start throws leaves its device failed; the rest carry on. PCI is enumerated
-through ECAM, PCI Express's memory-mapped configuration space, which the MCFG locates: each
-region is a host bridge in the tree, and its first bus is scanned depth first, through
-PCI-to-PCI bridges, as the firmware numbered the buses. Each function's BARs are sized
-(with decoding and interrupts off meanwhile), and its capabilities listed. `make run` and
-`make boot-test` give QEMU a PCI Express root port with a virtio device behind it, so there's a
-bridge to go through. Not yet: ACPI's devices in the tree (so no PnP devices, and no PCI interrupt
-routing), and assigning resources the firmware didn't.
+A driver whose start throws leaves its device failed; the rest carry on.
+
+The tree is the ACPI namespace's devices (and processors) that `_STA` says are there, each
+under the device of the scope it's in, with the IDs (`_HID`, `_CID`, `_UID`) drivers match and
+the resources its `_CRS` lists. A PCI host bridge's (`PNP0A08`, `PNP0A03`) buses are scanned
+where it is in the tree, through ECAM, PCI Express's memory-mapped configuration space, which
+the MCFG locates (for the bridge's `_SEG` and `_BBN`): depth first, through PCI-to-PCI bridges,
+as the firmware numbered the buses. Each function's BARs are sized (with decoding and
+interrupts off meanwhile), and its capabilities listed. A function's ACPI companion is the
+device in its bridge's scope with its `_ADR`, and the companion's own devices go under the
+function: QEMU's keyboard, serial port and RTC are under its ISA bridge. An ECAM region no
+host bridge claims (or every region, without ACPI) gets a host bridge of its own. The PS/2
+keyboard driver binds to the `PNP0303` device, and takes its ports and IRQ from it (without
+one, it tries the usual ones). `make run` and `make boot-test` give QEMU a PCI Express root port
+with a virtio device behind it, so there's a bridge to go through. Not yet: PCI interrupt
+routing (`_PRT`, and the link devices it names), MSI, and assigning resources the firmware
+didn't.
 
 ACPI describes most of the machine in AML, bytecode in the DSDT and SSDTs: devices, their
 resources and how to drive their power and configuration, often as methods that read
@@ -202,8 +213,11 @@ between), with their access widths and update rules, index fields and bank field
 a method makes go when it returns. There's one thread, so mutexes always succeed and a Wait
 nobody signaled times out. `_OSI` says yes to the Windows versions. Code that fails while a
 table loads is skipped, up to the innermost scope, method or block around it, and the rest
-loads. The kernel loads the namespace at boot and evaluates each device's `_STA`; `make
-acpi-dump` boots it to print QEMU's tables, which the tests run.
+loads. Once the tables are loaded, the kernel tells the firmware the interrupt model (`\_PIC`)
+and initializes the devices as ACPI says: `_REG` for the address spaces that are always
+there, then `_INI`, parents first, skipping devices that aren't there. Resource templates
+(`_CRS`) are decoded by `AcpiResources`. `make acpi-dump` boots the kernel to print QEMU's
+tables, which the tests run.
 
 Each interrupt vector's stub (`platform/x86_64/interrupts.S`) saves the interrupted code's
 registers, and its SSE state, which compiled C# uses too, and calls `Idt.Dispatch`, which calls
