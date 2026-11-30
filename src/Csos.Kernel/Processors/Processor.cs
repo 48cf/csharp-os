@@ -172,6 +172,11 @@ internal sealed unsafe class Processor
                 Panic.Halt($"processors: {processor} didn't answer an inter-processor interrupt");
         }
         Log.WriteLine("csos: processors: each answers inter-processor interrupts");
+
+        // From now on a collection stops them: check it can.
+        CollectionPause.Initialize();
+        GC.Collect();
+        Log.WriteLine("csos: processors: they stop while one collects garbage");
     }
 
     /// <summary>Gives a parked processor its block, stacks and Startup, and sends it to Enter.</summary>

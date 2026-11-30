@@ -87,6 +87,35 @@ public static unsafe class GC
             MarkReference(*(void**)((byte*)block + offsets[i]));
     }
 
+    private static delegate*<void> _stopOthers;
+    private static delegate*<void> _resumeOthers;
+
+    /// <summary>
+    /// With several processors: has the collector call stopOthers before it marks, which returns
+    /// once every other processor running threads has stopped (each with its registers saved on its
+    /// stack, WithRegistersSaved, where the stack scanner finds them), and resumeOthers once
+    /// it's swept.
+    /// </summary>
+    public static void SetCollectionHooks(delegate*<void> stopOthers, delegate*<void> resumeOthers)
+    {
+        _stopOthers = stopOthers;
+        _resumeOthers = resumeOthers;
+    }
+
+    /// <summary>
+    /// Saves the registers calls preserve in this frame, then calls the function: anything it
+    /// does to find where its stack is (taking a local's address) is below them, so a scan from
+    /// there up sees references only they held. For a processor stopping for another's collection.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public static void WithRegistersSaved(delegate*<void> function)
+    {
+        SpillRegisters();
+        function();
+        // Something after the call, so it isn't a tail call, which would pop this frame first.
+        KeepAlive(null);
+    }
+
     /// <summary>Frees every object nothing refers to any more.</summary>
     public static void Collect()
     {
@@ -101,8 +130,12 @@ public static unsafe class GC
         if (CanCollect)
         {
             _collecting = true;
+            if (_stopOthers != null)
+                _stopOthers();
             MarkWithRegistersSaved();
             Heap.Sweep();
+            if (_resumeOthers != null)
+                _resumeOthers();
             _collecting = false;
         }
     }

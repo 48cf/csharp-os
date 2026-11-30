@@ -15,6 +15,8 @@ internal enum ProcessorRequest
     None = 0,
     /// <summary>Answer, to show it can be interrupted (a check at boot).</summary>
     Ping = 1,
+    /// <summary>Stop until the collection going on is over (CollectionPause).</summary>
+    Stop = 2,
 }
 
 /// <summary>
@@ -98,5 +100,7 @@ internal static unsafe class InterProcessorInterrupts
         var requests = (ProcessorRequest)Interlocked.Exchange(ref s_requests, 0);
         if ((requests & ProcessorRequest.Ping) != 0)
             Interlocked.Increment(ref s_pings);
+        if ((requests & ProcessorRequest.Stop) != 0)
+            CollectionPause.StopIfAsked();
     }
 }

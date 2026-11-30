@@ -429,17 +429,28 @@ internal static unsafe class Scheduler
     }
 
     /// <summary>
-    /// The collector's stack scanner: the running thread's stack from sp up, every other thread's
-    /// from where it stopped, and every processor's processor statics.
+    /// The collector's stack scanner: every processor's processor statics; each processor's
+    /// running thread's stack, from where it is (this one's from sp, each other's from where it
+    /// stopped for the collection); and every other thread's, from where it was switched away from.
     /// </summary>
     private static void ScanStacks(byte* sp)
     {
         Processor.ScanProcessorStatics();
+        var current = Processor.Current;
+        // By index: enumerating the list would allocate, which a collection can't.
+        var all = Processor.All;
+        for (int i = 0; i < all.Count; i++)
+        {
+            var processor = all[i];
+            var running = ProcessorStatics.On(processor.Block, ref s_current);
+            byte* from = processor == current ? sp : CollectionPause.StoppedAt(processor);
+            // Not stopped: it can't be interrupted, so only ever runs its idle thread, which refers to nothing.
+            if (running != null && from != null)
+                GC.ScanStack(from, (void*)running.StackTop);
+        }
         foreach (var thread in s_threads)
         {
-            if (thread == s_current)
-                GC.ScanStack(sp, (void*)thread.StackTop);
-            else if (thread.State is ThreadState.Ready or ThreadState.Blocked)
+            if (thread.State is ThreadState.Ready or ThreadState.Blocked)
                 GC.ScanStack(thread.SavedStackPointer, (void*)thread.StackTop);
         }
     }

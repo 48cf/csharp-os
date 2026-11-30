@@ -57,12 +57,25 @@ internal sealed class SpinLock(string name)
     {
         var processor = Processor.Current;
         if (processor != null && Volatile.Read(ref _held) != 0 && _holder == processor)
-            Panic.Halt($"{processor} took spin lock {Name} while it held it (again, or from an interrupt handler: take it with interrupts disabled)");
+        {
+            // No allocating: this may be the heap's lock.
+            Log.Write("csos: panic: processor ");
+            Log.WriteDecimal((ulong)processor.Id);
+            Log.Write(" took spin lock ");
+            Log.Write(Name);
+            Log.Write(" while it held it (again, or from an interrupt handler: take it with interrupts disabled)\n");
+            Panic.Stop();
+        }
         while (Interlocked.CompareExchange(ref _held, 1, 0) != 0)
         {
             // Only read while it's held, so waiting doesn't keep taking the cache line from the holder.
+            // A collection may want this processor stopped meanwhile, which it can't be
+            // interrupted for if interrupts are off (and the collector may hold this lock).
             while (Volatile.Read(ref _held) != 0)
+            {
                 Cpu.Pause();
+                CollectionPause.StopIfAsked();
+            }
         }
         _holder = processor;
     }
