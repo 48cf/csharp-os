@@ -1,4 +1,5 @@
 using System.Threading.Tasks;
+using Csos.Kernel.Drivers;
 using Csos.Kernel.Input;
 using Csos.Kernel.Storage;
 
@@ -44,6 +45,19 @@ internal static partial class Program
                 string wheel = e.Wheel != 0 ? $", wheel {e.Wheel}" : "";
                 Log.WriteLine($"csos: pointer: at {e.X},{e.Y}, buttons {(buttons == PointerButtons.None ? "up" : buttons.ToString())}{wheel}");
             }
+        }
+    }
+
+    /// <summary>Writes what's typed at the serial console back to it (a CR as a newline), forever; if there's one, driven.</summary>
+    private static async Task EchoSerialAsync()
+    {
+        var port = Ns16550Console.Port;
+        if (port == null)
+            return;
+        while (true)
+        {
+            byte value = await port.ReadAsync();
+            Log.Write(value == '\r' ? '\n' : (char)value);
         }
     }
 

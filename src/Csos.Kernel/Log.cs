@@ -19,6 +19,7 @@ internal static unsafe class Log
     private static EarlyBuffer s_early;
     private static int s_earlyLength;
     private static delegate*<char, void> s_console, s_earlyConsole;
+    private static delegate*<void> s_flush;
 
     /// <summary>Whether there's a console yet (not just an early one).</summary>
     public static bool HasConsole => s_console != null;
@@ -34,10 +35,15 @@ internal static unsafe class Log
         }
     }
 
-    /// <summary>Has the log written out by the console's function, starting with what's been written so far (and not by the early console any more).</summary>
-    public static void SetConsole(delegate*<char, void> console)
+    /// <summary>
+    /// Has the log written out by the console's function, starting with what's been written so
+    /// far (and not by the early console any more). If the console holds on to what's written
+    /// (to send it later), flush sends it all now.
+    /// </summary>
+    public static void SetConsole(delegate*<char, void> console, delegate*<void> flush = null)
     {
         s_console = console;
+        s_flush = flush;
         s_earlyConsole = null;
         fixed (EarlyBuffer* early = &s_early)
         {
@@ -45,6 +51,14 @@ internal static unsafe class Log
                 console((char)((byte*)early)[i]);
         }
         s_earlyLength = 0;
+    }
+
+    /// <summary>Has the console send what it's holding on to, before the kernel halts.</summary>
+    public static void Flush()
+    {
+        var flush = s_flush;
+        if (flush != null)
+            flush();
     }
 
     public static void Write(char c)

@@ -67,7 +67,7 @@ internal static unsafe partial class Program
         }
 
         Log.WriteLine("csos: boot ok");
-        EventLoop.Run(Task.WhenAll(EchoKeysAsync(), EchoPointerAsync()));
+        EventLoop.Run(Task.WhenAll(EchoKeysAsync(), EchoPointerAsync(), EchoSerialAsync()));
     }
 
     /// <summary>

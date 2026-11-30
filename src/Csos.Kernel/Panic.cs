@@ -13,9 +13,10 @@ internal static class Panic
         Stop();
     }
 
-    /// <summary>Halts the CPU for good.</summary>
+    /// <summary>Halts the CPU for good, once the console's sent what's been logged.</summary>
     public static void Stop()
     {
+        Log.Flush();
         while (true)
         {
             Cpu.DisableInterrupts();
