@@ -50,6 +50,13 @@ internal static unsafe class MessageSignaledInterrupts
         return new IrqPin[0];
     }
 
+    /// <summary>How many MSI-X messages the function has (its table's size); 0 if it has no MSI-X.</summary>
+    public static int MsiXCount(PciFunction function)
+    {
+        int capability = function.FindCapability(MsiXCapability);
+        return capability == 0 ? 0 : (function.Read16(capability + 2) & 0x7FF) + 1;
+    }
+
     private static IrqPin[] EnableMsiX(PciFunction function, int capability, int count)
     {
         ushort control = function.Read16(capability + 2);

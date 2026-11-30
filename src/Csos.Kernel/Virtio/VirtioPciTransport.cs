@@ -11,8 +11,8 @@ namespace Csos.Kernel.Virtio;
 /// Virtio over PCI (virtio 1.x, "modern"): vendor-specific capabilities point into the
 /// function's BARs at the common configuration (features, status, queues), where to notify a
 /// queue, the ISR status, and the device-specific configuration. Each queue gets an MSI-X vector
-/// of its own, if there are enough; otherwise the queues are polled. All little-endian, which
-/// x86 is too.
+/// of its own, if there are enough; otherwise they share the function's legacy interrupt (INTx),
+/// if it's routed; otherwise they're polled. All little-endian, which x86 is too.
 /// </summary>
 internal sealed unsafe class VirtioPciTransport : VirtioTransport
 {
@@ -34,6 +34,9 @@ internal sealed unsafe class VirtioPciTransport : VirtioTransport
     private ushort[] _notifyOffsets = new ushort[0];
     private IrqPin[] _vectors = new IrqPin[0];
     private int _interruptQueues;
+    // With the legacy interrupt: the queues it's for (an array, so the handler doesn't allocate).
+    private bool _legacy;
+    private Virtqueue[] _legacyQueues = new Virtqueue[0];
 
     /// <summary>Finds the function's virtio capabilities and maps what they point at. Throws if one it needs isn't there.</summary>
     public VirtioPciTransport(PciFunction function) : base(function)
@@ -90,7 +93,8 @@ internal sealed unsafe class VirtioPciTransport : VirtioTransport
 
     public override VirtioDeviceType DeviceType => TypeOf(_function);
 
-    public override string InterruptDescription => _interruptQueues > 0 ? "MSI-X" : "polled";
+    public override string InterruptDescription =>
+        _interruptQueues == 0 ? "polled" : _legacy ? $"INTx, {_function.LegacyInterrupt}" : "MSI-X";
 
     public override byte Status
     {
@@ -125,15 +129,45 @@ internal sealed unsafe class VirtioPciTransport : VirtioTransport
         return Read16(QueueSize);
     }
 
-    /// <summary>An MSI-X vector per queue, if there are enough (virtio doesn't use plain MSI); otherwise the queues are polled.</summary>
+    /// <summary>
+    /// An MSI-X vector per queue, if there are enough (virtio doesn't use plain MSI); otherwise
+    /// the legacy interrupt, if it's routed; otherwise the queues are polled.
+    /// </summary>
     public override void PrepareInterrupts(int count)
     {
         _notifyOffsets = new ushort[count];
-        var pins = MessageSignaledInterrupts.Enable(_function, count, out var kind);
-        if (kind == MessageSignaledKind.MsiX && pins.Length >= count)
-            _vectors = pins;
-        // Configuration changes aren't watched.
-        Write16(ConfigMsixVector, NoVector);
+        if (InterruptControllers.UsingApic && MessageSignaledInterrupts.MsiXCount(_function) >= count)
+        {
+            _vectors = MessageSignaledInterrupts.Enable(_function, count, out _);
+            // Configuration changes aren't watched.
+            Write16(ConfigMsixVector, NoVector);
+        }
+        else if (_function.LegacyInterrupt != null)
+        {
+            _legacy = true;
+            _function.Command = (ushort)(_function.Command & ~PciFunction.InterruptDisable);
+            var (pin, configuration) = _function.LegacyInterrupt.Resolve();
+            pin.Configure(configuration);
+            pin.Subscribe($"virtio:{_function.Address}", OnLegacyInterrupt);
+        }
+    }
+
+    /// <summary>
+    /// In the interrupt: the ISR status says whether it was this device's (the line may be
+    /// shared), and reading it deasserts the line. Bit 0: a queue has used buffers.
+    /// </summary>
+    private IrqResult OnLegacyInterrupt()
+    {
+        byte isr = Volatile.Read(ref *_isr);
+        if (isr == 0)
+            return IrqResult.NotMine;
+        if ((isr & 1) != 0)
+        {
+            var queues = _legacyQueues;
+            for (int i = 0; i < queues.Length; i++)
+                queues[i].Interrupted();
+        }
+        return IrqResult.Handled;
     }
 
     public override bool SetUpQueue(Virtqueue queue, ulong descriptors, ulong driverArea, ulong deviceArea)
@@ -154,6 +188,16 @@ internal sealed unsafe class VirtioPciTransport : VirtioTransport
         if (index < _notifyOffsets.Length)
             _notifyOffsets[index] = Read16(QueueNotifyOffset);
         Write16(QueueEnable, 1);
+        if (_legacy)
+        {
+            var queues = new Virtqueue[_legacyQueues.Length + 1];
+            for (int i = 0; i < _legacyQueues.Length; i++)
+                queues[i] = _legacyQueues[i];
+            queues[queues.Length - 1] = queue;
+            _legacyQueues = queues;
+            _interruptQueues++;
+            return true;
+        }
         if (interrupt)
         {
             var pin = _vectors[index];

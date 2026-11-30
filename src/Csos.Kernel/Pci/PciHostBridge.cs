@@ -106,6 +106,19 @@ internal static unsafe class PciEnumerator
                 if (companions != null && !companions.TryGetValue((uint)device << 16 | function, out companion))
                     companions.TryGetValue((uint)device << 16 | 0xFFFF, out companion);
                 pci.AcpiCompanion = companion;
+                if (pci.InterruptPin is >= 1 and <= 4)
+                {
+                    try
+                    {
+                        pci.LegacyInterrupt = PciInterruptRouting.Route(aml, parent, device, pci.InterruptPin);
+                        if (pci.LegacyInterrupt != null)
+                            pci.AddResource(pci.LegacyInterrupt);
+                    }
+                    catch (AmlException e)
+                    {
+                        Serial.WriteLine($"csos: pci: {pci.Address}'s interrupt can't be routed: {e.Message}");
+                    }
+                }
                 DeviceTree.Add(parent, pci);
                 Functions++;
                 // A bridge's secondary bus is always higher than its own bus; a misprogrammed

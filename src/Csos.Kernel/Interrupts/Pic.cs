@@ -43,16 +43,27 @@ internal static class Pic
         Port.Out8(MasterData, (byte)(Port.In8(MasterData) & ~(1 << 2)));
     }
 
-    /// <summary>An 8259 IRQ: edge-triggered and active high, always.</summary>
+    /// <summary>
+    /// An 8259 IRQ: edge-triggered and active high, or level-triggered as PCI interrupts are
+    /// (as the chipset's edge/level control registers, the ELCRs at 0x4D0 and 0x4D1, say).
+    /// </summary>
     private sealed class Pin(int irq) : IrqPin($"8259:{irq}")
     {
         private ushort DataPort => irq < 8 ? MasterData : SlaveData;
+        private ushort ElcrPort => irq < 8 ? (ushort)0x4D0 : (ushort)0x4D1;
         private byte Bit => (byte)(1 << (irq & 7));
 
         protected override void Program(TriggerMode trigger, Polarity polarity)
         {
-            if (trigger == TriggerMode.Level || polarity == Polarity.Low)
-                Panic.Halt("the 8259 PICs' IRQs are only edge-triggered, active high");
+            bool level = trigger == TriggerMode.Level;
+            // An edge-triggered line is active high; a level-triggered one's polarity is the chipset's business.
+            if (!level && polarity == Polarity.Low)
+                Panic.Halt($"8259 IRQ {irq} can't be edge-triggered and active low");
+            // The timer, the keyboard, the cascade, the RTC and the FPU's IRQs are always edge-triggered.
+            if (level && irq is 0 or 1 or 2 or 8 or 13)
+                Panic.Halt($"8259 IRQ {irq} can't be level-triggered");
+            byte elcr = Port.In8(ElcrPort);
+            Port.Out8(ElcrPort, level ? (byte)(elcr | Bit) : (byte)(elcr & ~Bit));
         }
 
         protected override void Mask() => Port.Out8(DataPort, (byte)(Port.In8(DataPort) | Bit));

@@ -91,6 +91,9 @@ internal sealed unsafe class PciFunction : Device
 
     public IReadOnlyList<PciCapability> Capabilities => _capabilities;
 
+    /// <summary>Where its interrupt pin (INTx) is routed, also among its resources; null if it has no pin, or it couldn't be routed.</summary>
+    public IrqResource LegacyInterrupt { get; internal set; }
+
     public override string Name => $"{Address.Bus:x2}:{Address.Device:x2}.{Address.Function:x}";
 
     public override string Description

@@ -16,9 +16,10 @@
 DOTNET ?= dotnet
 QEMU ?= qemu-system-x86_64
 # A PCI Express root port with a device behind it, so there's a bridge to enumerate through
-# (virtio-rng, modern only there), and a virtio disk on the root bus (transitional), whose
-# image is build/disk.img (a snapshot: writes don't change it).
-QEMUFLAGS ?= -M q35 -m 256M -device pcie-root-port,id=rp0,chassis=1 -device virtio-rng-pci,bus=rp0 \
+# (virtio-rng, modern only there, without MSI-X: its interrupt is INTx, routed through the
+# bridge), and a virtio disk on the root bus (transitional, with MSI-X), whose image is
+# build/disk.img (a snapshot: writes don't change it).
+QEMUFLAGS ?= -M q35 -m 256M -device pcie-root-port,id=rp0,chassis=1 -device virtio-rng-pci,bus=rp0,vectors=0 \
 	-drive file=build/disk.img,if=none,id=disk0,format=raw,snapshot=on -device virtio-blk-pci,drive=disk0
 export QEMUFLAGS
 KVM := $(shell [ -w /dev/kvm ] && echo -enable-kvm -cpu host)

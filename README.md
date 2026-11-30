@@ -197,8 +197,13 @@ function: QEMU's keyboard, serial port and RTC are under its ISA bridge. An ECAM
 host bridge claims (or every region, without ACPI) gets a host bridge of its own. The PS/2
 keyboard driver binds to the `PNP0303` device, and takes its ports and IRQ from it (without
 one, it tries the usual ones). `make run` and `make boot-test` give QEMU a PCI Express root port
-with a virtio device behind it, so there's a bridge to go through. Not yet: PCI interrupt
-routing (`_PRT`, and the link devices it names), and assigning resources the firmware didn't.
+with a virtio device behind it, so there's a bridge to go through. A function's interrupt pin
+(INTx) is routed by the routing table (`_PRT`) of the nearest bridge above it that has one,
+swizzled through those that don't (device d's pin p is its bridge's pin (p + d) mod 4): to a
+GSI, or to an interrupt link device (`PNP0C0F`), whose `_CRS` says where it's routed (one
+that's disabled is routed, with `_SRS`, to the first interrupt its `_PRS` offers). The 8259s'
+lines can be level-triggered for it (the ELCR). The route is among the function's resources,
+and its `LegacyInterrupt`. Not yet: assigning resources the firmware didn't.
 
 A PCI function can interrupt with messages instead of a line (`MessageSignaledInterrupts`):
 MSI-X (an entry per message in a table in one of its BARs, each with its own mask) or MSI (one
@@ -208,14 +213,15 @@ with the 8259s. Memory a device reads and writes is a `DmaBuffer`: physically co
 outside the garbage-collected heap, freed by `Dispose`.
 
 Virtio devices (`Virtio/`) are reached through a `VirtioTransport`: over PCI (virtio 1.x's
-capabilities, pointing into the function's BARs; an MSI-X vector per queue) or over
+capabilities, pointing into the function's BARs; an MSI-X vector per queue, or else the
+function's INTx, shared by the queues, with the ISR status saying whether it was the device's) or over
 memory-mapped registers (virtio-mmio version 2, devices the ACPI namespace describes as
 `LNRO0005`, with one interrupt for all their queues). `VirtioDevice` does what's the same for
 every device: resetting it, agreeing on features (VERSION_1 always: legacy devices aren't
 supported), and setting up its queues. A `Virtqueue` is a split virtqueue: `SubmitAsync` takes
 a chain of buffers (the ones the device reads, then the ones it writes) and completes, on the
 event loop, with how many bytes the device wrote, once it's put the chain in the used ring;
-without an interrupt (with the 8259s), the queue is polled every tick. A `VirtioDriver` names
+without an interrupt, the queue is polled every tick. A `VirtioDriver` names
 its device type, the features it wants and how many queues; the drivers are virtio-rng
 (`VirtioEntropySource.ReadAsync`) and virtio-blk (`VirtioBlockDevice`: reading and writing
 sectors, flushing). QEMU's machines get a virtio-blk disk, `build/disk.img` (a snapshot, so
