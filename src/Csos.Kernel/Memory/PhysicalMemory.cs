@@ -125,22 +125,28 @@ internal static unsafe class PhysicalMemory
 
     /// <summary>
     /// Physically contiguous free frames (for a device to reach by DMA), now in use: the first's
-    /// address; 0 if there's no run that long. Their contents are whatever they were.
+    /// address, a multiple of the alignment (a power of 2; a frame, at least); 0 if there's no
+    /// run that long. Their contents are whatever they were.
     /// </summary>
-    public static ulong AllocateContiguous(ulong count)
+    public static ulong AllocateContiguous(ulong count, ulong alignment = FrameSize)
     {
         if (count == 0)
             return 0;
-        ulong runStart = s_searchStart, runLength = 0;
+        ulong step = alignment > FrameSize ? alignment / FrameSize : 1;
+        ulong runStart = 0, runLength = 0;
         for (ulong frame = s_searchStart; frame < s_frameCount; frame++)
         {
+            // A run only starts where it's aligned.
+            if (runLength == 0 && frame % step != 0)
+                continue;
             if (IsUsed(frame))
             {
                 runLength = 0;
-                runStart = frame + 1;
                 continue;
             }
-            if (++runLength == count)
+            if (runLength++ == 0)
+                runStart = frame;
+            if (runLength == count)
             {
                 MarkUsed(runStart, count);
                 return runStart * FrameSize;

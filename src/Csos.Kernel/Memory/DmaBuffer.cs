@@ -11,13 +11,13 @@ internal sealed unsafe class DmaBuffer : IDisposable
 {
     private readonly ulong _frames;
 
-    /// <summary>At least length bytes. Halts if there's no physical memory for it.</summary>
-    public DmaBuffer(ulong length)
+    /// <summary>At least length bytes, at a multiple of the alignment (a power of 2; a frame, at least). Throws if there's no physical memory for it.</summary>
+    public DmaBuffer(ulong length, ulong alignment = PhysicalMemory.FrameSize)
     {
         _frames = (length + PhysicalMemory.FrameSize - 1) / PhysicalMemory.FrameSize;
         if (_frames == 0)
             _frames = 1;
-        Physical = PhysicalMemory.AllocateContiguous(_frames);
+        Physical = PhysicalMemory.AllocateContiguous(_frames, alignment);
         if (Physical == 0)
             throw new OutOfMemoryException($"no {_frames} contiguous physical frames for a DMA buffer");
         Length = _frames * PhysicalMemory.FrameSize;
