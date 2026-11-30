@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using Csos.Acpi;
 
 namespace Csos.Kernel.Devices;
 
@@ -48,8 +47,8 @@ internal abstract class Device
     /// <summary>What its driver threw, if it failed to start it.</summary>
     public Exception Failure { get; internal set; }
 
-    /// <summary>The ACPI namespace's device for a device found otherwise (a PCI function's, matched by _ADR; a host bridge's); null if there's none.</summary>
-    public AcpiNode AcpiCompanion { get; internal set; }
+    /// <summary>What the firmware describes it with, for a device its bus found (a PCI function's companion in the ACPI namespace, matched by _ADR; a host bridge's); null if there's nothing.</summary>
+    public FirmwareNode FirmwareNode { get; internal set; }
 
     /// <summary>Its names from the root down: "PCI0/00:1f.2".</summary>
     public string Path => Parent == null || Parent.Parent == null ? Name : Parent.Path + "/" + Name;
@@ -65,6 +64,16 @@ internal abstract class Device
     }
 
     public override string ToString() => Path;
+}
+
+/// <summary>
+/// A device's description in the firmware (its node in the ACPI namespace, say): what drivers
+/// and buses that know that firmware look for, beyond what the device's own bus says.
+/// </summary>
+internal abstract class FirmwareNode
+{
+    /// <summary>Where it is, for people: "ACPI \_SB_.PCI0.S18_".</summary>
+    public abstract override string ToString();
 }
 
 /// <summary>The device tree's root: the machine.</summary>

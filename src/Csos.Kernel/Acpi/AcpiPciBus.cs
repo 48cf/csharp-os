@@ -7,6 +7,17 @@ using Csos.Kernel.Pci;
 
 namespace Csos.Kernel.Acpi;
 
+/// <summary>A device's companion in the ACPI namespace: the namespace's device for it.</summary>
+internal sealed class AcpiFirmwareNode(AcpiNode node) : FirmwareNode
+{
+    public AcpiNode Node { get; } = node;
+
+    /// <summary>The device's companion in the namespace; null if it has none.</summary>
+    public static AcpiNode Of(Device device) => (device.FirmwareNode as AcpiFirmwareNode)?.Node;
+
+    public override string ToString() => $"ACPI {Node.Path}";
+}
+
 /// <summary>
 /// What the ACPI namespace says about a PCI bus, from its bridge's device there (the scope): each
 /// function's companion is the device in the scope with its _ADR, whose own devices (an ISA
@@ -25,16 +36,17 @@ internal sealed class AcpiPciBus(AmlInterpreter aml, AcpiNode scope) : PciBusFir
         var address = function.Address;
         if (!_companions.TryGetValue((uint)address.Device << 16 | address.Function, out var companion))
             _companions.TryGetValue((uint)address.Device << 16 | 0xFFFF, out companion);
-        function.AcpiCompanion = companion;
+        if (companion != null)
+            function.FirmwareNode = new AcpiFirmwareNode(companion);
     }
 
     public override PciBusFirmware Behind(PciFunction bridge) =>
-        bridge.AcpiCompanion != null ? new AcpiPciBus(aml, bridge.AcpiCompanion) : null;
+        AcpiFirmwareNode.Of(bridge) is { } companion ? new AcpiPciBus(aml, companion) : null;
 
     public override void Added(PciFunction function)
     {
-        if (function.AcpiCompanion != null)
-            AcpiEnumerator.AddChildren(function.AcpiCompanion, function, underPci: true);
+        if (AcpiFirmwareNode.Of(function) is { } companion)
+            AcpiEnumerator.AddChildren(companion, function, underPci: true);
     }
 
     public override bool TryRoute(PciAddress address, int pin, out IrqResource interrupt)

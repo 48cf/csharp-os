@@ -74,8 +74,8 @@ internal static class DeviceTree
             _ => $" [{device.Driver}]",
         };
         string description = device.Description.Length > 0 ? " " + device.Description : "";
-        if (device.AcpiCompanion != null)
-            description += $", ACPI {device.AcpiCompanion.Path}";
+        if (device.FirmwareNode != null)
+            description += $", {device.FirmwareNode}";
         Serial.WriteLine($"csos: {indent}{device.Name}{description}{driver}");
         foreach (var resource in device.Resources)
             Serial.WriteLine($"csos: {indent}    {resource}");

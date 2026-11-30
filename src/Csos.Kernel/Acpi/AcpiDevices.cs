@@ -167,7 +167,7 @@ internal static class AcpiEnumerator
             resources = new List<AcpiResource>();
         }
         var region = Mcfg.RegionFor((ushort)segment, (byte)bus);
-        var host = new PciHostBridge(region, (ushort)segment, (byte)bus) { FirmwareName = ShortName(node), AcpiCompanion = node };
+        var host = new PciHostBridge(region, (ushort)segment, (byte)bus) { FirmwareName = ShortName(node), FirmwareNode = new AcpiFirmwareNode(node) };
         AddResources(host, resources);
         DeviceTree.Add(parent, host);
         Devices++;
