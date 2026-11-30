@@ -25,9 +25,11 @@ DOTNET ?= dotnet
 # enumerate through (virtio-rng, modern only there, without MSI-X: its interrupt is INTx, routed
 # through the bridge), and a virtio disk on the root bus (transitional, with MSI-X), whose image
 # is build/disk.img (a snapshot: writes don't change it); and an xHCI controller, with a USB
-# keyboard, a mouse, and a USB stick whose image is build/usb.img (a snapshot too).
+# keyboard, a mouse, and a USB stick whose image is build/usb.img (a snapshot too); and a virtio
+# network adapter on QEMU's user-mode network (10.0.2.0/24, its DHCP server and gateway at 10.0.2.2).
 DEVICES := -device pcie-root-port,id=rp0,chassis=1 -device virtio-rng-pci,bus=rp0,vectors=0 \
 	-drive file=build/disk.img,if=none,id=disk0,format=raw,snapshot=on -device virtio-blk-pci,drive=disk0 \
+	-netdev user,id=net0 -device virtio-net-pci,netdev=net0 \
 	-device qemu-xhci,id=xhci -device usb-kbd,bus=xhci.0 -device usb-mouse,bus=xhci.0 \
 	-drive file=build/usb.img,if=none,id=usbdisk,format=raw,snapshot=on -device usb-storage,bus=xhci.0,drive=usbdisk
 
@@ -167,12 +169,13 @@ run: iso $(FIRMWARE)
 	$(QEMU) $(QEMUFLAGS) $(KVM) $(call boot-media,$(ISO)) -serial stdio
 
 # QEMU's microvm: no PCI, virtio devices on memory-mapped registers (version 2, not legacy),
-# booted by its SeaBIOS from the image as a read-only virtio disk; with the test disk too.
+# booted by its SeaBIOS from the image as a read-only virtio disk; with the test disk too, and a
+# virtio network adapter.
 MICROVM_BIOS ?= $(firstword $(wildcard /usr/share/qemu/bios-microvm.bin /usr/share/seabios/bios-microvm.bin))
 MICROVMFLAGS := -M microvm,acpi=on,pit=on,pic=on,rtc=on -m 256M -bios $(MICROVM_BIOS) -global virtio-mmio.force-legacy=false \
 	-drive file=$(ISO),if=none,id=boot,format=raw,readonly=on -device virtio-blk-device,drive=boot,bootindex=0 \
 	-drive file=build/disk.img,if=none,id=disk0,format=raw,snapshot=on -device virtio-blk-device,drive=disk0 \
-	-device virtio-rng-device
+	-device virtio-rng-device -netdev user,id=net0 -device virtio-net-device,netdev=net0
 
 # On x86-64, boots it three times: as it is; with noapic on the command line (the 8259 PICs,
 # the PIT as the clock, and virtio polled); and on microvm (virtio over MMIO). On arm and RISC-V,

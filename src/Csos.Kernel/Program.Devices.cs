@@ -34,6 +34,7 @@ internal static partial class Program
         DeviceTree.Register(new VirtioEntropyDriver());
         DeviceTree.Register(new VirtioBlockDriver());
         DeviceTree.Register(new VirtioInputDriver());
+        DeviceTree.Register(new VirtioNetworkDriver());
         DeviceTree.Register(new XhciDriver());
         DeviceTree.Register(new UsbHidDriver());
         DeviceTree.Register(new UsbMassStorageDriver());
