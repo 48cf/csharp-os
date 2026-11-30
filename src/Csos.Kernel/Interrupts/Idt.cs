@@ -18,6 +18,16 @@ internal struct InterruptFrame
     public ulong Rip, Cs, Rflags, Rsp, Ss;
 }
 
+/// <summary>From Idt.DisableInterrupts: disposing it enables interrupts again if they were before.</summary>
+internal readonly ref struct InterruptsDisabled
+{
+    private readonly nuint _flags;
+
+    internal InterruptsDisabled(nuint flags) => _flags = flags;
+
+    public void Dispose() => Idt.Restore(_flags);
+}
+
 /// <summary>Handles an interrupt. It mustn't allocate: it may have interrupted an allocation.</summary>
 internal unsafe delegate void InterruptHandler(InterruptFrame* frame);
 
@@ -77,10 +87,16 @@ internal static unsafe class Idt
     /// <summary>Has the vector's interrupts call the handler (null: none).</summary>
     public static void Register(int vector, InterruptHandler handler)
     {
-        nuint flags = Disable();
-        s_handlers[vector] = handler;
-        Restore(flags);
+        using (DisableInterrupts())
+            s_handlers[vector] = handler;
     }
+
+    /// <summary>
+    /// Disables interrupts until the guard is disposed, then enables them again if they were
+    /// before: <c>using (Idt.DisableInterrupts()) { ... }</c>. A ref struct, so it can't be held
+    /// across an await.
+    /// </summary>
+    public static InterruptsDisabled DisableInterrupts() => new(Disable());
 
     /// <summary>Disables interrupts; returns whether they were enabled, for Restore.</summary>
     public static nuint Disable()
@@ -103,7 +119,7 @@ internal static unsafe class Idt
     private static void Dispatch(InterruptFrame* frame)
     {
         s_depth++;
-        Heap.ForbidAllocation();
+        using var noAllocation = Heap.ForbidAllocation();
         int vector = (int)frame->Vector;
         var handler = s_handlers[vector];
         if (IrqVectors.PinFor(vector) is { } pin)
@@ -130,7 +146,6 @@ internal static unsafe class Idt
         {
             Fault(frame);
         }
-        Heap.AllowAllocation();
         s_depth--;
     }
 

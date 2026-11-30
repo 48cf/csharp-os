@@ -89,12 +89,21 @@ public static unsafe class Heap
     private static int _allocationForbidden;
 
     /// <summary>
-    /// Until the matching AllowAllocation, allocating fails fast: for interrupt handlers, which
-    /// may interrupt an allocation (and the heap isn't reentrant).
+    /// Until the guard is disposed, allocating fails fast: for interrupt handlers, which may
+    /// interrupt an allocation (and the heap isn't reentrant).
+    /// <c>using (Heap.ForbidAllocation()) { ... }</c>.
     /// </summary>
-    public static void ForbidAllocation() => _allocationForbidden++;
+    public static AllocationForbidden ForbidAllocation()
+    {
+        _allocationForbidden++;
+        return default;
+    }
 
-    public static void AllowAllocation() => _allocationForbidden--;
+    /// <summary>From Heap.ForbidAllocation: disposing it allows allocating again.</summary>
+    public readonly ref struct AllocationForbidden
+    {
+        public void Dispose() => _allocationForbidden--;
+    }
 
     /// <summary>How many bytes of address space the heap has.</summary>
     public static nuint Size => (nuint)(_end - _start);

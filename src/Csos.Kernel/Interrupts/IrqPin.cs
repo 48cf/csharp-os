@@ -131,7 +131,7 @@ internal abstract class IrqPin(string name)
     /// </summary>
     public void Configure(IrqConfiguration configuration)
     {
-        nuint flags = Idt.Disable();
+        using var _ = Idt.DisableInterrupts();
         if (!IsConfigured)
         {
             Serial.WriteLine($"csos: irq: configuring {Name}: {configuration}");
@@ -143,7 +143,6 @@ internal abstract class IrqPin(string name)
         {
             Panic.Halt($"IRQ pin {Name} is configured {_configuration}, and now {configuration}");
         }
-        Idt.Restore(flags);
     }
 
     /// <summary>
@@ -153,31 +152,30 @@ internal abstract class IrqPin(string name)
     public IrqSubscription Subscribe(string name, Func<IrqResult> handler)
     {
         var subscription = new IrqSubscription(this, name, handler);
-        nuint flags = Idt.Disable();
-        _subscriptions.Add(subscription);
-        // Someone new may handle what nobody did.
-        _unhandledRun = 0;
-        Change(clear: MaskReasons.NoSubscribers | MaskReasons.Runaway);
-        Idt.Restore(flags);
+        using (Idt.DisableInterrupts())
+        {
+            _subscriptions.Add(subscription);
+            // Someone new may handle what nobody did.
+            _unhandledRun = 0;
+            Change(clear: MaskReasons.NoSubscribers | MaskReasons.Runaway);
+        }
         return subscription;
     }
 
     internal void Unsubscribe(IrqSubscription subscription)
     {
-        nuint flags = Idt.Disable();
+        using var _ = Idt.DisableInterrupts();
         _subscriptions.Remove(subscription);
         subscription.Pin = null;
         if (_subscriptions.Count == 0)
             Change(set: MaskReasons.NoSubscribers);
-        Idt.Restore(flags);
     }
 
     internal void Kick()
     {
-        nuint flags = Idt.Disable();
+        using var _ = Idt.DisableInterrupts();
         _unhandledRun = 0;
         Change(clear: MaskReasons.Runaway);
-        Idt.Restore(flags);
     }
 
     // ---- Interrupts coming in (in the interrupt: no allocating) ----

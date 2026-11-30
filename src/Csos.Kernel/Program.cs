@@ -85,9 +85,8 @@ internal static unsafe partial class Program
 
         public void RaiseNow()
         {
-            nuint flags = Idt.Disable();
-            Raise();
-            Idt.Restore(flags);
+            using (Idt.DisableInterrupts())
+                Raise();
         }
     }
 

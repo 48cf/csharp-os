@@ -55,9 +55,8 @@ internal static class EventLoop
 
     internal static void Add(InterruptSignal signal)
     {
-        nuint flags = Idt.Disable();
-        s_signals.Add(signal);
-        Idt.Restore(flags);
+        using (Idt.DisableInterrupts())
+            s_signals.Add(signal);
     }
 
     private static void RunUntilCompleted(Task task)
