@@ -53,6 +53,26 @@ internal sealed unsafe class DmaBuffer : IDisposable
             Pointer[offset + (ulong)i] = bytes[i];
     }
 
+    /// <summary>Copies count bytes out of it, into the array from the index.</summary>
+    public void CopyTo(ulong offset, byte[] destination, int index, int count)
+    {
+        CheckRange(offset, (ulong)count);
+        if (index < 0 || count < 0 || count > destination.Length - index)
+            throw new ArgumentOutOfRangeException(nameof(index));
+        for (int i = 0; i < count; i++)
+            destination[index + i] = Pointer[offset + (ulong)i];
+    }
+
+    /// <summary>Copies count bytes into it, from the array from the index.</summary>
+    public void CopyFrom(ulong offset, byte[] source, int index, int count)
+    {
+        CheckRange(offset, (ulong)count);
+        if (index < 0 || count < 0 || count > source.Length - index)
+            throw new ArgumentOutOfRangeException(nameof(index));
+        for (int i = 0; i < count; i++)
+            Pointer[offset + (ulong)i] = source[index + i];
+    }
+
     public byte ReadByte(ulong offset)
     {
         CheckRange(offset, 1);

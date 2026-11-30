@@ -36,8 +36,9 @@ KVM := $(shell [ -w /dev/kvm ] && echo -enable-kvm -cpu host)
 CLANGFLAGS := -mcmodel=kernel
 LDEMULATION := elf_x86_64
 EFI_LOADER := BOOTX64.EFI
-# $(call boot-media,image): QEMU's flags to boot from the image (as tools/boot-test.sh does).
-boot-media = -cdrom $(1)
+# $(call boot-media,image): QEMU's flags to boot from the image, first (as tools/boot-test.sh does):
+# the BIOS would boot a disk first, and the test disk has an MBR.
+boot-media = -cdrom $(1) -boot d
 else ifeq ($(ARCH),aarch64)
 QEMU ?= qemu-system-aarch64
 # QEMU's arm virt machine, booted by UEFI (EDK2, in its flash), which passes Limine QEMU's device
@@ -137,11 +138,15 @@ endef
 iso: kernel $(LIMINE)/limine build/disk.img
 	$(call make-iso,$(ISO),)
 
-# The test disk: 1 MiB, starting with a line that says what it is.
+# The test disk: 1 MiB, starting with a line that says what it is, in its MBR's boot code; and
+# two partitions: a Linux one at sector 64 (960 sectors), and a FAT32 one at 1024 (1024 sectors).
 build/disk.img:
 	mkdir -p build
 	printf 'csos test disk\n' > $@
 	truncate -s 1M $@
+	printf '\0\0\0\0\203\0\0\0\100\0\0\0\300\003\0\0\0\0\0\0\014\0\0\0\0\004\0\0\0\004\0\0' \
+		| dd of=$@ bs=1 seek=446 conv=notrunc status=none
+	printf '\125\252' | dd of=$@ bs=1 seek=510 conv=notrunc status=none
 
 run: iso $(FIRMWARE)
 	$(QEMU) $(QEMUFLAGS) $(KVM) $(call boot-media,$(ISO)) -serial stdio

@@ -51,6 +51,7 @@ internal static unsafe partial class Program
             Acpi.Acpi.Dump();
         StartDevices();
         RunFaultTests();
+        EventLoop.Run(ShowDisksAsync());
 
         var framebuffers = Limine.Framebuffers;
         if (framebuffers != null && framebuffers->FramebufferCount > 0)

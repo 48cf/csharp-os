@@ -22,7 +22,7 @@ case "$qemu" in
 *)
     accel=""
     [ -w /dev/kvm ] && accel="-enable-kvm -cpu host"
-    boot="-cdrom $iso"
+    boot="-cdrom $iso -boot d"
     ;;
 esac
 
