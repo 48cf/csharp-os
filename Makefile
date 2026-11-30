@@ -180,7 +180,7 @@ endif
 # on purpose, and must stop with a backtrace.
 # (arm boots under TCG, so it's given longer.)
 BOOT_TIMEOUT := $(if $(filter x86_64,$(ARCH)),30,120)
-fault-test: kernel $(LIMINE)/limine $(FIRMWARE)
+fault-test: kernel $(LIMINE)/limine build/disk.img $(FIRMWARE)
 	$(call make-iso,$(OUT)/csos-page-fault.iso,test=page-fault)
 	tools/boot-test.sh $(OUT)/csos-page-fault.iso "csos: backtrace:" $(BOOT_TIMEOUT)
 	$(call make-iso,$(OUT)/csos-stack-overflow.iso,test=stack-overflow)
