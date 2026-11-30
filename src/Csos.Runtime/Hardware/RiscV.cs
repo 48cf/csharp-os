@@ -21,6 +21,9 @@ public static class Supervisor
     /// <summary>Orders page table stores before the table walks after it (sfence.vma, which also drops cached entries).</summary>
     [InlineAssembly(RiscV64, "sfence.vma", "~{memory}")] public static extern void TableWriteBarrier();
 
+    /// <summary>Sets bits of sstatus: FS (bits 13 and 14) says whether the FP registers may be used, SIE whether interrupts are enabled.</summary>
+    [InlineAssembly(RiscV64, "csrs sstatus, $0", "r,~{memory}")] public static extern void SetStatus(ulong bits);
+
     /// <summary>stvec: where traps go (direct mode: the address, 4-byte aligned).</summary>
     [InlineAssembly(RiscV64, "csrw stvec, $0", "r,~{memory}")] public static extern void WriteTrapVector(ulong address);
 

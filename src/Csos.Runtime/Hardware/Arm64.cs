@@ -33,6 +33,10 @@ public static class SystemRegisters
     /// <summary>Waits for page table stores to be done, so the table walker sees them (dsb ishst), then synchronizes the instruction stream (isb).</summary>
     [InlineAssembly(AArch64, "dsb ishst\n\tisb", "~{memory}")] public static extern void TableWriteBarrier();
 
+    /// <summary>CPACR_EL1: which of FP/SIMD (FPEN, bits 20 and 21) and SVE EL1 may use without trapping.</summary>
+    [InlineAssembly(AArch64, "mrs $0, cpacr_el1", "=r,~{memory}")] public static extern ulong ReadCpacr();
+    [InlineAssembly(AArch64, "msr cpacr_el1, $0\n\tisb", "r,~{memory}")] public static extern void WriteCpacr(ulong value);
+
     /// <summary>VBAR_EL1: the exception vector table (2 KiB aligned).</summary>
     [InlineAssembly(AArch64, "msr vbar_el1, $0\n\tisb", "r,~{memory}")] public static extern void WriteVbar(ulong address);
 
