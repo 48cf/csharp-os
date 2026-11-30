@@ -30,6 +30,7 @@ internal static partial class Program
             DeviceTree.Register(new Ps2KeyboardDriver());
             DeviceTree.Register(new Ps2MouseDriver());
         }
+        DeviceTree.Register(new Ns16550Driver());
         DeviceTree.Register(new VirtioEntropyDriver());
         DeviceTree.Register(new VirtioBlockDriver());
         DeviceTree.Register(new VirtioInputDriver());

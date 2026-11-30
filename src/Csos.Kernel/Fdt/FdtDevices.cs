@@ -235,10 +235,9 @@ internal static unsafe class FdtDevices
         var registers = console.Registers;
         if (registers.Length == 0 || !(pl011 || ns16550))
             return;
-        void* mapped = KernelAddressSpace.MapPhysical(registers[0].Address, registers[0].Size, CacheMode.Uncached);
         if (pl011)
-            Pl011.Start(mapped);
+            Pl011.Start(KernelAddressSpace.MapPhysical(registers[0].Address, registers[0].Size, CacheMode.Uncached));
         else
-            Uart16550.StartMemoryMapped(mapped, (int)(console.Property("reg-shift")?.AsU32() ?? 0), (int)(console.Property("reg-io-width")?.AsU32() ?? 1));
+            Ns16550Console.Start(new Ns16550Uart(Ns16550Driver.MapRegisters(registers[0].Address, console)));
     }
 }
