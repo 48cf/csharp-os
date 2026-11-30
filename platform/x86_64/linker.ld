@@ -2,7 +2,7 @@
    the kernel code model (-mcmodel=kernel) puts code. Each kind of section gets its own
    page-aligned segment, so the bootloader maps them with the right permissions, and so does
    the kernel when it makes its own page tables: the __*_start and __*_end symbols tell it where
-   they are (platform/x86_64/entry.S passes them to Main). */
+   they are (Csos.Kernel.Program.Start passes them to Main). */
 
 OUTPUT_FORMAT(elf64-x86-64)
 ENTRY(_start)
@@ -60,6 +60,13 @@ SECTIONS
     .bss : {
         *(.bss .bss.*)
         *(COMMON)
+
+        /* The stack Main runs on: the kernel leaves its lowest page unmapped, as a guard, so
+           overflowing it faults there rather than overwriting what's below it. */
+        . = ALIGN(4096);
+        __boot_stack_bottom = .;
+        . += 256K;
+        __boot_stack_top = .;
     } :data
 
     . = ALIGN(CONSTANT(MAXPAGESIZE));

@@ -20,7 +20,7 @@ namespace Csos.Kernel;
 
 internal static unsafe partial class Program
 {
-    /// <summary>The kernel's entry point, called by platform/*/entry.S on the kernel's own stack, with floating point on.</summary>
+    /// <summary>The kernel's entry point, which Start jumps to on the kernel's own stack, with floating point on.</summary>
     [UnmanagedCallersOnly]
     private static void Main(KernelImage* image)
     {

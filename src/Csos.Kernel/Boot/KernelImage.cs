@@ -4,7 +4,7 @@ namespace Csos.Kernel.Boot;
 
 /// <summary>
 /// Where the kernel's sections and boot stack are, in its virtual address space: what
-/// platform/x86_64/entry.S passes Main, from the symbols in the linker script. Each range is
+/// Program.Start passes Main, from the symbols in the linker script. Each range is
 /// page-aligned, and they come in this order, one after another.
 /// </summary>
 [StructLayout(LayoutKind.Sequential)]

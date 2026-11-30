@@ -193,7 +193,7 @@ public static unsafe class Unwinder
                     caller[i] = registers[source];
                     break;
                 case RuleKind.Undefined:
-                    // No return address: the stack ends here (entry.S says so for _start).
+                    // No return address: the stack ends here.
                     if (i == frame->ReturnAddressRegister)
                         return false;
                     caller[i] = 0;

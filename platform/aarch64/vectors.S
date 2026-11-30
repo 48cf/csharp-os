@@ -3,9 +3,9 @@
 // (Csos.Kernel.Interrupts.ExceptionVectors.Dispatch) with it, and returns to it (with whatever
 // Dispatch changed in it: ELR, to step over a brk, say).
 //
-// The kernel runs on SP_EL0 (entry.S), so taking an exception switches to SP_EL1. A synchronous
-// exception or an SError stays there: on a stack of its own, which is good even when the kernel's
-// stack isn't (it overflowed into its guard page). An IRQ or FIQ goes back to SP_EL0, and its
+// The kernel runs on SP_EL0 (Csos.Kernel.Program.Start), so taking an exception switches to
+// SP_EL1. A synchronous exception or an SError stays there: on a stack of its own, which is good
+// even when the kernel's stack isn't (it overflowed into its guard page). An IRQ or FIQ goes back to SP_EL0, and its
 // frame goes on the interrupted thread's own stack, as on x86-64: its handler may switch threads
 // at the end (preempting this one), and the frame stays on the thread's stack until it's resumed.
 // The table's "current EL with SP0" entries are the usual ones; its "current EL with SPx" entries
