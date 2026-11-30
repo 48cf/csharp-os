@@ -36,6 +36,9 @@ public unsafe struct TypeInfo
     /// </summary>
     public InterfaceEntry* Interfaces;
 
+    /// <summary>Where the type's objects hold references, for the garbage collector; null if they hold none.</summary>
+    public GCInfo* GCInfo;
+
     // The vtable follows: VTableLength function pointers, one per virtual method slot. A slot
     // whose method is never called virtually is null.
 
@@ -67,4 +70,26 @@ public unsafe struct InterfaceEntry
 {
     public TypeInfo* Interface;
     public void** Methods;
+}
+
+/// <summary>
+/// Where a type's objects hold references to other objects: ReferenceCount offsets in the
+/// object (from its start, the header's), then ElementReferenceCount offsets in each of an
+/// array's elements (from the element's start). Each offset is a uint, following this struct.
+/// </summary>
+[StructLayout(LayoutKind.Sequential)]
+public unsafe struct GCInfo
+{
+    public uint ReferenceCount;
+    public uint ElementReferenceCount;
+
+    /// <summary>The offsets: ReferenceCount in the object, then ElementReferenceCount in each element.</summary>
+    public uint* Offsets
+    {
+        get
+        {
+            fixed (GCInfo* self = &this)
+                return (uint*)(self + 1);
+        }
+    }
 }

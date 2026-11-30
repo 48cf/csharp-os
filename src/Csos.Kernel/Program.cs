@@ -24,7 +24,9 @@ internal static unsafe class Program
         PhysicalMemory.Initialize();
         KernelAddressSpace.Initialize(image);
         KernelHeap.Initialize();
+        GC.SetStackTop((void*)image->StackTop);
         CheckHeap();
+        CheckGarbageCollection();
         CheckExceptions();
 
         var framebuffers = Limine.Framebuffers;
@@ -77,6 +79,38 @@ internal static unsafe class Program
         Serial.WriteLine(" KiB committed");
         if (total != 63 * 64 / 2)
             Panic.Halt("heap: wrong values in big arrays");
+    }
+
+    /// <summary>Allocates several times the heap's size while keeping a list alive, to check that the collector frees garbage and nothing else.</summary>
+    private static void CheckGarbageCollection()
+    {
+        Node<int> list = null;
+        for (int i = 1; i <= 1000; i++)
+            list = new Node<int>(i, list);
+
+        // 1 GiB, in 64 KiB arrays, each dropped at once; and small objects held for a while by a delegate.
+        long total = 0;
+        for (int i = 0; i < 16 * 1024; i++)
+        {
+            var block = new byte[64 * 1024];
+            block[i % block.Length] = 1;
+            var node = new Node<int>(i, null);
+            Func<int> value = () => node.Value;
+            total += block[i % block.Length] + value() - i;
+        }
+
+        long sum = 0;
+        for (var node = list; node != null; node = node.Next)
+            sum += node.Value;
+        Serial.Write("csos: gc: ");
+        Serial.WriteDecimal(GC.CollectionCount);
+        Serial.Write(" collections, ");
+        Serial.WriteDecimal(Heap.Used / 1024);
+        Serial.Write(" KiB used, ");
+        Serial.WriteDecimal(Heap.Committed / (1024 * 1024));
+        Serial.WriteLine(" MiB committed");
+        if (sum != 500500 || total != 16 * 1024)
+            Panic.Halt("gc: a live object was freed, or memory was reused while in use");
     }
 
     private sealed class Node<T>(T value, Node<T> next)

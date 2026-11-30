@@ -23,7 +23,7 @@ internal sealed partial class CodeGenerator
     private readonly Dictionary<MethodDesc, Function> _unboxingStubs = [];
 
     /// <summary>Where a TypeInfo's vtable starts (Csos.Runtime.TypeInfo's size).</summary>
-    public const int TypeInfoVTableOffset = 40;
+    public const int TypeInfoVTableOffset = 48;
 
     /// <summary>Csos.Runtime.Arrays' idea of where an array's length is.</summary>
     private const int RuntimeArrayLengthOffset = 8;
@@ -61,6 +61,7 @@ internal sealed partial class CodeGenerator
             new MethodCompiler(generator, reached.Method, generator._functions[reached.Method]).Compile();
         foreach (var reached in reachability.Methods.Where(r => IsDelegateInvoke(r.Method)))
             generator.CompileDelegateInvoke(reached.Method, generator._functions[reached.Method]);
+        generator.DefineStaticRoots();
         return generator.Module;
     }
 
@@ -182,7 +183,7 @@ internal sealed partial class CodeGenerator
         var slots = vtableClass == null ? [] : VirtualMethods.Slots(vtableClass);
         var vtableType = new ArrayType(LLVMType.Ptr, slots.Count);
         var structType = new StructType([
-            LLVMType.Ptr, LLVMType.I32, LLVMType.I16, LLVMType.I16, LLVMType.I32, LLVMType.I32, LLVMType.Ptr, LLVMType.Ptr, vtableType]);
+            LLVMType.Ptr, LLVMType.I32, LLVMType.I16, LLVMType.I16, LLVMType.I32, LLVMType.I32, LLVMType.Ptr, LLVMType.Ptr, LLVMType.Ptr, vtableType]);
         info = Module.AddGlobalVariable($"{type}.<TypeInfo>", structType);
         info.Linkage = Linkage.Internal;
         info.IsConstant = true;
@@ -202,6 +203,7 @@ internal sealed partial class CodeGenerator
             ConstantInt.Get(LLVMType.I32, interfaces.Count),
             elementType,
             InterfaceMap(type, vtableClass, interfaces),
+            GCInfo(type),
             new ConstantArray(LLVMType.Ptr, [.. vtable]),
         ]);
         return info;
@@ -235,6 +237,85 @@ internal sealed partial class CodeGenerator
         map.Alignment = Types.PointerSize;
         map.Initializer = new ConstantArray(entryType, [.. entries]);
         return map;
+    }
+
+    /// <summary>
+    /// Where the type's objects hold references, for the garbage collector (a
+    /// Csos.Runtime.GCInfo): the offsets in an object, then the offsets in each element of an
+    /// array. Null if they hold none.
+    /// </summary>
+    private Constant GCInfo(TypeDesc type)
+    {
+        var offsets = new List<int>();
+        var elementOffsets = new List<int>();
+        switch (type)
+        {
+            case MetadataType { IsInterface: true }:
+                break;
+            case MetadataType { IsValueType: true } valueType:
+                Types.AddReferenceOffsets(valueType, Types.ObjectHeaderSize, offsets);
+                break;
+            case MetadataType classType:
+                foreach (var (field, layout) in Types.GetLayout(classType).Fields.OrderBy(f => f.Value.Offset))
+                    Types.AddReferenceOffsets(field.FieldType, layout.Offset, offsets);
+                break;
+            case TSArrayType array:
+                Types.AddReferenceOffsets(array.ElementType, 0, elementOffsets);
+                break;
+        }
+        if (offsets.Count == 0 && elementOffsets.Count == 0)
+            return new ConstantNull(LLVMType.Ptr);
+
+        var all = offsets.Concat(elementOffsets).Select(o => (Constant)ConstantInt.Get(LLVMType.I32, o)).ToList();
+        var arrayType = new ArrayType(LLVMType.I32, all.Count);
+        var structType = new StructType([LLVMType.I32, LLVMType.I32, arrayType]);
+        var info = Module.AddGlobalVariable($"{type}.<GCInfo>", structType);
+        info.Linkage = Linkage.Internal;
+        info.IsConstant = true;
+        info.Alignment = 4;
+        info.Initializer = new ConstantStruct(structType, [
+            ConstantInt.Get(LLVMType.I32, offsets.Count), ConstantInt.Get(LLVMType.I32, elementOffsets.Count), new ConstantArray(LLVMType.I32, [.. all])]);
+        return info;
+    }
+
+    /// <summary>
+    /// A function returning the static roots: a null-terminated array of the addresses of every
+    /// static field (or part of a struct one) that holds an object reference, for the garbage
+    /// collector. Its body is written once everything else is compiled, when all the static
+    /// fields in use are known.
+    /// </summary>
+    public Function GetStaticRootsFunction()
+    {
+        if (_staticRoots != null)
+            return _staticRoots;
+        _staticRoots = Module.AddFunction("<gc static roots>", new FunctionType(LLVMType.Ptr, []));
+        _staticRoots.Linkage = Linkage.Internal;
+        AddFunctionAttributes(_staticRoots);
+        return _staticRoots;
+    }
+
+    private Function? _staticRoots;
+
+    private void DefineStaticRoots()
+    {
+        if (_staticRoots == null)
+            return;
+        var roots = new List<Constant>();
+        foreach (var (field, global) in _staticFields)
+        {
+            var offsets = new List<int>();
+            Types.AddReferenceOffsets(field.FieldType, 0, offsets);
+            roots.AddRange(offsets.Select(o => o == 0 ? (Constant)global : new ConstantByteOffset(global, ConstantInt.Get(Types.NativeInt, o))));
+        }
+        roots.Add(new ConstantNull(LLVMType.Ptr));
+        var table = Module.AddGlobalVariable("<gc static roots table>", new ArrayType(LLVMType.Ptr, roots.Count));
+        table.Linkage = Linkage.Internal;
+        table.IsConstant = true;
+        table.Alignment = Types.PointerSize;
+        table.Initializer = new ConstantArray(LLVMType.Ptr, [.. roots]);
+        var builder = new IRBuilder();
+        builder.PositionAtEnd(_staticRoots.AppendBlock());
+        builder.Ret(table);
     }
 
     /// <summary>

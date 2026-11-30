@@ -71,6 +71,13 @@ internal sealed class ConstantIntToPtr(ConstantInt value, PointerType type) : Co
     public ConstantInt Value { get; } = value;
 }
 
+/// <summary>getelementptr (i8, ptr base, iN offset): a constant address offset bytes past another, such as a field of a global.</summary>
+internal sealed class ConstantByteOffset(Constant pointer, ConstantInt offset) : Constant(LLVMType.Ptr)
+{
+    public Constant Pointer { get; } = pointer;
+    public ConstantInt Offset { get; } = offset;
+}
+
 /// <summary>zeroinitializer: all zero bits, of any type.</summary>
 internal sealed class ConstantZero(LLVMType type) : Constant(type);
 

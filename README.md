@@ -22,8 +22,9 @@ An operating system written in C#, compiled ahead of time to native code through
 - `src/`: everything that runs on csos. It's compiled to IL against `Csos.CoreLib` instead of the
   .NET framework (`src/Directory.Build.props`):
   - `Csos.CoreLib`: the core library (`System.Object`, primitive types, `String`, `Array`, attributes)
-  - `Csos.Runtime`: what compiled code calls into: allocation, type checks, throwing exceptions
-    and the personality routine that dispatches them, `memcpy` and friends; and `Csos.Hardware`,
+  - `Csos.Runtime`: what compiled code calls into: the garbage-collected heap (`Heap`, `GC`),
+    allocation, type checks, throwing exceptions and the personality routine that dispatches
+    them, `memcpy` and friends; and `Csos.Hardware`,
     the CPU's instructions as intrinsics (port I/O, `hlt`, control registers)
   - `Csos.Unwinder`: the `_Unwind_*` functions exceptions are thrown with, for the kernel: it walks
     the stack with the unwind tables (`.eh_frame`) LLVM writes for every function
@@ -79,8 +80,21 @@ generates. Not yet: `BeginInvoke` and `EndInvoke`, and variance in casts (a `Fun
 but not to `is` and casts).
 
 Every object starts with a pointer to its type's `TypeInfo` (`src/Csos.Runtime/TypeInfo.cs`):
-base type, size, interface map and vtable. Allocation, type checks and interface dispatch are C#
-in `Csos.Runtime.Objects` and `Csos.Runtime.Arrays`, which csosc calls by name.
+base type, size, interface map, where its objects hold references (`GCInfo`) and vtable.
+Allocation, type checks and interface dispatch are C# in `Csos.Runtime.Objects` and
+`Csos.Runtime.Arrays`, which csosc calls by name.
+
+Objects live in a garbage-collected heap (`Csos.Runtime.Heap`): reserved address space that its
+owner backs with memory as it grows (in the kernel, `KernelHeap` maps frames into it), cut into
+16 KiB spans. A span holds small objects of one size class (16 bytes to 4 KiB), or is part of a
+large object. The collector (`Csos.Runtime.GC`) is mark-sweep and never moves objects. It marks
+from the static fields that hold references, which csosc lists in a table, and from the stack,
+which it scans conservatively, after saving the registers on it: any word that points into an
+object keeps that object alive. From those roots it follows references precisely, with each
+type's `GCInfo`. It collects when allocating, once the heap has grown by as much as was alive
+after the last collection (or 4 MiB, at least), and when the heap is full. Not yet: finalizers,
+weak references, and more than one thread. An object only a pointer (rather than a reference)
+points to isn't kept alive.
 
 Native code (boot code, interrupt stubs, C) enters the program through `[UnmanagedCallersOnly]`
 methods. Each is exported under its `EntryPoint`, or, without one, under `Namespace.Type.Method`

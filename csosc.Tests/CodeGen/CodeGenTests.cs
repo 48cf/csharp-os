@@ -8,7 +8,7 @@ namespace Csosc.Tests.CodeGen;
 
 /// <summary>
 /// Compiles C# programs end to end and runs them with lli. Each program gets Csos.Runtime and a
-/// 64 KiB heap, and exports its entry as main; the test checks its return value (lli's exit
+/// 1 MiB heap, and exports its entry as main; the test checks its return value (lli's exit
 /// code, so 0 to 255).
 /// </summary>
 public partial class CodeGenTests
@@ -18,7 +18,7 @@ public partial class CodeGenTests
 
         static unsafe partial class Program
         {
-            [StructLayout(LayoutKind.Sequential, Size = 1 << 16)]
+            [StructLayout(LayoutKind.Sequential, Size = 1 << 20)]
             struct HeapMemory { private long _first; }
 
             static HeapMemory s_heapMemory;
@@ -26,8 +26,11 @@ public partial class CodeGenTests
             [UnmanagedCallersOnly(EntryPoint = "main")]
             static int Main()
             {
+                // The collector scans the stack from here down: Run's frame and everything it calls.
+                long stackTop = 0;
+                Csos.Runtime.GC.SetStackTop(&stackTop);
                 fixed (HeapMemory* memory = &s_heapMemory)
-                    Csos.Runtime.Heap.Init((byte*)memory, 1 << 16);
+                    Csos.Runtime.Heap.Init((byte*)memory, 1 << 20);
                 return Run();
             }
         }
@@ -512,16 +515,17 @@ public partial class CodeGenTests
 
     [Theory, InlineData(Unwinder.Libgcc), InlineData(Unwinder.Csos)]
     public void RunningOutOfMemoryThrows(Unwinder unwinder) => AssertReturns(unwinder, 1, """
-        class Big { public long A, B, C, D, E, F, G, H; }
+        class Big { public long A, B, C, D, E, F, G; public Big Next; }
 
         static int Run()
         {
             int count = 0;
+            Big all = null; // all of them stay alive
             try
             {
                 while (true)
                 {
-                    new Big();
+                    all = new Big { Next = all };
                     count++;
                 }
             }
@@ -879,25 +883,25 @@ public partial class CodeGenTests
         """);
 
     [Fact]
-    public void TheRuntimeHeapAllocates() => AssertReturns(16 + 1 + 1 + 1, """
-        [StructLayout(LayoutKind.Sequential, Size = 256)]
-        struct Memory { private long _first; }
-
-        static Memory s_memory;
-
+    public void TheRuntimeHeapAllocates() => AssertReturns(1 + 2 + 4 + 8 + 16, """
         static int Run()
         {
-            fixed (Memory* memory = &s_memory)
-            {
-                Csos.Runtime.Heap.Init((byte*)memory, 256);
-                nuint reserved = Csos.Runtime.Heap.Used;        // the OutOfMemoryException, made up front
-                byte* a = (byte*)Csos.Runtime.Heap.Alloc(10);
-                byte* b = (byte*)Csos.Runtime.Heap.Alloc(1);
-                *b = 0xFF;
-                byte* c = (byte*)Csos.Runtime.Heap.Alloc(256 - reserved - 32);   // exactly full
-                byte* d = (byte*)Csos.Runtime.Heap.Alloc(1);    // nothing left
-                return (int)(b - a) + (a == (byte*)memory + reserved ? 1 : 0) + (c[0] == 0 ? 1 : 0) + (d == null ? 1 : 0);
-            }
+            byte* a = (byte*)Csos.Runtime.Heap.Alloc(10);
+            byte* b = (byte*)Csos.Runtime.Heap.Alloc(1);
+            byte* c = (byte*)Csos.Runtime.Heap.Alloc(100 * 1024);  // a large object: spans of its own
+            byte* d = (byte*)Csos.Runtime.Heap.Alloc(64 << 20);    // more than there is
+            int result = 0;
+            if (b - a == 16)                                       // one size class: cells in a row
+                result |= 1;
+            if (((nuint)a & 15) == 0 && ((nuint)c & 15) == 0)
+                result |= 2;
+            if (c[0] == 0 && c[100 * 1024 - 1] == 0)
+                result |= 4;
+            if (d == null)
+                result |= 8;
+            if (Csos.Runtime.Heap.Used >= 100 * 1024 + 32)
+                result |= 16;
+            return result;
         }
         """);
 

@@ -41,6 +41,26 @@ internal sealed class TypeLowering(TypeSystemContext context, Target target)
     public bool IsStruct(TypeDesc type) =>
         type is MetadataType { IsValueType: true, IsEnum: false } && context.GetPrimitiveTypeCode(type) == null;
 
+    /// <summary>Whether a value of the type is a reference to an object, which the garbage collector follows.</summary>
+    public bool IsObjectReference(TypeDesc type) => type is ArrayType or MetadataType { IsValueType: false };
+
+    /// <summary>
+    /// Adds where a value of the type, at offset, holds object references: offset itself for a
+    /// reference, its fields' (recursively) for a struct. Pointers and byrefs don't count.
+    /// </summary>
+    public void AddReferenceOffsets(TypeDesc type, int offset, List<int> offsets)
+    {
+        if (IsObjectReference(type))
+        {
+            offsets.Add(offset);
+        }
+        else if (IsStruct(type))
+        {
+            foreach (var (field, layout) in GetLayout((MetadataType)type).Fields.OrderBy(f => f.Value.Offset))
+                AddReferenceOffsets(field.FieldType, offset + layout.Offset, offsets);
+        }
+    }
+
     /// <summary>The LLVM type of the type's values in memory: locals, fields, array elements. A struct is its bytes.</summary>
     public LLVMType Storage(TypeDesc type)
     {

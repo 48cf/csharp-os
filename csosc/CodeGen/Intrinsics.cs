@@ -137,6 +137,18 @@ internal sealed partial class MethodCompiler
             Push(_builder.Load(LLVMType.Ptr, instance.Value), StackKind.Ref);
             return;
         }
+        if (target.OwningType.ToString() == "Csos.Runtime.GC" && target.Name == "SpillRegisters")
+        {
+            // Saves every register calls preserve on this function's stack frame, as GCC's
+            // __builtin_unwind_init does: the collector then finds references in them there.
+            _builder.Call(_generator.GetIntrinsic("llvm.eh.unwind.init", new FunctionType(LLVMType.Void, [])), []);
+            return;
+        }
+        if (target.OwningType.ToString() == "Csos.Runtime.GC" && target.Name == "GetStaticRoots")
+        {
+            Push(_builder.Call(_generator.GetStaticRootsFunction(), []), StackKind.Ref);
+            return;
+        }
         if (Intrinsics.IsCreateInstance(target))
         {
             var (created, constructor) = Intrinsics.CreatedInstance(target, _method);

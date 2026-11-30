@@ -215,6 +215,7 @@ internal sealed class ModuleWriter
         ConstantFloat f => $"0x{BitConverter.DoubleToInt64Bits(((FloatingPointType)f.Type).Bits == 32 ? (float)f.Value : f.Value):X16}",
         ConstantNull => "null",
         ConstantIntToPtr c => $"inttoptr ({Typed(c.Value)} to {c.Type})",
+        ConstantByteOffset g => $"getelementptr (i8, {Typed(g.Pointer)}, {Typed(g.Offset)})",
         ConstantZero => "zeroinitializer",
         Undef => "undef",
         Poison => "poison",
