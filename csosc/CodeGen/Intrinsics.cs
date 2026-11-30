@@ -108,12 +108,13 @@ internal sealed partial class MethodCompiler
                 _stack.Add(ToStack(new ConstantZero(_types.Storage(created)), created));
             return;
         }
-        if (target.InlineAssembly is not { } assembly)
+        if (!target.IsInlineAssembly)
             throw new CompilationException($"{target} is marked [Intrinsic], but csosc doesn't know it");
-        if (assembly.Architecture != _generator.Target.Architecture)
+        var architecture = _generator.Target.Architecture;
+        if (target.InlineAssemblies.FirstOrDefault(a => a.Architecture == architecture) is not { } assembly)
             throw new CompilationException(
-                $"{_method} uses {target}, which is {assembly.Architecture} only, compiling for {_generator.Target.Architecture} " +
-                "(check Csos.Hardware.Arch first: the branch not taken isn't compiled)");
+                $"{_method} uses {target}, which is {string.Join(" and ", target.InlineAssemblies.Select(a => a.Architecture))} only, " +
+                $"compiling for {architecture} (check Csos.Hardware.Arch first: the branch not taken isn't compiled)");
 
         var argumentTypes = target.ArgumentTypes;
         var arguments = new Value[argumentTypes.Length];

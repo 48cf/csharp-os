@@ -61,18 +61,18 @@ internal static unsafe class Paging
     /// </summary>
     public static void InitializeCpu()
     {
-        Cpu.WriteMsr(EferMsr, Cpu.ReadMsr(EferMsr) | EferNoExecuteEnable);
-        Cpu.WriteMsr(PatMsr, PatValue);
+        SystemRegisters.WriteMsr(EferMsr, SystemRegisters.ReadMsr(EferMsr) | EferNoExecuteEnable);
+        SystemRegisters.WriteMsr(PatMsr, PatValue);
     }
 
     /// <summary>A new, empty PML4: the root of a new address space. 0 if out of memory.</summary>
     public static ulong NewAddressSpace() => PhysicalMemory.AllocateZeroedFrame();
 
     /// <summary>Makes the address space the current one.</summary>
-    public static void Activate(ulong root) => Cpu.WriteCr3(root);
+    public static void Activate(ulong root) => SystemRegisters.WriteCr3(root);
 
     /// <summary>The current address space's PML4.</summary>
-    public static ulong Current => Cpu.ReadCr3() & AddressMask;
+    public static ulong Current => SystemRegisters.ReadCr3() & AddressMask;
 
     /// <summary>
     /// Maps the 4 KiB page at virt to the frame at physical. Returns false if a page table
@@ -137,7 +137,7 @@ internal static unsafe class Paging
         ulong physical = *entry & AddressMask;
         *entry = 0;
         if (root == Current)
-            Cpu.InvalidatePage(virt);
+            SystemRegisters.InvalidatePage(virt);
         return physical;
     }
 

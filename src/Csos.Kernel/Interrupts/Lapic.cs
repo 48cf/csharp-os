@@ -39,7 +39,7 @@ internal static unsafe class Lapic
     /// </summary>
     public static void Initialize()
     {
-        Cpu.WriteMsr(ApicBaseMsr, Cpu.ReadMsr(ApicBaseMsr) | ApicGlobalEnable);
+        SystemRegisters.WriteMsr(ApicBaseMsr, SystemRegisters.ReadMsr(ApicBaseMsr) | ApicGlobalEnable);
         s_registers = (byte*)KernelAddressSpace.MapPhysical(Madt.LocalApicAddress, 4096, CacheMode.Uncached);
 
         Write(TaskPriority, 0); // accept every interrupt

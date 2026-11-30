@@ -1,4 +1,4 @@
-using Csos.Hardware.X64;
+using Csos.Hardware;
 using Csos.Kernel.Drivers;
 
 namespace Csos.Kernel;

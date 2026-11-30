@@ -189,7 +189,11 @@ internal sealed class ModuleDesc : IDisposable
     }
 
     /// <summary>The decoded arguments of the attribute Namespace.Name in attributes, if it's there.</summary>
-    public CustomAttributeValue<TypeDesc>? GetCustomAttribute(CustomAttributeHandleCollection attributes, string ns, string name)
+    public CustomAttributeValue<TypeDesc>? GetCustomAttribute(CustomAttributeHandleCollection attributes, string ns, string name) =>
+        GetCustomAttributes(attributes, ns, name).Select(a => (CustomAttributeValue<TypeDesc>?)a).FirstOrDefault();
+
+    /// <summary>The decoded arguments of each Namespace.Name attribute in attributes (one that's AllowMultiple can be there more than once).</summary>
+    public IEnumerable<CustomAttributeValue<TypeDesc>> GetCustomAttributes(CustomAttributeHandleCollection attributes, string ns, string name)
     {
         foreach (var handle in attributes)
         {
@@ -199,9 +203,8 @@ internal sealed class ModuleDesc : IDisposable
                 ? GetMethod((MethodDefinitionHandle)constructor).OwningType
                 : ResolveType(Metadata.GetMemberReference((MemberReferenceHandle)constructor).Parent);
             if (type is MetadataType { } t && t.Namespace == ns && t.Name == name)
-                return attribute.DecodeValue(SignatureProvider);
+                yield return attribute.DecodeValue(SignatureProvider);
         }
-        return null;
     }
 
     public MethodBodyBlock GetMethodBody(int relativeVirtualAddress) => _pe.GetMethodBody(relativeVirtualAddress);

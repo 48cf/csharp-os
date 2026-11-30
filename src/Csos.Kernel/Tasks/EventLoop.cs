@@ -2,7 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
-using Csos.Hardware.X64;
+using Csos.Hardware;
 using Csos.Kernel.Interrupts;
 
 namespace Csos.Kernel.Tasks;

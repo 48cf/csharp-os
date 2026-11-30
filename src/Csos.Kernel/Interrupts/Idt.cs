@@ -1,5 +1,6 @@
 using System;
 using System.Runtime.InteropServices;
+using Csos.Hardware;
 using Csos.Hardware.X64;
 using Csos.Kernel.Drivers;
 using Csos.Runtime;
@@ -21,11 +22,11 @@ internal struct InterruptFrame
 /// <summary>From Idt.DisableInterrupts: disposing it enables interrupts again if they were before.</summary>
 internal readonly ref struct InterruptsDisabled
 {
-    private readonly nuint _flags;
+    private readonly bool _wereEnabled;
 
-    internal InterruptsDisabled(nuint flags) => _flags = flags;
+    internal InterruptsDisabled(bool wereEnabled) => _wereEnabled = wereEnabled;
 
-    public void Dispose() => Idt.Restore(_flags);
+    public void Dispose() => Idt.Restore(_wereEnabled);
 }
 
 /// <summary>Handles an interrupt. It mustn't allocate: it may have interrupted an allocation.</summary>
@@ -78,7 +79,7 @@ internal static unsafe class Idt
             Gdt.Descriptor descriptor;
             descriptor.Limit = (ushort)(sizeof(Table) - 1);
             descriptor.Base = (ulong)table;
-            Cpu.LoadIdt(&descriptor);
+            SystemRegisters.LoadIdt(&descriptor);
         }
         // No interrupt handler may see the heap mid-collection.
         GC.SetCollectionHooks(&Disable, &Restore);
@@ -99,21 +100,19 @@ internal static unsafe class Idt
     public static InterruptsDisabled DisableInterrupts() => new(Disable());
 
     /// <summary>Disables interrupts; returns whether they were enabled, for Restore.</summary>
-    public static nuint Disable()
+    public static bool Disable()
     {
-        nuint flags = (nuint)(Cpu.ReadFlags() & InterruptFlag);
+        bool enabled = Cpu.InterruptsEnabled;
         Cpu.DisableInterrupts();
-        return flags;
+        return enabled;
     }
 
     /// <summary>Enables interrupts again if they were before Disable.</summary>
-    public static void Restore(nuint flags)
+    public static void Restore(bool enabled)
     {
-        if (flags != 0)
+        if (enabled)
             Cpu.EnableInterrupts();
     }
-
-    private const ulong InterruptFlag = 1 << 9;
 
     [UnmanagedCallersOnly(EntryPoint = "csos_interrupt_dispatch")]
     private static void Dispatch(InterruptFrame* frame)
@@ -165,7 +164,7 @@ internal static unsafe class Idt
         {
             // The page fault's address, and what the error code says about the access.
             Serial.Write(", address ");
-            Serial.WriteHex(Cpu.ReadCr2());
+            Serial.WriteHex(SystemRegisters.ReadCr2());
             Serial.Write((frame->ErrorCode & 1) != 0 ? ", protection violation" : ", page not present");
             Serial.Write((frame->ErrorCode & 2) != 0 ? ", writing" : ", reading");
             if ((frame->ErrorCode & 16) != 0)

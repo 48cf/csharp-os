@@ -17,23 +17,9 @@ public static class Port
     [InlineAssembly(X86_64, "outl $1, $0", "{dx},{eax},~{memory}")] public static extern void Out32(ushort port, uint value);
 }
 
-public static unsafe class Cpu
+/// <summary>What only x86-64 processors have: control registers, MSRs, descriptor tables. (What every processor has is Csos.Hardware.Cpu.)</summary>
+public static unsafe class SystemRegisters
 {
-    /// <summary>hlt: waits for the next interrupt.</summary>
-    [InlineAssembly(X86_64, "hlt", "~{memory}")] public static extern void Halt();
-    /// <summary>cli</summary>
-    [InlineAssembly(X86_64, "cli", "~{memory}")] public static extern void DisableInterrupts();
-    /// <summary>sti</summary>
-    [InlineAssembly(X86_64, "sti", "~{memory}")] public static extern void EnableInterrupts();
-    /// <summary>
-    /// sti; hlt: enables interrupts and waits for the next one. sti takes effect only after the
-    /// next instruction, so an interrupt can't slip in between and be slept through: the way
-    /// to wait after checking, with interrupts disabled, that there's nothing to do.
-    /// </summary>
-    [InlineAssembly(X86_64, "sti\n\thlt", "~{memory}")] public static extern void EnableInterruptsAndHalt();
-    /// <summary>pause: a hint inside spin loops.</summary>
-    [InlineAssembly(X86_64, "pause", "")] public static extern void Pause();
-
     [InlineAssembly(X86_64, "mov %cr0, $0", "=r,~{memory}")] public static extern ulong ReadCr0();
     [InlineAssembly(X86_64, "mov %cr2, $0", "=r,~{memory}")] public static extern ulong ReadCr2();
     [InlineAssembly(X86_64, "mov %cr3, $0", "=r,~{memory}")] public static extern ulong ReadCr3();
@@ -54,8 +40,6 @@ public static unsafe class Cpu
     [InlineAssembly(X86_64, "lidt ($0)", "r,~{memory}")] public static extern void LoadIdt(void* descriptor);
     /// <summary>ltr: loads the task register with the TSS's selector.</summary>
     [InlineAssembly(X86_64, "ltr $0", "r,~{memory}")] public static extern void LoadTaskRegister(ushort selector);
-    /// <summary>int3: raises a breakpoint exception (vector 3).</summary>
-    [InlineAssembly(X86_64, "int3", "~{memory}")] public static extern void Breakpoint();
     /// <summary>pushfq: RFLAGS (bit 9, IF: whether interrupts are enabled).</summary>
     [InlineAssembly(X86_64, "pushfq\n\tpopq $0", "=r,~{memory}")] public static extern ulong ReadFlags();
 }

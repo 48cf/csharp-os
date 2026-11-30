@@ -1651,11 +1651,55 @@ public partial class CodeGenTests
         var error = Assert.Throws<CompilationException>(() => CompileToIRFor("aarch64-unknown-linux-gnu", """
             static int Run()
             {
-                Csos.Hardware.X64.Cpu.Halt();
+                Csos.Hardware.X64.SystemRegisters.ReadCr0();
                 return 0;
             }
             """));
         Assert.Contains("X86_64 only", error.Message);
+    }
+
+    [Fact]
+    public void InlineAssemblyForEachArchitecture()
+    {
+        const string program = """
+            static int Run()
+            {
+                Wait();
+                return 0;
+            }
+
+            [Csos.Hardware.InlineAssembly(Csos.Hardware.Architecture.X86_64, "hlt", "~{memory}")]
+            [Csos.Hardware.InlineAssembly(Csos.Hardware.Architecture.AArch64, "wfi", "~{memory}")]
+            static extern void Wait();
+            """;
+
+        string x64 = CompileToIRFor("x86_64-pc-linux-gnu", program);
+        Assert.Contains("asm sideeffect \"hlt\"", x64);
+        Assert.DoesNotContain("wfi", x64);
+
+        string arm = CompileToIRFor("aarch64-unknown-linux-gnu", program);
+        Assert.Contains("asm sideeffect \"wfi\"", arm);
+        Assert.DoesNotContain("hlt", arm);
+
+        var error = Assert.Throws<CompilationException>(() => CompileToIRFor("riscv64-unknown-linux-gnu", program));
+        Assert.Contains("X86_64 and AArch64 only, compiling for RiscV64", error.Message);
+    }
+
+    [Fact]
+    public void InlineAssemblyTwiceForOneArchitectureIsAnError()
+    {
+        var error = Assert.Throws<CompilationException>(() => CompileToIRFor("aarch64-unknown-linux-gnu", """
+            static int Run()
+            {
+                Wait();
+                return 0;
+            }
+
+            [Csos.Hardware.InlineAssembly(Csos.Hardware.Architecture.AArch64, "wfi", "~{memory}")]
+            [Csos.Hardware.InlineAssembly(Csos.Hardware.Architecture.AArch64, "wfe", "~{memory}")]
+            static extern void Wait();
+            """));
+        Assert.Contains("for AArch64 more than once", error.Message);
     }
 
     [Fact]

@@ -50,14 +50,14 @@ public static unsafe class GC
 
     internal static bool CanCollect => _stackTop != null && !_collecting;
 
-    private static delegate*<nuint> _suspend;
-    private static delegate*<nuint, void> _resume;
+    private static delegate*<bool> _suspend;
+    private static delegate*<bool, void> _resume;
 
     /// <summary>
     /// Has the collector call suspend before collecting and resume(what suspend returned)
     /// after: the kernel stops interrupts meanwhile, so no handler sees the heap half-collected.
     /// </summary>
-    public static void SetCollectionHooks(delegate*<nuint> suspend, delegate*<nuint, void> resume)
+    public static void SetCollectionHooks(delegate*<bool> suspend, delegate*<bool, void> resume)
     {
         _suspend = suspend;
         _resume = resume;
@@ -68,7 +68,7 @@ public static unsafe class GC
     {
         if (!CanCollect)
             return;
-        nuint suspended = _suspend != null ? _suspend() : 0;
+        bool suspended = _suspend != null && _suspend();
         _collecting = true;
         MarkWithRegistersSaved();
         Heap.Sweep();

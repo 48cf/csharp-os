@@ -98,35 +98,31 @@ internal sealed class MethodDesc
     public bool IsIntrinsic => _isIntrinsic ??= GetCustomAttribute("System.Runtime.CompilerServices", "IntrinsicAttribute") != null;
 
     /// <summary>
-    /// [Csos.Hardware.InlineAssembly(architecture, assembly, constraints)]: the method is inline
-    /// assembly, which calls to it become. Null for any other method.
+    /// [Csos.Hardware.InlineAssembly(architecture, assembly, constraints)], once for each
+    /// architecture the method has: the method is inline assembly, which calls to it become.
+    /// Empty for any other method.
     /// </summary>
-    public InlineAssembly? InlineAssembly
+    public IReadOnlyList<InlineAssembly> InlineAssemblies => _inlineAssemblies ??= ReadInlineAssemblies();
+
+    private IReadOnlyList<InlineAssembly>? _inlineAssemblies;
+
+    private InlineAssembly[] ReadInlineAssemblies()
     {
-        get
-        {
-            if (!_inlineAssemblyRead)
-            {
-                _inlineAssembly = ReadInlineAssembly();
-                _inlineAssemblyRead = true;
-            }
-            return _inlineAssembly;
-        }
+        var assemblies = Module.GetCustomAttributes(_definition.GetCustomAttributes(), "Csos.Hardware", "InlineAssemblyAttribute")
+            .Select(attribute => attribute.FixedArguments)
+            .Select(arguments => new InlineAssembly(
+                (Csosc.CodeGen.Architecture)Convert.ToInt32(arguments[0].Value), (string)arguments[1].Value!, (string)arguments[2].Value!))
+            .ToArray();
+        if (assemblies.GroupBy(a => a.Architecture).FirstOrDefault(g => g.Count() > 1) is { } twice)
+            throw new CompilationException($"{this} has [InlineAssembly] for {twice.Key} more than once");
+        return assemblies;
     }
 
-    private InlineAssembly? _inlineAssembly;
-    private bool _inlineAssemblyRead;
-
-    private InlineAssembly? ReadInlineAssembly()
-    {
-        if (GetCustomAttribute("Csos.Hardware", "InlineAssemblyAttribute") is not { } attribute)
-            return null;
-        var arguments = attribute.FixedArguments;
-        return new InlineAssembly((Csosc.CodeGen.Architecture)Convert.ToInt32(arguments[0].Value), (string)arguments[1].Value!, (string)arguments[2].Value!);
-    }
+    /// <summary>Whether the method is [InlineAssembly], for some architecture.</summary>
+    public bool IsInlineAssembly => InlineAssemblies.Count > 0;
 
     /// <summary>Whether csosc emits calls to the method itself, rather than calling a function: [Intrinsic] or [InlineAssembly].</summary>
-    public bool IsImplementedByCompiler => IsIntrinsic || InlineAssembly != null;
+    public bool IsImplementedByCompiler => IsIntrinsic || IsInlineAssembly;
 
     /// <summary>[MethodImpl(MethodImplOptions.NoInlining)]: it stays a function of its own.</summary>
     public bool IsNoInlining => (_definition.ImplAttributes & MethodImplAttributes.NoInlining) != 0;

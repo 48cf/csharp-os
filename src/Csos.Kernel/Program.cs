@@ -1,13 +1,13 @@
 using System;
 using System.Runtime.InteropServices;
 using System.Threading.Tasks;
+using Csos.Hardware;
 using Csos.Kernel.Acpi;
 using Csos.Kernel.Boot;
 using Csos.Kernel.Drivers;
 using Csos.Kernel.Interrupts;
 using Csos.Kernel.Memory;
 using Csos.Kernel.Tasks;
-using Csos.Hardware.X64;
 using Csos.Runtime;
 
 namespace Csos.Kernel;

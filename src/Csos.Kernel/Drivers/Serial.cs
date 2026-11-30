@@ -1,3 +1,4 @@
+using Csos.Hardware;
 using Csos.Hardware.X64;
 
 namespace Csos.Kernel.Drivers;

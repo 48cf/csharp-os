@@ -1,5 +1,6 @@
 using System;
 using System.Threading.Tasks;
+using Csos.Hardware;
 using Csos.Kernel.Devices;
 
 namespace Csos.Kernel.Virtio;
@@ -80,7 +81,7 @@ internal sealed class VirtioDevice
         {
             if (i == 1_000_000)
                 throw new InvalidOperationException("it didn't reset");
-            Hardware.X64.Cpu.Pause();
+            Cpu.Pause();
         }
     }
 

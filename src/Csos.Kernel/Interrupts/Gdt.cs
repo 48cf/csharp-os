@@ -77,7 +77,7 @@ internal static unsafe class Gdt
             descriptor.Limit = (ushort)(sizeof(Table) - 1);
             descriptor.Base = (ulong)table;
             LoadGdt(&descriptor, KernelCode, KernelData);
-            Cpu.LoadTaskRegister(Tss);
+            SystemRegisters.LoadTaskRegister(Tss);
         }
     }
 }

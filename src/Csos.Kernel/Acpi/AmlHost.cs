@@ -1,5 +1,6 @@
 using System.Threading;
 using Csos.Acpi;
+using Csos.Hardware;
 using Csos.Hardware.X64;
 using Csos.Kernel.Drivers;
 using Csos.Kernel.Memory;
