@@ -39,7 +39,7 @@ public sealed partial class AmlInterpreter
     {
         var cid = device.Child("_CID");
         if (cid == null)
-            return new string[0];
+            return [];
         var value = Evaluate(cid);
         var ids = new List<string>();
         if (value is AmlPackage package)

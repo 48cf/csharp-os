@@ -150,7 +150,7 @@ internal static unsafe class FdtDevices
             Log.WriteLine($"csos: fdt: {node.Path} has no configuration space");
             return;
         }
-        uint[] buses = node.Property("bus-range")?.AsCells() ?? new uint[] { 0, 255 };
+        uint[] buses = node.Property("bus-range")?.AsCells() ?? [0, 255];
         byte first = (byte)buses[0], last = (byte)(buses.Length > 1 ? buses[1] : 255);
         ushort segment = (ushort)(node.Property("linux,pci-domain")?.AsU32() ?? 0);
         var region = new EcamRegion(segment, first, last, registers[0].Address);

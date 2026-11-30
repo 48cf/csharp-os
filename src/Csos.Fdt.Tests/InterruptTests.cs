@@ -49,7 +49,7 @@ public class InterruptTests
             """);
 
         var interrupts = FdtInterrupts.Of(tree.Find("/device"));
-        Assert.Equal(new[] { "/gic <1 2 3>", "/other-controller <9>" }, interrupts.Select(i => i.ToString()));
+        Assert.Equal(["/gic <1 2 3>", "/other-controller <9>"], interrupts.Select(i => i.ToString()));
     }
 
     [Fact]

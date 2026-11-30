@@ -99,10 +99,10 @@ public static class FdtInterrupts
     {
         var reg = node.Property("reg");
         if (reg == null || node.Parent == null)
-            return new uint[0];
+            return [];
         uint[] cells = reg.AsCells();
         int count = node.Parent.AddressCells;
-        return cells.Length < count ? new uint[0] : FdtNode.Slice(cells, 0, count);
+        return cells.Length < count ? [] : FdtNode.Slice(cells, 0, count);
     }
 
     /// <summary>Follows an interrupt from parent through nexuses' interrupt-maps to the controller that takes it.</summary>

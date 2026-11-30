@@ -18,11 +18,22 @@ dotnet_diagnostic.CA2201.severity = none
 # There's no culture in the kernel: formatting is invariant.
 dotnet_diagnostic.CA1305.severity = none
 dotnet_diagnostic.CA1310.severity = none
-# Csos.CoreLib has no Array.Empty to use instead of new T[0].
-dotnet_diagnostic.CA1825.severity = none
 # Worth knowing, not worth a warning.
 dotnet_diagnostic.CA1822.severity = suggestion
 dotnet_diagnostic.CA1859.severity = suggestion
+
+# Code style: collection expressions for arrays ([1, 2], and [] rather than new T[0] or
+# Array.Empty<T>()).
+dotnet_style_prefer_collection_expression = when_types_loosely_match
+dotnet_diagnostic.IDE0300.severity = warning
+dotnet_diagnostic.IDE0301.severity = warning
+dotnet_diagnostic.IDE0302.severity = warning
+
+[src/Csos.CoreLib/**.cs]
+# Array.Empty is what [] compiles to, so the corelib's own empty arrays can't be [].
+dotnet_diagnostic.IDE0300.severity = none
+dotnet_diagnostic.IDE0301.severity = none
+dotnet_diagnostic.IDE0302.severity = none
 
 [{csosc.Tests,src/*.Tests}/**.cs]
 # Tests pass arrays of expected values inline.

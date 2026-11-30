@@ -12,4 +12,14 @@ public abstract class Array
 #pragma warning restore CS0649
 
     public int Length => _length;
+
+    /// <summary>An empty array of T: the same one every time, so no one needs to allocate another.</summary>
+    public static T[] Empty<T>() => EmptyArray<T>.Value;
+}
+
+internal static class EmptyArray<T>
+{
+    private static T[] s_value;
+
+    public static T[] Value => s_value ??= new T[0];
 }

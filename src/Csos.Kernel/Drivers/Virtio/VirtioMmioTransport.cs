@@ -29,7 +29,7 @@ internal sealed unsafe class VirtioMmioTransport : VirtioTransport
     private readonly uint _length;
     private readonly IrqResource _irq;
     private readonly List<Virtqueue> _queues = new();
-    private Virtqueue[] _interruptQueues = new Virtqueue[0];
+    private Virtqueue[] _interruptQueues = [];
     private bool _subscribed;
 
     public VirtioMmioTransport(Device device) : base(device)

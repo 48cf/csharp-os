@@ -139,7 +139,7 @@ public sealed class FdtNode
     }
 
     /// <summary>What it's compatible with, most specific first ("arm,pl011", "arm,primecell").</summary>
-    public string[] Compatible => Property("compatible")?.AsStrings() ?? new string[0];
+    public string[] Compatible => Property("compatible")?.AsStrings() ?? [];
 
     public bool IsCompatible(string compatible)
     {
@@ -181,7 +181,7 @@ public sealed class FdtNode
         {
             var reg = Property("reg");
             if (reg == null || Parent == null)
-                return new FdtRegister[0];
+                return [];
             int addressCells = Parent.AddressCells, sizeCells = Parent.SizeCells;
             uint[] cells = reg.AsCells();
             int entry = addressCells + sizeCells;

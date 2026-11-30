@@ -204,5 +204,5 @@ internal static unsafe class Acpi
     }
 
     private static string SignatureText(uint signature) =>
-        new string(new[] { (char)(signature & 0xFF), (char)((signature >> 8) & 0xFF), (char)((signature >> 16) & 0xFF), (char)(signature >> 24) });
+        new string([(char)(signature & 0xFF), (char)((signature >> 8) & 0xFF), (char)((signature >> 16) & 0xFF), (char)(signature >> 24)]);
 }

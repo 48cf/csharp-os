@@ -94,7 +94,7 @@ public sealed partial class AmlInterpreter
             var possible = prs == null ? null : FirstInterrupt(AcpiResources.Parse((Evaluate(prs) as AmlBuffer ?? throw new AmlException($"{prs.Path} isn't a buffer")).Data));
             if (srs == null || possible == null || possible.Interrupts.Length == 0)
                 throw new AmlException($"{link.Path} isn't routed, and can't be (no _SRS, or nothing in _PRS)");
-            var chosen = new AcpiInterrupt(new[] { possible.Interrupts[0] }, possible.Extended, possible.LevelTriggered, possible.ActiveLow, possible.Shared, consumer: true);
+            var chosen = new AcpiInterrupt([possible.Interrupts[0]], possible.Extended, possible.LevelTriggered, possible.ActiveLow, possible.Shared, consumer: true);
             Evaluate(srs, new AmlBuffer(AcpiResources.Encode(chosen)));
             current = FirstInterrupt(CurrentResources(link));
             if (current == null || current.Interrupts.Length == 0)

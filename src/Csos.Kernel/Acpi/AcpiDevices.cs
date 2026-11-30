@@ -19,7 +19,7 @@ internal sealed class AcpiDevice : Device
     {
         Node = node;
         HardwareId = TryOr(() => aml.HardwareId(node), null, node, "_HID");
-        CompatibleIds = TryOr(() => aml.CompatibleIds(node), new string[0], node, "_CID");
+        CompatibleIds = TryOr(() => aml.CompatibleIds(node), [], node, "_CID");
         var uid = node.Child("_UID");
         UniqueId = uid == null ? null : TryOr(() => aml.Evaluate(uid) is AmlString s ? s.Value : aml.EvaluateInteger(uid).ToString(), null, node, "_UID");
         AcpiEnumerator.AddResources(this, TryOr(() => aml.CurrentResources(node), new List<AcpiResource>(), node, "_CRS"));

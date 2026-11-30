@@ -31,12 +31,12 @@ internal sealed unsafe class VirtioPciTransport : VirtioTransport
     private readonly PciFunction _function;
     private readonly byte* _common, _notify, _isr, _device;
     private readonly uint _notifyMultiplier, _deviceLength;
-    private ushort[] _notifyOffsets = new ushort[0];
-    private IrqPin[] _vectors = new IrqPin[0];
+    private ushort[] _notifyOffsets = [];
+    private IrqPin[] _vectors = [];
     private int _interruptQueues;
     // With the legacy interrupt: the queues it's for (an array, so the handler doesn't allocate).
     private bool _legacy;
-    private Virtqueue[] _legacyQueues = new Virtqueue[0];
+    private Virtqueue[] _legacyQueues = [];
 
     /// <summary>Finds the function's virtio capabilities and maps what they point at. Throws if one it needs isn't there.</summary>
     public VirtioPciTransport(PciFunction function) : base(function)

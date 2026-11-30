@@ -31,7 +31,7 @@ internal static unsafe class MessageSignaledInterrupts
     {
         kind = MessageSignaledKind.None;
         if (MessageInterrupts.Controller == null || count <= 0)
-            return new IrqPin[0];
+            return [];
         int msix = function.FindCapability(MsiXCapability);
         if (msix != 0)
         {
@@ -42,9 +42,9 @@ internal static unsafe class MessageSignaledInterrupts
         if (msi != 0)
         {
             kind = MessageSignaledKind.Msi;
-            return new IrqPin[] { new MsiPin(function, msi) };
+            return [new MsiPin(function, msi)];
         }
-        return new IrqPin[0];
+        return [];
     }
 
     /// <summary>How many MSI-X messages the function has (its table's size); 0 if it has no MSI-X.</summary>

@@ -107,7 +107,7 @@ public class ParserTests
             };
             """);
 
-        Assert.Equal(new[] { new FdtRegister(0x1_0000_2000, 0x100), new FdtRegister(0x1_0000_3000, 0x10) },
+        Assert.Equal([new FdtRegister(0x1_0000_2000, 0x100), new FdtRegister(0x1_0000_3000, 0x10)],
             tree.Find("/soc/bus/device@2000").Registers);
         // No ranges: its children's addresses aren't the CPU's.
         Assert.Throws<FdtException>(() => tree.Find("/isolated/thing@1").Registers);

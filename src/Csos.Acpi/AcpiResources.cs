@@ -174,7 +174,7 @@ public static class AcpiResources
                 mask |= 1 << (int)irq;
         }
         byte flags = (byte)((interrupt.LevelTriggered ? 0 : 1) | (interrupt.ActiveLow ? 8 : 0) | (interrupt.Shared ? 0x10 : 0));
-        return new byte[] { 0x23, (byte)mask, (byte)(mask >> 8), flags, 0x79, 0x00 };
+        return [0x23, (byte)mask, (byte)(mask >> 8), flags, 0x79, 0x00];
     }
 
     private static AcpiResource ParseSmall(byte[] t, int p, int type, int length)

@@ -262,7 +262,7 @@ public sealed partial class AmlInterpreter
         }
         byte[] bytes = ConvertToBuffer(source);
         if (index >= (ulong)bytes.Length)
-            return new AmlBuffer(new byte[0]);
+            return new AmlBuffer([]);
         int n = (int)((ulong)bytes.Length - index < length ? (ulong)bytes.Length - index : length);
         var result = new byte[n];
         for (int i = 0; i < n; i++)

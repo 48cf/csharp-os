@@ -179,7 +179,7 @@ internal static class Mouse
 /// <summary>Drives the PS/2 mouse the firmware describes (ACPI's PNP0F13 and the like): its resources are its IRQ (its ports are the controller's, which the keyboard's device lists).</summary>
 internal sealed class Ps2MouseDriver : Driver
 {
-    private static readonly string[] s_ids = { "PNP0F13", "PNP0F03", "PNP0F0B", "PNP0F0E", "PNP0F12" };
+    private static readonly string[] s_ids = ["PNP0F13", "PNP0F03", "PNP0F0B", "PNP0F0E", "PNP0F12"];
 
     public override string Name => "ps2-mouse";
 

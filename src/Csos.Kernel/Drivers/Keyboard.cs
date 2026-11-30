@@ -166,7 +166,7 @@ internal static unsafe class Keyboard
 /// <summary>Drives the PS/2 keyboard the firmware describes (ACPI's PNP0303 and the like): its resources are the data port, the status port, and its IRQ.</summary>
 internal sealed class Ps2KeyboardDriver : Driver
 {
-    private static readonly string[] s_ids = { "PNP0303", "PNP030B", "PNP0320" };
+    private static readonly string[] s_ids = ["PNP0303", "PNP030B", "PNP0320"];
 
     public override string Name => "ps2-keyboard";
 

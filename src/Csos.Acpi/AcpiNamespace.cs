@@ -207,5 +207,5 @@ public sealed class AcpiNamespace
     }
 
     public static string SegmentText(uint segment) =>
-        new string(new[] { (char)(segment & 0xFF), (char)((segment >> 8) & 0xFF), (char)((segment >> 16) & 0xFF), (char)(segment >> 24) });
+        new string([(char)(segment & 0xFF), (char)((segment >> 8) & 0xFF), (char)((segment >> 16) & 0xFF), (char)(segment >> 24)]);
 }
