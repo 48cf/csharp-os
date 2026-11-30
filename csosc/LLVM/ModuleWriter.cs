@@ -199,7 +199,10 @@ internal sealed class ModuleWriter
         // A varargs callee needs its whole function type spelled out; any other just its return type.
         string type = call.FunctionType.IsVarArg ? call.FunctionType.ToString() : call.FunctionType.ReturnType.ToString();
         string attributes = string.Concat(call.Attributes.Select(a => " " + a));
-        return $"{CallingConventionPrefix(call.CallingConvention)}{type} {callee}({string.Join(", ", call.Arguments.Select(Typed))}){attributes}";
+        string returnAttributes = string.Concat(call.ReturnAttributes.Select(a => a + " "));
+        var arguments = call.Arguments.Select((argument, i) =>
+            $"{argument.Type}{string.Concat(call.ArgumentAttributes[i].Select(a => " " + a))} {Ref(argument)}");
+        return $"{CallingConventionPrefix(call.CallingConvention)}{returnAttributes}{type} {callee}({string.Join(", ", arguments)}){attributes}";
     }
 
     private string Typed(Value value) => $"{value.Type} {Ref(value)}";

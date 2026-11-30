@@ -102,6 +102,11 @@ internal sealed partial class CodeGenerator
         var direct = (Value[])arguments.Clone();
         direct[self] = target;
         var call = builder.Call(function.FunctionType, methodPointer, [.. direct]);
+        // A call through a pointer says what the callee's parameters are itself (sret, extensions):
+        // the target's are Invoke's own.
+        call.ReturnAttributes.AddRange(function.ReturnAttributes);
+        for (int a = 0; a < function.Arguments.Length; a++)
+            call.ArgumentAttributes[a].AddRange(function.Arguments[a].Attributes.Where(attribute => attribute != "noalias"));
         if (returnsValue)
             builder.Ret(call);
         else

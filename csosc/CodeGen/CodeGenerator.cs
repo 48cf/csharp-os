@@ -630,6 +630,27 @@ internal sealed partial class CodeGenerator
     /// Marks i8 and i16 arguments and returns with how the C ABI expects them widened, so exports
     /// interoperate with C.
     /// </summary>
+    /// <summary>
+    /// Gives a call to a method of the signature (argument types and return type) the attributes
+    /// its definition's parameters and return value have: sret for a struct returned through the
+    /// hidden first argument, and the extension of small integers.
+    /// </summary>
+    public void AddCallSiteAttributes(CallBase call, IReadOnlyList<TypeDesc> argumentTypes, TypeDesc returnType)
+    {
+        int first = 0;
+        if (Types.IsStruct(returnType))
+        {
+            call.ArgumentAttributes[0].Add($"sret({Types.Storage(returnType)})");
+            first = 1;
+        }
+        else
+        {
+            AddExtension(call.ReturnAttributes, returnType);
+        }
+        for (int i = 0; i < argumentTypes.Count; i++)
+            AddExtension(call.ArgumentAttributes[first + i], argumentTypes[i]);
+    }
+
     private void AddExtension(List<string> attributes, TypeDesc type)
     {
         switch (Types.Extension(type))

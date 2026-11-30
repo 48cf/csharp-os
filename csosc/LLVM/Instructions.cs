@@ -215,6 +215,9 @@ internal abstract class CallBase : Instruction
         Callee = callee;
         Arguments = arguments;
         CallingConvention = callingConvention;
+        ArgumentAttributes = new List<string>[arguments.Length];
+        for (int i = 0; i < arguments.Length; i++)
+            ArgumentAttributes[i] = [];
     }
 
     public FunctionType FunctionType { get; }
@@ -224,6 +227,14 @@ internal abstract class CallBase : Instruction
     public CallingConvention CallingConvention { get; }
     /// <summary>Call site attributes, in IR spelling: nounwind, noreturn, ...</summary>
     public List<string> Attributes { get; } = [];
+    /// <summary>
+    /// Each argument's attributes, in IR spelling (sret(T), zeroext, ...). They must say what the
+    /// callee's parameters do where the ABI depends on it: an indirect call has no callee for LLVM
+    /// to look at (on AArch64, a struct return's pointer goes in x8 only if it's sret).
+    /// </summary>
+    public List<string>[] ArgumentAttributes { get; }
+    /// <summary>The return value's attributes (zeroext, signext), likewise.</summary>
+    public List<string> ReturnAttributes { get; } = [];
 }
 
 internal sealed class CallInstruction(FunctionType functionType, Value callee, ImmutableArray<Value> arguments,

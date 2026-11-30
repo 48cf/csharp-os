@@ -251,6 +251,44 @@ public partial class CodeGenTests
         }
         """);
 
+    // Calls through a pointer (interface, virtual, delegate, function pointer) must say what the
+    // callee's parameters are: on AArch64, a struct returned through a pointer has it in x8 only
+    // if the call says sret, else every argument lands a register off.
+    private const string IndirectCallsProgram = """
+        struct Wide { public long A, B, C; }
+        interface IMaker { Wide Make(long x); byte Small(int x); }
+        class Maker : IMaker
+        {
+            public long Bias = 1;
+            public virtual Wide Make(long x) => new Wide { A = x, B = x * 2, C = Bias };
+            public byte Small(int x) => (byte)(x + 200);
+        }
+        static Wide MakeStatic(long x) => new Wide { A = x, B = 0, C = 3 };
+
+        static int Run()
+        {
+            IMaker byInterface = new Maker();
+            Maker byVirtual = new Maker();
+            System.Func<long, Wide> byDelegate = byVirtual.Make;
+            delegate*<long, Wide> byPointer = &MakeStatic;
+            Wide a = byInterface.Make(10), b = byVirtual.Make(20), c = byDelegate(30), d = byPointer(40);
+            int small = byInterface.Small(50);   // 250: zero-extended, not -6
+            return (int)(a.A + a.B + a.C + b.A + c.A + d.A + d.C) + small - 300;
+        }
+        """;
+
+    [Theory, InlineData(Unwinder.Libgcc), InlineData(Unwinder.Csos), InlineData(Unwinder.CsosAArch64)]
+    public void StructsComeBackFromCallsThroughPointers(Unwinder unwinder) =>
+        AssertReturns(unwinder, 10 + 20 + 1 + 20 + 30 + 40 + 3 + 250 - 300, IndirectCallsProgram);
+
+    [Fact]
+    public void CallsThroughPointersSayTheirParametersAttributes()
+    {
+        string ir = CompileToIRFor("aarch64-unknown-linux-gnu", IndirectCallsProgram);
+        Assert.Matches(@"call void %\w+\(ptr sret\(\[24 x i8\]\) %", ir);
+        Assert.Matches(@"call zeroext i8 %\w+\(", ir);
+    }
+
     [Theory, InlineData(Unwinder.Libgcc), InlineData(Unwinder.Csos), InlineData(Unwinder.CsosAArch64)]
     public void ExceptionsUnwindToTheirCatchClause(Unwinder unwinder) => AssertReturns(unwinder, (1 + 20 + 300 + 4000) % 256, """
         class AppException : System.Exception

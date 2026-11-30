@@ -1115,7 +1115,7 @@ internal sealed partial class MethodCompiler
         Value callee = !dispatch ? _generator.GetFunction(target)
             : target.OwningType.IsInterface ? InterfaceMethod(arguments[0], target)
             : VirtualMethod(arguments[0], target);
-        CallAndPush(_generator.SignatureOf(target), callee, arguments, target.Signature.ReturnType);
+        CallAndPush(_generator.SignatureOf(target), callee, arguments, target.ArgumentTypes, target.Signature.ReturnType);
     }
 
     /// <summary>The stack value `this` will be for a call to the instance method, with its arguments on the stack above it.</summary>
@@ -1139,17 +1139,24 @@ internal sealed partial class MethodCompiler
         return arguments;
     }
 
-    /// <summary>Calls the callee and pushes what it returns: a struct through a temporary it writes to (the hidden first argument).</summary>
-    private void CallAndPush(FunctionType type, Value callee, Value[] arguments, TypeDesc returnType)
+    /// <summary>
+    /// Calls the callee (a method with the argument and return types: a function, or a pointer to
+    /// one) and pushes what it returns: a struct through a temporary it writes to (the hidden first
+    /// argument). The call says what the callee's parameters are (sret, extensions) itself, as a
+    /// call through a pointer must.
+    /// </summary>
+    private void CallAndPush(FunctionType type, Value callee, Value[] arguments, IReadOnlyList<TypeDesc> argumentTypes, TypeDesc returnType)
     {
         if (_types.IsStruct(returnType))
         {
             var result = Temporary(returnType);
-            EmitCall(type, callee, [result, .. arguments]);
+            var structCall = (CallBase)EmitCall(type, callee, [result, .. arguments]);
+            _generator.AddCallSiteAttributes(structCall, argumentTypes, returnType);
             _stack.Add(new StackValue(result, StackKind.ValueType, returnType));
             return;
         }
-        var call = EmitCall(type, callee, [.. arguments]);
+        var call = (CallBase)EmitCall(type, callee, [.. arguments]);
+        _generator.AddCallSiteAttributes(call, argumentTypes, returnType);
         if (call.Type is not VoidType)
             _stack.Add(ToStack(call, returnType));
     }
@@ -1165,7 +1172,7 @@ internal sealed partial class MethodCompiler
             throw new NotSupportedException($"structs as parameters or the return value of unmanaged function pointers (in {_method})");
         var function = Address(Pop());
         var arguments = PopArguments(signature.ParameterTypes, null);
-        CallAndPush(_generator.SignatureOf(signature.ParameterTypes, signature.ReturnType), function, arguments, signature.ReturnType);
+        CallAndPush(_generator.SignatureOf(signature.ParameterTypes, signature.ReturnType), function, arguments, signature.ParameterTypes, signature.ReturnType);
     }
 
     /// <summary>Whether a call to the method could end up in an override instead.</summary>
