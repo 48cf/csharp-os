@@ -1,10 +1,6 @@
-using System;
-using System.Threading;
 using System.Threading.Tasks;
-using Csos.Hardware;
-using Csos.Kernel.Drivers;
+using Csos.Kernel.Input;
 using Csos.Kernel.Storage;
-using Csos.Kernel.Tasks;
 
 namespace Csos.Kernel;
 
@@ -33,23 +29,20 @@ internal static partial class Program
     }
 
     /// <summary>
-    /// Follows the mouse, forever, from (0, 0): writes where it is to the serial port whenever
-    /// its buttons change or its wheel turns.
+    /// Follows the pointer, forever: writes where it is to the serial port whenever its buttons
+    /// change or its wheel turns.
     /// </summary>
-    private static async Task EchoMouseAsync()
+    private static async Task EchoPointerAsync()
     {
-        long x = 0, y = 0;
-        var buttons = MouseButtons.None;
+        var buttons = PointerButtons.None;
         while (true)
         {
-            var e = await Mouse.ReadAsync();
-            x += e.DeltaX;
-            y += e.DeltaY;
+            var e = await Pointer.ReadAsync();
             if (e.Buttons != buttons || e.Wheel != 0)
             {
                 buttons = e.Buttons;
                 string wheel = e.Wheel != 0 ? $", wheel {e.Wheel}" : "";
-                Log.WriteLine($"csos: mouse: at {x},{y}, buttons {(buttons == MouseButtons.None ? "up" : buttons.ToString())}{wheel}");
+                Log.WriteLine($"csos: pointer: at {e.X},{e.Y}, buttons {(buttons == PointerButtons.None ? "up" : buttons.ToString())}{wheel}");
             }
         }
     }
@@ -58,6 +51,6 @@ internal static partial class Program
     private static async Task EchoKeysAsync()
     {
         while (true)
-            Log.Write(await Keyboard.ReadAsync());
+            Log.Write(await Keyboard.ReadCharAsync());
     }
 }

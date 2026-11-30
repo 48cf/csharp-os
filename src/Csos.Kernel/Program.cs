@@ -8,6 +8,7 @@ using Csos.Kernel.Boot;
 using Csos.Kernel.Devices;
 using Csos.Kernel.Drivers;
 using Csos.Kernel.Fdt;
+using Csos.Kernel.Input;
 using Csos.Kernel.Interrupts;
 using Csos.Kernel.Memory;
 using Csos.Kernel.Tasks;
@@ -55,12 +56,18 @@ internal static unsafe partial class Program
 
         var framebuffers = Limine.Framebuffers;
         if (framebuffers != null && framebuffers->FramebufferCount > 0)
-            Draw(framebuffers->Framebuffers[0]);
+        {
+            var framebuffer = framebuffers->Framebuffers[0];
+            Draw(framebuffer);
+            Pointer.SetBounds((int)framebuffer->Width, (int)framebuffer->Height);
+        }
         else
+        {
             Log.WriteLine("csos: no framebuffer");
+        }
 
         Log.WriteLine("csos: boot ok");
-        EventLoop.Run(Task.WhenAll(EchoKeysAsync(), EchoMouseAsync()));
+        EventLoop.Run(Task.WhenAll(EchoKeysAsync(), EchoPointerAsync()));
     }
 
     /// <summary>

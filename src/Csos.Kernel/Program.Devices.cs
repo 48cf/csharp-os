@@ -29,6 +29,7 @@ internal static partial class Program
         }
         DeviceTree.Register(new VirtioEntropyDriver());
         DeviceTree.Register(new VirtioBlockDriver());
+        DeviceTree.Register(new VirtioInputDriver());
         if (FdtDevices.Tree != null)
         {
             FdtDevices.Enumerate();
