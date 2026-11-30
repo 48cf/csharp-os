@@ -1,7 +1,10 @@
+using System;
 using System.Threading.Tasks;
 using Csos.Kernel.Drivers;
 using Csos.Kernel.Input;
+using Csos.Kernel.Network;
 using Csos.Kernel.Storage;
+using Csos.Kernel.Tasks;
 
 namespace Csos.Kernel;
 
@@ -25,6 +28,35 @@ internal static partial class Program
                 for (int i = 0; i < length; i++)
                     line[i] = (char)block[i];
                 Log.WriteLine($"csos: {device.Name}: starts with \"{new string(line)}\"");
+            }
+        }
+    }
+
+    /// <summary>
+    /// Waits (a few seconds, at most) for each network interface to be configured, and pings
+    /// its gateway, writing what happened to the serial port.
+    /// </summary>
+    private static async Task ShowNetworkAsync()
+    {
+        foreach (var netif in NetworkInterfaces.All)
+        {
+            var configured = netif.WhenIPv4Configured();
+            if (await Task.WhenAny(configured, Clock.Delay(10_000)) != configured)
+            {
+                Log.WriteLine($"csos: {netif.Name}: no IPv4 address yet");
+                continue;
+            }
+            var gateway = netif.IPv4.Gateway;
+            if (gateway.IsAny)
+                continue;
+            try
+            {
+                ulong milliseconds = await Icmp.PingAsync(gateway);
+                Log.WriteLine($"csos: {netif.Name}: the gateway, {gateway}, answered a ping in {milliseconds} ms");
+            }
+            catch (Exception e)
+            {
+                Log.WriteLine($"csos: {netif.Name}: couldn't ping the gateway: {e.Message}");
             }
         }
     }

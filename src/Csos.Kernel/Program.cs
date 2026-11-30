@@ -53,6 +53,7 @@ internal static unsafe partial class Program
         StartDevices();
         RunFaultTests();
         EventLoop.Run(ShowDisksAsync());
+        EventLoop.Run(ShowNetworkAsync());
 
         var framebuffers = Limine.Framebuffers;
         if (framebuffers != null && framebuffers->FramebufferCount > 0)

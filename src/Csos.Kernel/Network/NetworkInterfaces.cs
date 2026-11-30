@@ -11,13 +11,14 @@ internal static class NetworkInterfaces
 
     public static IReadOnlyList<NetworkInterface> All => s_all;
 
-    /// <summary>Names the interface ("net0"), and adds it to the device tree under the device that provides it.</summary>
+    /// <summary>Names the interface ("net0"), adds it to the device tree under the device that provides it, and has DHCP configure it.</summary>
     public static void Add(Device parent, NetworkInterface netif)
     {
         netif.SetName($"net{s_count++}");
         s_all.Add(netif);
         DeviceTree.Add(parent, netif);
         Log.WriteLine($"csos: {netif.Name}: {netif.Description}, on {parent.Path}");
+        DhcpClient.Start(netif);
     }
 
     /// <summary>The interface is gone (it's left the device tree).</summary>

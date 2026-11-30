@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Threading.Tasks;
 using Csos.Kernel.Devices;
 
@@ -15,6 +16,8 @@ internal abstract class NetworkInterface : Device
 {
     private string _name = "";
     private IPv4Configuration _ipv4;
+    // Those waiting for it to be configured.
+    private readonly List<TaskCompletionSource> _configuredWaiters = new();
 
     protected NetworkInterface() => Arp = new Arp(this);
 
@@ -34,7 +37,22 @@ internal abstract class NetworkInterface : Device
         {
             _ipv4 = value;
             Log.WriteLine(value == null ? $"csos: {Name}: no IPv4 address" : $"csos: {Name}: IPv4 {value}");
+            if (value == null)
+                return;
+            foreach (var waiter in _configuredWaiters)
+                waiter.TrySetResult();
+            _configuredWaiters.Clear();
         }
+    }
+
+    /// <summary>Completes once it has an IPv4 configuration: now, if it has one.</summary>
+    public Task WhenIPv4Configured()
+    {
+        if (_ipv4 != null)
+            return Task.CompletedTask;
+        var waiter = new TaskCompletionSource();
+        _configuredWaiters.Add(waiter);
+        return waiter.Task;
     }
 
     /// <summary>The MAC addresses of the hosts on its link.</summary>
