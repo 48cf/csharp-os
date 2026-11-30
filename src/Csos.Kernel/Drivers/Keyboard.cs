@@ -52,18 +52,24 @@ internal static unsafe class Keyboard
     {
         s_dataPort = dataPort;
         s_statusPort = statusPort;
-        // Drop anything the controller has buffered.
-        while ((Port.In8(s_statusPort) & 1) != 0)
+        // Drop anything the controller has buffered (it holds a few bytes at most).
+        for (int i = 0; i < 32 && (Port.In8(s_statusPort) & 1) != 0; i++)
             Port.In8(s_dataPort);
         pin.Configure(configuration);
         s_subscription = pin.Subscribe("ps2-keyboard", OnInterrupt);
     }
 
-    /// <summary>Starts the keyboard where PCs have always had it: ports 0x60 and 0x64, ISA IRQ 1.</summary>
-    public static void StartLegacy()
+    /// <summary>
+    /// Starts the keyboard where PCs have always had it: ports 0x60 and 0x64, ISA IRQ 1. False
+    /// if there's no controller there (its status port reads as all ones, as nothing decodes it).
+    /// </summary>
+    public static bool StartLegacy()
     {
+        if (Port.In8(0x64) == 0xFF)
+            return false;
         var (pin, configuration) = GlobalIrqs.Isa(1);
         Start(0x60, 0x64, pin, configuration);
+        return true;
     }
 
     /// <summary>The next character typed, if there is one.</summary>

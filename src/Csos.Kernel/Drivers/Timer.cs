@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
@@ -60,16 +61,28 @@ internal static unsafe class Timer
         }
 
         // Count the APIC timer down over 10 PIT ticks (a tenth of a second).
-        using (pin.Subscribe("pit (measuring the local APIC timer)", () =>
+        Func<IrqResult> countTick = () =>
         {
             s_pitTicks++;
             return IrqResult.Handled;
-        }))
+        };
+        var measuring = pin.Subscribe("pit (measuring the local APIC timer)", countTick);
+        if (!PitInterruptArrives())
         {
-            WaitForPitTicks(1);
-            Lapic.StartCountdown(uint.MaxValue);
-            WaitForPitTicks(10);
+            // Some machines (QEMU's microvm) wire the PIT to I/O APIC pin 2, as PCs do, without
+            // the MADT override that says so.
+            measuring.Dispose();
+            pin = GlobalIrqs.Get(2);
+            pin.Configure(new IrqConfiguration(TriggerMode.Edge, Polarity.High));
+            measuring = pin.Subscribe("pit (measuring the local APIC timer)", countTick);
+            if (!PitInterruptArrives())
+                Panic.Halt("timer: the PIT's interrupt doesn't come, on its GSI or on pin 2");
+            Serial.WriteLine("csos: timer: the PIT interrupts on GSI 2, which the MADT doesn't say");
         }
+        WaitForPitTicks(1);
+        Lapic.StartCountdown(uint.MaxValue);
+        WaitForPitTicks(10);
+        measuring.Dispose();
         uint elapsed = uint.MaxValue - Lapic.CurrentCount;
 
         ApicTimerRate = (ulong)elapsed * Frequency / 10;
@@ -157,6 +170,37 @@ internal static unsafe class Timer
         Port.Out8(0x43, 0x34);
         Port.Out8(0x40, (byte)divisor);
         Port.Out8(0x40, (byte)(divisor >> 8));
+    }
+
+    /// <summary>
+    /// Whether the PIT's interrupt comes within five of its periods (50 ms), measured by its own
+    /// counter, which reloads every period whether or not the interrupt gets anywhere.
+    /// </summary>
+    private static bool PitInterruptArrives()
+    {
+        ulong start = System.Threading.Volatile.Read(ref s_pitTicks);
+        ushort last = ReadPitCount();
+        int reloads = 0;
+        // Bounded too, in case the PIT doesn't count at all.
+        for (long i = 0; reloads < 5 && i < 100_000_000; i++)
+        {
+            if (System.Threading.Volatile.Read(ref s_pitTicks) != start)
+                return true;
+            ushort now = ReadPitCount();
+            if (now > last)
+                reloads++;
+            last = now;
+        }
+        return System.Threading.Volatile.Read(ref s_pitTicks) != start;
+    }
+
+    /// <summary>Channel 0's count (latched, then read low byte first): it counts down, and reloads every period.</summary>
+    private static ushort ReadPitCount()
+    {
+        Port.Out8(0x43, 0x00);
+        byte low = Port.In8(0x40);
+        byte high = Port.In8(0x40);
+        return (ushort)(low | high << 8);
     }
 
     private static void WaitForPitTicks(ulong count)

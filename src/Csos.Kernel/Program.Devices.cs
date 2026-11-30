@@ -31,8 +31,8 @@ internal static partial class Program
         DeviceTree.Print();
         if (!Keyboard.Started)
         {
-            Serial.WriteLine("csos: keyboard: none in the device tree; trying the usual PS/2 ports");
-            Keyboard.StartLegacy();
+            bool started = Keyboard.StartLegacy();
+            Serial.WriteLine($"csos: keyboard: none in the device tree; {(started ? "using the usual PS/2 ports" : "no PS/2 controller at the usual ports either")}");
         }
     }
 
