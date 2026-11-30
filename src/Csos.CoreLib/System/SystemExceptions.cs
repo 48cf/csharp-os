@@ -81,6 +81,19 @@ public class InvalidOperationException : SystemException
     public InvalidOperationException(string message, Exception innerException) : base(message, innerException) { }
 }
 
+/// <summary>Work that was canceled.</summary>
+public class OperationCanceledException : SystemException
+{
+    public OperationCanceledException() : base("The operation was canceled.") { }
+    public OperationCanceledException(string message) : base(message) { }
+    public OperationCanceledException(string message, Exception innerException) : base(message, innerException) { }
+    public OperationCanceledException(System.Threading.CancellationToken token) : this() { CancellationToken = token; }
+    public OperationCanceledException(string message, System.Threading.CancellationToken token) : base(message) { CancellationToken = token; }
+
+    /// <summary>The token whose cancellation this is, if any.</summary>
+    public System.Threading.CancellationToken CancellationToken { get; }
+}
+
 public class NotSupportedException : SystemException
 {
     public NotSupportedException() : base("Specified method is not supported.") { }

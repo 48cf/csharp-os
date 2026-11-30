@@ -14,7 +14,10 @@ namespace Csosc.Tests.CodeGen;
 public partial class CodeGenTests
 {
     private const string Prelude = """
+        using System.Collections.Generic;
         using System.Runtime.InteropServices;
+        using System.Threading;
+        using System.Threading.Tasks;
 
         static unsafe partial class Program
         {
@@ -1722,7 +1725,9 @@ public partial class CodeGenTests
 
     private static string CompileToIRFor(string triple, string program, params string[] references)
     {
-        string source = Prelude + "static unsafe partial class Program\n{\n" + program + "\n}\n";
+        // Programs are an unsafe context, so they can use pointers; except async ones, since await isn't allowed in one.
+        string modifiers = program.Contains("async ") ? "static" : "static unsafe";
+        string source = Prelude + modifiers + " partial class Program\n{\n" + program + "\n}\n";
         string[] all = [.. references.Prepend(TestAssemblies.Runtime).Distinct()];
         using var context = new TypeSystemContext([TestAssemblies.Compile("Program", source, all), TestAssemblies.CoreLib, .. all]);
         string ir = ModuleWriter.Write(Compiler.Compile(context, Target.FromTriple(triple)));
