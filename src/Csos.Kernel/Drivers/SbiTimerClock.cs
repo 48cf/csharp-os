@@ -15,7 +15,8 @@ internal static unsafe class SbiTimerClock
 {
     private static ulong s_frequency;
     private static ulong s_countsPerTick;
-    private static ulong s_nextCompare;
+    // Each hart's timer's next deadline.
+    [ProcessorStatic] private static ulong s_nextCompare;
 
     /// <summary>Starts the clock, with time counting at the frequency (in Hz), and enables interrupts.</summary>
     public static void Start(RiscVLocalInterrupts hart, ulong timebaseFrequency)
@@ -38,6 +39,14 @@ internal static unsafe class SbiTimerClock
             return IrqResult.Handled;
         });
         Cpu.EnableInterrupts();
+    }
+
+    /// <summary>On another hart, as it starts: its timer ticks too.</summary>
+    public static void StartProcessor()
+    {
+        s_nextCompare = Supervisor.ReadTime() + s_countsPerTick;
+        Supervisor.SetTimer(s_nextCompare);
+        Supervisor.EnableInterrupts(1UL << RiscVLocalInterrupts.TimerCause);
     }
 
     private static void Stall(uint microseconds)

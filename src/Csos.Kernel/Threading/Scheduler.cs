@@ -331,6 +331,19 @@ internal static unsafe class Scheduler
         }
         if (--s_sliceLeft <= 0)
             s_rescheduleRequested = true;
+        // Idle, with something ready (that no interrupt asked this processor to run): run it.
+        if (s_current == s_idle && AnyReady())
+            s_rescheduleRequested = true;
+    }
+
+    private static bool AnyReady()
+    {
+        foreach (var queue in s_ready)
+        {
+            if (!queue.IsEmpty)
+                return true;
+        }
+        return false;
     }
 
     private static void AddSleeper(KernelThread thread, ulong wakeTick)
@@ -372,14 +385,41 @@ internal static unsafe class Scheduler
 
     // ---- Switching ----
 
-    /// <summary>Queues a thread ready to run, asking for a switch if it's more urgent than the running one.</summary>
+    /// <summary>
+    /// Queues a thread ready to run, asking for a switch if it's more urgent than the running one;
+    /// otherwise, if another processor is idle, interrupting it to run it.
+    /// </summary>
     private static void MakeReady(KernelThread thread)
     {
         thread.State = ThreadState.Ready;
         s_ready[(int)thread.Priority].Enqueue(thread);
         if (s_current == s_idle || thread.Priority > s_current.Priority)
             s_rescheduleRequested = true;
+        else
+            WakeIdleProcessor();
     }
+
+    /// <summary>Interrupts a processor that's idle (running its idle thread), if there's one, to look for something to run. Allocates nothing.</summary>
+    private static void WakeIdleProcessor()
+    {
+        var current = Processor.Current;
+        var all = Processor.All;
+        for (int i = 0; i < all.Count; i++)
+        {
+            var processor = all[i];
+            if (processor == current || !processor.IsScheduling)
+                continue;
+            var running = ProcessorStatics.On(processor.Block, ref s_current);
+            if (running != null && running == ProcessorStatics.On(processor.Block, ref s_idle))
+            {
+                InterProcessorInterrupts.Send(processor, ProcessorRequest.Reschedule);
+                return;
+            }
+        }
+    }
+
+    /// <summary>In an interrupt, another processor asking: has this one look for a more urgent thread (it's idle, and one's ready) as the interrupt ends.</summary>
+    internal static void RequestReschedule() => s_rescheduleRequested = true;
 
     /// <summary>Puts the running thread back in line, at the end of its priority's queue (unless it's the idle thread, which is never in one).</summary>
     private static void Requeue()

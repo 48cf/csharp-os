@@ -9,6 +9,10 @@ namespace Csos.Kernel.Memory;
 /// below it left unmapped as a guard (overflowing the stack faults there rather than overwriting
 /// whatever's below).
 /// </summary>
+/// <remarks>
+/// A freed stack stays mapped, kept for the next one of its size: unmapping it would need every
+/// other processor that ran the thread to drop what its TLB holds of it.
+/// </remarks>
 internal static unsafe class KernelStacks
 {
     /// <summary>Where the slots start: between the direct map and the heap.</summary>
@@ -25,6 +29,10 @@ internal static unsafe class KernelStacks
     // Which slots are taken (set bits), and what guards it. Fixed in size, so freeing a stack allocates nothing.
     private static readonly ulong[] s_taken = new ulong[SlotCount / 64];
     private static readonly SpinLock s_lock = new("kernel stacks");
+    // The stacks freed, still mapped, for Allocate to give out again: tops and sizes, the first
+    // s_kept of them. As big as there are slots, so keeping one allocates nothing.
+    private static readonly ulong[] s_keptTops = new ulong[SlotCount], s_keptSizes = new ulong[SlotCount];
+    private static int s_kept;
 
     /// <summary>
     /// Maps a stack of at least the size (rounded up to pages), and returns its top (its bottom is
@@ -35,6 +43,8 @@ internal static unsafe class KernelStacks
         if (size == 0 || size > MaxSize)
             throw new ArgumentOutOfRangeException(nameof(size));
         size = PhysicalMemory.AlignUp(size, Paging.PageSize);
+        if (TakeKept(size) is var kept and not 0)
+            return kept;
         int slot = TakeSlot();
         if (slot < 0)
             throw new OutOfMemoryException();
@@ -53,13 +63,31 @@ internal static unsafe class KernelStacks
         return top;
     }
 
-    /// <summary>Unmaps the stack Allocate returned the top of, and frees its memory and slot. Allocates nothing.</summary>
+    /// <summary>Gives back the stack Allocate returned the top of (of the size it was asked for), to be given out again. Allocates nothing.</summary>
     public static void Free(ulong top, ulong size)
     {
         size = PhysicalMemory.AlignUp(size, Paging.PageSize);
-        int slot = (int)((top - Base) / SlotSize) - 1;
-        Unmap(top - size, top);
-        FreeSlot(slot);
+        using var _ = s_lock.Lock();
+        s_keptTops[s_kept] = top;
+        s_keptSizes[s_kept] = size;
+        s_kept++;
+    }
+
+    /// <summary>A kept stack of the size, taken; 0 if there's none.</summary>
+    private static ulong TakeKept(ulong size)
+    {
+        using var _ = s_lock.Lock();
+        for (int i = 0; i < s_kept; i++)
+        {
+            if (s_keptSizes[i] != size)
+                continue;
+            ulong top = s_keptTops[i];
+            s_kept--;
+            s_keptTops[i] = s_keptTops[s_kept];
+            s_keptSizes[i] = s_keptSizes[s_kept];
+            return top;
+        }
+        return 0;
     }
 
     /// <summary>Whether the address is in a stack's guard page (or an unmapped part of its slot): a stack overflow, if it faulted.</summary>

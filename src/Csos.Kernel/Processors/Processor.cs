@@ -4,6 +4,7 @@ using System.Runtime.InteropServices;
 using System.Threading;
 using Csos.Hardware;
 using Csos.Kernel.Boot;
+using Csos.Kernel.Drivers;
 using Csos.Kernel.Interrupts;
 using Csos.Kernel.Memory;
 using Csos.Kernel.Tasks;
@@ -47,8 +48,16 @@ internal sealed unsafe class Processor
     /// <summary>Whether it's running the kernel: it's set itself up, after being started.</summary>
     public bool IsStarted => Volatile.Read(ref _started);
 
-    // Set by the processor once it's set itself up (read by the one starting it).
+    // Set by the processor once it's set itself up (read by the one starting it); and once it
+    // runs threads (with its timer ticking, and interrupted when one's ready for it).
     private bool _started;
+    private bool _scheduling;
+
+    /// <summary>
+    /// Whether it runs threads: the boot processor does, and each other once it's started, if
+    /// processors can interrupt each other (to stop for collections, and to wake idle ones).
+    /// </summary>
+    public bool IsScheduling => Volatile.Read(ref _scheduling);
 
     // The thread what it runs on is, once it's started: its idle thread.
     private KernelThread _idle;
@@ -75,7 +84,7 @@ internal sealed unsafe class Processor
     public static void InitializeBoot()
     {
         var mp = Limine.Mp;
-        var boot = new Processor(0, ProcessorStatics.BootBlock, mp != null ? mp->BootHardwareId : 0) { _started = true };
+        var boot = new Processor(0, ProcessorStatics.BootBlock, mp != null ? mp->BootHardwareId : 0) { _started = true, _scheduling = true };
         s_all = new List<Processor> { boot };
         s_current = boot;
         // Written and read back through the register: is it pointing at the block?
@@ -264,9 +273,19 @@ internal sealed unsafe class Processor
         if (InterProcessorInterrupts.Available)
         {
             if (Arch.IsX86_64)
+            {
                 Lapic.InitializeProcessor();
+                PcClock.StartProcessor();
+            }
             else if (Arch.IsAArch64)
+            {
                 Program.Gic.InitializeProcessor();
+                ArmTimerClock.StartProcessor();
+            }
+            else
+            {
+                SbiTimerClock.StartProcessor();
+            }
             InterProcessorInterrupts.InitializeProcessor();
         }
         Log.Write("csos: processors: processor ");
@@ -276,9 +295,14 @@ internal sealed unsafe class Processor
         Log.Write('\n');
         Volatile.Write(ref processor._started, true);
 
-        // Nothing to do here yet but answer other processors: wait, with interrupts on if they can interrupt it.
+        // This is its idle thread now: the scheduler switches from it to threads ready to run, at
+        // its timer's ticks and when interrupted to. Without inter-processor interrupts, it can't
+        // be stopped for collections, so it runs nothing, and waits with interrupts off.
         if (InterProcessorInterrupts.Available)
+        {
+            Volatile.Write(ref processor._scheduling, true);
             Cpu.EnableInterrupts();
+        }
         while (true)
             Cpu.Halt();
     }

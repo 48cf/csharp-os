@@ -15,7 +15,8 @@ internal static unsafe class ArmTimerClock
 {
     private static ulong s_frequency;
     private static ulong s_countsPerTick;
-    private static ulong s_nextCompare;
+    // Each processor's timer's next compare value.
+    [ProcessorStatic] private static ulong s_nextCompare;
 
     /// <summary>Whether the timer's registers are the EL2 virtual timer's (so its interrupt is that one's, not the EL1 virtual timer's).</summary>
     public static bool AtEl2 => SystemRegisters.ReadCurrentEl() == 2;
@@ -47,6 +48,15 @@ internal static unsafe class ArmTimerClock
         });
         GenericTimer.WriteVirtualControl(1); // enabled, its interrupt not masked
         Cpu.EnableInterrupts();
+    }
+
+    /// <summary>On another processor, as it starts: its timer ticks too (its interrupt, a PPI, is enabled with its redistributor).</summary>
+    public static void StartProcessor()
+    {
+        GenericTimer.WriteVirtualControl(0);
+        s_nextCompare = GenericTimer.ReadVirtualCount() + s_countsPerTick;
+        GenericTimer.WriteVirtualCompare(s_nextCompare);
+        GenericTimer.WriteVirtualControl(1);
     }
 
     private static void Stall(uint microseconds)

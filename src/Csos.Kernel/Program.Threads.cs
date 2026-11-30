@@ -29,6 +29,8 @@ internal static partial class Program
     private sealed class Counter
     {
         public long Count;
+        // Which processors (by Id, as bits) the thread counting has run on.
+        public ulong Processors;
     }
 
     /// <summary>
@@ -54,6 +56,13 @@ internal static partial class Program
             RunThread("spinner 2", () => secondSaw = Spin(second, first, end, 2)));
         if (firstSaw == 0 || secondSaw == 0)
             Panic.Halt($"threads: threads that never block weren't preempted (they saw each other's counts change {firstSaw} and {secondSaw} times)");
+        // With several processors running threads, the two spread across them.
+        int scheduling = 0;
+        for (int i = 0; i < Processor.All.Count; i++)
+            scheduling += Processor.All[i].IsScheduling ? 1 : 0;
+        int processorsUsed = BitCount(first.Processors | second.Processors);
+        if (scheduling > 1 && processorsUsed < 2)
+            Panic.Halt($"threads: {scheduling} processors run threads, but two busy ones only ever ran on one");
 
         // Threads that yield between reading the count and writing it back, so it's lost without the mutex.
         var mutex = new Mutex();
@@ -93,7 +102,7 @@ internal static partial class Program
 
         // With preemption disabled, a thread runs on, with another ready (on one processor, where
         // nothing else can run that one meanwhile); once it's enabled again, the other gets its turn.
-        if (Processor.All.Count == 1)
+        if (scheduling == 1)
         {
             var spun = new Counter();
             bool stop = false;
@@ -130,7 +139,7 @@ internal static partial class Program
         if (firstValue != 42 || secondValue != 42 || SlowlyInitialized.Runs != 1)
             Panic.Halt($"threads: a static constructor ran {SlowlyInitialized.Runs} times, and its threads saw {firstValue} and {secondValue}");
 
-        Log.WriteLine($"csos: threads ok: {Scheduler.Switches - switches} switches; 30 ms took {slept} ms asleep, {waited} ms waiting for a delay");
+        Log.WriteLine($"csos: threads ok: {Scheduler.Switches - switches} switches, on {processorsUsed} of {scheduling} processors; 30 ms took {slept} ms asleep, {waited} ms waiting for a delay");
     }
 
     /// <summary>
@@ -148,6 +157,7 @@ internal static partial class Program
         {
             long count = Volatile.Read(ref mine.Count) + 1;
             Volatile.Write(ref mine.Count, count);
+            mine.Processors |= 1UL << Processor.Current.Id;
             long now = Volatile.Read(ref other.Count);
             if (now != seen)
             {
@@ -164,6 +174,14 @@ internal static partial class Program
                 Panic.Halt($"threads: an array only a thread's stack referred to was collected ({kept[i]} where {id * 1000 + i} was)");
         }
         return changes;
+    }
+
+    private static int BitCount(ulong bits)
+    {
+        int count = 0;
+        for (; bits != 0; bits &= bits - 1)
+            count++;
+        return count;
     }
 
     /// <summary>Waits busily (without blocking) until the clock has ticked as many times.</summary>

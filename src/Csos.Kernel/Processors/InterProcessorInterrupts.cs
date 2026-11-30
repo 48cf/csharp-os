@@ -3,6 +3,7 @@ using System.Threading;
 using Csos.Hardware;
 using Csos.Hardware.RiscV;
 using Csos.Kernel.Interrupts;
+using Csos.Kernel.Threading;
 using Csos.Kernel.Traps;
 using Csos.Runtime;
 
@@ -17,6 +18,8 @@ internal enum ProcessorRequest
     Ping = 1,
     /// <summary>Stop until the collection going on is over (CollectionPause).</summary>
     Stop = 2,
+    /// <summary>Look for a thread to run: one's ready, and it's idle.</summary>
+    Reschedule = 4,
 }
 
 /// <summary>
@@ -102,5 +105,7 @@ internal static unsafe class InterProcessorInterrupts
             Interlocked.Increment(ref s_pings);
         if ((requests & ProcessorRequest.Stop) != 0)
             CollectionPause.StopIfAsked();
+        if ((requests & ProcessorRequest.Reschedule) != 0)
+            Scheduler.RequestReschedule();
     }
 }

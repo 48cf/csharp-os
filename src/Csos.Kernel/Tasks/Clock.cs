@@ -1,3 +1,4 @@
+using Csos.Kernel.Processors;
 using System;
 using System.Collections.Generic;
 using System.Threading;
@@ -31,12 +32,19 @@ internal static unsafe class Clock
     /// <summary>Milliseconds since the clock started.</summary>
     public static ulong Milliseconds => Ticks * 1000 / Frequency;
 
-    /// <summary>A tick has passed: the clock source calls this, in its interrupt.</summary>
+    /// <summary>
+    /// A tick has passed: the clock source calls this, in its interrupt, on every processor
+    /// whose timer it runs. Only the boot processor's counts time; each processor's counts
+    /// down its scheduler's slice.
+    /// </summary>
     public static void Tick()
     {
-        s_ticks++;
-        if (s_ticks >= Volatile.Read(ref s_nextDeadline))
-            s_delaysDue?.Raise();
+        if (Processor.Current is not { Id: > 0 })
+        {
+            s_ticks++;
+            if (s_ticks >= Volatile.Read(ref s_nextDeadline))
+                s_delaysDue?.Raise();
+        }
         Scheduler.Tick();
     }
 

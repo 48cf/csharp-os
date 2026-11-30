@@ -1,4 +1,5 @@
 using System;
+using System.Threading;
 using Csos.Kernel.Interrupts;
 using Csos.Kernel.Memory;
 using Csos.Kernel.Tasks;
@@ -70,7 +71,7 @@ internal sealed unsafe class KernelThread
             throw new ArgumentOutOfRangeException(nameof(stackSize));
         Name = name;
         StackSize = stackSize;
-        Id = ++s_lastId;
+        Id = Interlocked.Increment(ref s_lastId);
     }
 
     /// <summary>The thread already running on the boot stack, which ends at the top.</summary>
@@ -78,7 +79,7 @@ internal sealed unsafe class KernelThread
     {
         Name = name;
         StackTop = stackTop;
-        Id = ++s_lastId;
+        Id = Interlocked.Increment(ref s_lastId);
         State = ThreadState.Running;
     }
 

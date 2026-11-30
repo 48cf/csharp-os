@@ -82,6 +82,13 @@ internal static unsafe class PcClock
         Lapic.StartPeriodic(ApicTimerVector, (uint)(ApicTimerRate / Clock.Frequency));
     }
 
+    /// <summary>On another processor, as it starts: its local APIC's timer ticks too (at the rate the boot processor measured).</summary>
+    public static void StartProcessor()
+    {
+        if (ApicTimerRate != 0)
+            Lapic.StartPeriodic(ApicTimerVector, (uint)(ApicTimerRate / Clock.Frequency));
+    }
+
     private static void Stall(uint microseconds)
     {
         if (!Arch.IsX86_64)
