@@ -6,7 +6,7 @@ namespace Csos.Fdt.Tests;
 internal static class Dts
 {
     /// <summary>The source, with the /dts-v1/; header, compiled and read.</summary>
-    public static Fdt Parse(string source) => Fdt.Parse(Compile(source));
+    public static FlattenedDeviceTree Parse(string source) => FlattenedDeviceTree.Parse(Compile(source));
 
     public static byte[] Compile(string source)
     {
@@ -36,5 +36,5 @@ internal static class Dts
 /// <summary>The device trees QEMU's machines have (from make fdt-dump).</summary>
 internal static class Trees
 {
-    public static Fdt Load(string name) => Fdt.Parse(File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "Trees", name + ".dtb")));
+    public static FlattenedDeviceTree Load(string name) => FlattenedDeviceTree.Parse(File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "Trees", name + ".dtb")));
 }

@@ -12,7 +12,7 @@ public sealed class FdtProperty(string name, byte[] value)
 
     /// <summary>The value as one cell.</summary>
     public uint AsU32() => Value.Length == 4
-        ? Fdt.ReadU32(Value, 0)
+        ? FlattenedDeviceTree.ReadU32(Value, 0)
         : throw new FdtException($"{Name} is {Value.Length} bytes, not a 32-bit cell");
 
     /// <summary>The value as big-endian cells.</summary>
@@ -22,12 +22,12 @@ public sealed class FdtProperty(string name, byte[] value)
             throw new FdtException($"{Name} is {Value.Length} bytes, not a whole number of cells");
         var cells = new uint[Value.Length / 4];
         for (int i = 0; i < cells.Length; i++)
-            cells[i] = Fdt.ReadU32(Value, i * 4);
+            cells[i] = FlattenedDeviceTree.ReadU32(Value, i * 4);
         return cells;
     }
 
     /// <summary>The value as a string (the first, if it's a list).</summary>
-    public string AsString() => Value.Length == 0 ? "" : Fdt.ReadString(Value, 0, out _);
+    public string AsString() => Value.Length == 0 ? "" : FlattenedDeviceTree.ReadString(Value, 0, out _);
 
     /// <summary>The value as a list of strings, each NUL-terminated.</summary>
     public string[] AsStrings()
@@ -35,7 +35,7 @@ public sealed class FdtProperty(string name, byte[] value)
         var strings = new List<string>();
         for (int offset = 0; offset < Value.Length;)
         {
-            strings.Add(Fdt.ReadString(Value, offset, out int length));
+            strings.Add(FlattenedDeviceTree.ReadString(Value, offset, out int length));
             offset += length + 1;
         }
         return strings.ToArray();
@@ -65,14 +65,14 @@ public sealed class FdtNode
     private readonly List<FdtNode> _children = new();
     private readonly List<FdtProperty> _properties = new();
 
-    internal FdtNode(Fdt tree, FdtNode parent, string name)
+    internal FdtNode(FlattenedDeviceTree tree, FdtNode parent, string name)
     {
         Tree = tree;
         Parent = parent;
         Name = name;
     }
 
-    public Fdt Tree { get; }
+    public FlattenedDeviceTree Tree { get; }
     /// <summary>The node above it; null for the root.</summary>
     public FdtNode Parent { get; }
     /// <summary>"serial@9000000"; the root's is "".</summary>

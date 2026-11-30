@@ -24,7 +24,7 @@ public readonly struct FdtReservation(ulong address, ulong size) : IEquatable<Fd
 /// registers are, and how its interrupts are wired. Nodes, properties and the strings they hold
 /// are copied out of the blob, so it can go once it's been read.
 /// </summary>
-public sealed class Fdt
+public sealed class FlattenedDeviceTree
 {
     private const uint Magic = 0xd00dfeed;
     private const uint BeginNode = 1, EndNode = 2, Prop = 3, Nop = 4, End = 9;
@@ -34,7 +34,7 @@ public sealed class Fdt
     private readonly Dictionary<uint, FdtNode> _byPhandle = new();
     private readonly List<FdtReservation> _reservations = new();
 
-    private Fdt() { }
+    private FlattenedDeviceTree() { }
 
     public FdtNode Root { get; private set; }
 
@@ -52,7 +52,7 @@ public sealed class Fdt
     }
 
     /// <summary>Reads a device tree from its blob.</summary>
-    public static Fdt Parse(ReadOnlySpan<byte> blob)
+    public static FlattenedDeviceTree Parse(ReadOnlySpan<byte> blob)
     {
         uint size = TotalSize(blob);
         if (blob.Length < 40 || size > blob.Length || size < 40)
@@ -66,7 +66,7 @@ public sealed class Fdt
         if (structOffset + (ulong)structSize > size || stringsOffset + (ulong)stringsSize > size || reservationsOffset >= size)
             throw new FdtException("a block runs past the end of the blob");
 
-        var tree = new Fdt { BootCpuId = ReadU32(blob, 28) };
+        var tree = new FlattenedDeviceTree { BootCpuId = ReadU32(blob, 28) };
         tree.ReadReservations(blob, (int)reservationsOffset);
         tree.ReadStructure(blob.Slice((int)structOffset, (int)structSize), blob.Slice((int)stringsOffset, (int)stringsSize));
         return tree;

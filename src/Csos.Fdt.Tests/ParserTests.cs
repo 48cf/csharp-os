@@ -116,8 +116,8 @@ public class ParserTests
     [Fact]
     public void BadBlobsThrow()
     {
-        Assert.Throws<FdtException>(() => Fdt.Parse(new byte[64]));
+        Assert.Throws<FdtException>(() => FlattenedDeviceTree.Parse(new byte[64]));
         byte[] blob = Dts.Compile("/ { };");
-        Assert.Throws<FdtException>(() => Fdt.Parse(blob.AsSpan(0, blob.Length - 8)));
+        Assert.Throws<FdtException>(() => FlattenedDeviceTree.Parse(blob.AsSpan(0, blob.Length - 8)));
     }
 }
