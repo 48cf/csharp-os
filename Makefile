@@ -12,7 +12,8 @@
 # make test       run csosc's tests (needs LLVM's opt and lli on PATH), Csos.Acpi's (needs iasl) and Csos.Fdt's (needs dtc)
 # make clean      remove build/
 #
-# The first make iso downloads Limine's binary release into build/limine.
+# The first make iso downloads Limine's binary release into build/limine; and, for arm, the first
+# boot downloads EDK2's UEFI firmware (osdev0's stable builds) into build/edk2-ovmf.
 #
 # ARCH=x86_64 (the default) or ARCH=aarch64 says which architecture the kernel, the image and
 # QEMU are for: make ARCH=aarch64 run.
@@ -39,12 +40,13 @@ EFI_LOADER := BOOTX64.EFI
 boot-media = -cdrom $(1)
 else ifeq ($(ARCH),aarch64)
 QEMU ?= qemu-system-aarch64
-# QEMU's arm virt machine, booted by UEFI (AAVMF, EDK2 for arm), which passes Limine QEMU's device
-# tree once there's no ACPI; with a virtio-rng on virtio-mmio too (modern, not legacy). (The ISO
-# goes on a virtio disk: virt has no CD-ROM drive.)
-AAVMF ?= $(firstword $(wildcard /usr/share/AAVMF/AAVMF_CODE.fd /usr/share/qemu-efi-aarch64/QEMU_EFI.fd /usr/share/edk2/aarch64/QEMU_EFI.fd))
-QEMUFLAGS ?= -M virt,gic-version=3,acpi=off -cpu cortex-a72 -m 256M -bios $(AAVMF) $(DEVICES) \
-	-global virtio-mmio.force-legacy=false -device virtio-rng-device
+# QEMU's arm virt machine, booted by UEFI (EDK2, in its flash), which passes Limine QEMU's device
+# tree once there's no ACPI; with a virtio-rng on virtio-mmio too (modern, not legacy), and a
+# ramfb: a framebuffer in RAM, which UEFI sets up and Limine passes on. (The ISO goes on a virtio
+# disk: virt has no CD-ROM drive.)
+QEMUFLAGS ?= -M virt,gic-version=3,acpi=off -cpu cortex-a72 -m 256M \
+	-drive if=pflash,unit=0,format=raw,file=$(EDK2)/ovmf-code-aarch64.fd,readonly=on $(DEVICES) \
+	-global virtio-mmio.force-legacy=false -device virtio-rng-device -device ramfb
 KVM :=
 CLANGFLAGS :=
 LDEMULATION := aarch64elf
@@ -69,6 +71,9 @@ ASSEMBLIES := \
 	$(BIN)/Csos.CoreLib/debug/Csos.CoreLib.dll
 
 LIMINE := build/limine
+EDK2 := build/edk2-ovmf
+# What booting needs downloaded first: UEFI firmware, where QEMU doesn't boot by BIOS.
+FIRMWARE := $(if $(filter x86_64,$(ARCH)),,$(EDK2))
 LIMINE_BRANCH := v11.x-binary
 ISO := $(OUT)/csos.iso
 
@@ -87,6 +92,13 @@ kernel: all
 	for source in $(ASM); do clang --target=$(TARGET) -c $$source -o $(OUT)/$$(basename $$source .S).o || exit 1; done
 	ld.lld -m $(LDEMULATION) -nostdlib -static -z max-page-size=0x1000 --eh-frame-hdr -T $(PLATFORM)/linker.ld \
 		$(patsubst $(PLATFORM)/%.S,$(OUT)/%.o,$(ASM)) $(OUT)/kernel.o -o $(OUT)/kernel.elf
+
+# osdev0's builds of EDK2, one for each architecture QEMU emulates.
+$(EDK2):
+	rm -rf $(EDK2) $(EDK2).tar.gz
+	mkdir -p build
+	curl -fL -o $(EDK2).tar.gz https://github.com/osdev0/edk2-ovmf-stable-bins/releases/latest/download/edk2-ovmf-bins.tar.gz
+	mkdir -p $(EDK2).d && tar -xzf $(EDK2).tar.gz -C $(EDK2).d && mv $(EDK2).d/edk2-ovmf-bins $(EDK2) && rm -rf $(EDK2).d $(EDK2).tar.gz
 
 $(LIMINE)/limine:
 	rm -rf $(LIMINE)
@@ -117,7 +129,7 @@ build/disk.img:
 	printf 'csos test disk\n' > $@
 	truncate -s 1M $@
 
-run: iso
+run: iso $(FIRMWARE)
 	$(QEMU) $(QEMUFLAGS) $(KVM) $(call boot-media,$(ISO)) -serial stdio
 
 # QEMU's microvm: no PCI, virtio devices on memory-mapped registers (version 2, not legacy),
@@ -132,13 +144,13 @@ MICROVMFLAGS := -M microvm,acpi=on,pit=on,pic=on,rtc=on -m 256M -bios $(MICROVM_
 # the PIT as the clock, and virtio polled); and on microvm (virtio over MMIO). On arm, once, on virt
 # (with TCG, so it's given longer).
 ifeq ($(ARCH),x86_64)
-boot-test: iso
+boot-test: iso $(FIRMWARE)
 	tools/boot-test.sh $(ISO) "csos: boot ok"
 	$(call make-iso,$(OUT)/csos-noapic.iso,noapic)
 	tools/boot-test.sh $(OUT)/csos-noapic.iso "csos: boot ok"
 	QEMUFLAGS="$(MICROVMFLAGS)" tools/boot-test.sh $(ISO) "csos: boot ok"
 else
-boot-test: iso
+boot-test: iso $(FIRMWARE)
 	tools/boot-test.sh $(ISO) "csos: boot ok" 120
 endif
 
@@ -146,7 +158,7 @@ endif
 # on purpose, and must stop with a backtrace.
 # (arm boots under TCG, so it's given longer.)
 BOOT_TIMEOUT := $(if $(filter aarch64,$(ARCH)),120,30)
-fault-test: kernel $(LIMINE)/limine
+fault-test: kernel $(LIMINE)/limine $(FIRMWARE)
 	$(call make-iso,$(OUT)/csos-page-fault.iso,test=page-fault)
 	tools/boot-test.sh $(OUT)/csos-page-fault.iso "csos: backtrace:" $(BOOT_TIMEOUT)
 	$(call make-iso,$(OUT)/csos-stack-overflow.iso,test=stack-overflow)

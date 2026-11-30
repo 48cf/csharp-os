@@ -322,16 +322,17 @@ linker to find: in C under lli, in assembly, or exported by another csos assembl
 
 Needs the .NET 10 SDK, LLVM (clang, ld.lld, and `opt` and `lli` for the tests), ACPICA's tools
 (`iasl` for the tests, `acpixtract` for `make acpi-dump`), QEMU's user mode for aarch64 for the tests, and xorriso and QEMU to boot (with its
-SeaBIOS for microvm, `bios-microvm.bin`, for `make boot-test`; and for arm, `qemu-system-aarch64`
-and AAVMF, EDK2's UEFI for it). The first `make iso` downloads Limine's binary release into
-`build/limine`.
+SeaBIOS for microvm, `bios-microvm.bin`, for `make boot-test`; and for arm,
+`qemu-system-aarch64`). The first `make iso` downloads Limine's binary release into
+`build/limine`, and the first arm boot EDK2's UEFI firmware (osdev0's stable builds) into
+`build/edk2-ovmf`.
 
 `ARCH` says which architecture the kernel is built and booted for: `x86_64` (the default) or
 `aarch64`, as in `make ARCH=aarch64 run`. On arm, QEMU's `virt` machine boots it by UEFI, which
 passes the kernel QEMU's device tree. It boots the way it does on x86-64, with the PL011 the
 device tree's `/chosen` names as its console (what's logged before the kernel finds it waits
 for it): virtio over PCI (INTx, so far: no MSIs without a GICv3 ITS driver) and over
-virtio-mmio, but no keyboard or mouse.
+virtio-mmio, and the framebuffer of QEMU's ramfb, which UEFI sets up; but no keyboard or mouse.
 
     make        # build csosc and the IL under build/bin/
     make kernel # compile and link the kernel: build/$ARCH/kernel.ll, build/$ARCH/kernel.elf
