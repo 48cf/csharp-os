@@ -199,7 +199,7 @@ public sealed partial class AmlInterpreter
     }
 
     /// <summary>Whether the device's _HID or _CID says it's a PCI or PCI Express host bridge.</summary>
-    private bool IsPciRootBridge(AcpiNode device)
+    public bool IsPciRootBridge(AcpiNode device)
     {
         foreach (string name in new[] { "_HID", "_CID" })
         {
