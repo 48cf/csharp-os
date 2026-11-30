@@ -4,8 +4,10 @@ namespace Csos.Kernel;
 
 /// <summary>
 /// The kernel's log: what it says goes to the console, a character at a time, once there's one
-/// (a serial port, so far). Until then, what's written waits in a buffer (the first 16 KiB of
-/// it), and comes out then. It allocates nothing: it works before the heap does.
+/// (a serial port, so far). Until then, what's written waits in a buffer (the first 64 KiB of
+/// it), and comes out then; it also goes straight out to the early console, if there's one (a
+/// debug port, which can't be counted on to be read by anything). It allocates nothing: it works
+/// before the heap does.
 /// </summary>
 internal static unsafe class Log
 {
@@ -13,15 +15,30 @@ internal static unsafe class Log
     [StructLayout(LayoutKind.Sequential, Size = EarlySize)]
     private struct EarlyBuffer { private byte _first; }
 
-    private const int EarlySize = 16 * 1024;
+    private const int EarlySize = 64 * 1024;
     private static EarlyBuffer s_early;
     private static int s_earlyLength;
-    private static delegate*<char, void> s_console;
+    private static delegate*<char, void> s_console, s_earlyConsole;
 
-    /// <summary>Has the log written out by the console's function, starting with what's been written so far.</summary>
+    /// <summary>Whether there's a console yet (not just an early one).</summary>
+    public static bool HasConsole => s_console != null;
+
+    /// <summary>Has what's written until there's a console go out by the function too (as well as waiting for the console).</summary>
+    public static void SetEarlyConsole(delegate*<char, void> console)
+    {
+        s_earlyConsole = console;
+        fixed (EarlyBuffer* early = &s_early)
+        {
+            for (int i = 0; i < s_earlyLength; i++)
+                console((char)((byte*)early)[i]);
+        }
+    }
+
+    /// <summary>Has the log written out by the console's function, starting with what's been written so far (and not by the early console any more).</summary>
     public static void SetConsole(delegate*<char, void> console)
     {
         s_console = console;
+        s_earlyConsole = null;
         fixed (EarlyBuffer* early = &s_early)
         {
             for (int i = 0; i < s_earlyLength; i++)
@@ -38,6 +55,9 @@ internal static unsafe class Log
             console(c);
             return;
         }
+        var earlyConsole = s_earlyConsole;
+        if (earlyConsole != null)
+            earlyConsole(c);
         if (s_earlyLength < EarlySize)
         {
             fixed (EarlyBuffer* early = &s_early)

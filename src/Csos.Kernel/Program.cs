@@ -23,6 +23,7 @@ internal static unsafe partial class Program
     [UnmanagedCallersOnly]
     private static void Main(KernelImage* image)
     {
+        DebugPort.Start();
         Uart16550.StartCom1();
         Log.WriteLine("csos: hello from C#");
         if (Arch.IsAArch64)
