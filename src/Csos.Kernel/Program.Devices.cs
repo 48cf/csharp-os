@@ -5,6 +5,7 @@ using Csos.Kernel.Acpi;
 using Csos.Kernel.Devices;
 using Csos.Kernel.Drivers;
 using Csos.Kernel.Drivers.Virtio;
+using Csos.Kernel.Drivers.Xhci;
 using Csos.Kernel.Fdt;
 using Csos.Kernel.Pci;
 using Csos.Kernel.Tasks;
@@ -30,6 +31,7 @@ internal static partial class Program
         DeviceTree.Register(new VirtioEntropyDriver());
         DeviceTree.Register(new VirtioBlockDriver());
         DeviceTree.Register(new VirtioInputDriver());
+        DeviceTree.Register(new XhciDriver());
         if (FdtDevices.Tree != null)
         {
             FdtDevices.Enumerate();
