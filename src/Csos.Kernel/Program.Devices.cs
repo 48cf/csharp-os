@@ -9,6 +9,7 @@ using Csos.Kernel.Drivers.Virtio;
 using Csos.Kernel.Drivers.Xhci;
 using Csos.Kernel.Fdt;
 using Csos.Kernel.Pci;
+using Csos.Kernel.Scsi;
 using Csos.Kernel.Tasks;
 
 namespace Csos.Kernel;
@@ -34,6 +35,7 @@ internal static partial class Program
         DeviceTree.Register(new VirtioInputDriver());
         DeviceTree.Register(new XhciDriver());
         DeviceTree.Register(new UsbHidDriver());
+        DeviceTree.Register(new ScsiDiskDriver());
         if (FdtDevices.Tree != null)
         {
             FdtDevices.Enumerate();
