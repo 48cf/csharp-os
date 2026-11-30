@@ -164,7 +164,7 @@ internal sealed unsafe class PciFunction : Device
         int count = HeaderType switch { 0 => 6, 1 => 2, _ => 0 };
         if (count == 0)
             return;
-        using var _ = Idt.DisableInterrupts();
+        using var _ = InterruptState.Disable();
         ushort command = Command;
         if (Class != 0x06 || Subclass != 0x00)
             Command = (ushort)(command & ~(IoSpaceEnable | MemorySpaceEnable));

@@ -1,0 +1,312 @@
+using System.Threading;
+using Csos.Fdt;
+using Csos.Hardware.Arm64;
+using Csos.Kernel.Devices;
+using Csos.Kernel.Drivers;
+using Csos.Kernel.Memory;
+
+namespace Csos.Kernel.Interrupts;
+
+/// <summary>
+/// A GICv3, the interrupt controller AArch64 machines have (QEMU's virt among them): its
+/// distributor, which SPIs (shared peripheral interrupts, INTIDs 32 to 1019) go through; this
+/// processor's redistributor, which has its SGIs and PPIs (private to it: 0 to 15 and 16 to 31,
+/// the timers' among them); and its CPU interface, the ICC_* system registers. Each INTID the
+/// kernel uses is an <see cref="IrqPin"/>.
+/// </summary>
+/// <remarks>
+/// Interrupts are Group 1, which are IRQs. With a single security state (no secure firmware, as
+/// on QEMU's virt), Group 0 ones would be FIQs, acknowledged through their own registers: the
+/// FIQ path takes those, though nothing is put in Group 0 yet. Every interrupt has the same
+/// priority, and SPIs go to this processor.
+/// </remarks>
+internal sealed unsafe class GicV3 : IArmInterruptController, IFdtInterruptController
+{
+    // Distributor registers.
+    private const int DistributorControl = 0x0, DistributorType = 0x4;
+    private const int GroupRegisters = 0x80, SetEnableRegisters = 0x100, ClearEnableRegisters = 0x180;
+    private const int ClearPendingRegisters = 0x280, PriorityRegisters = 0x400, ConfigurationRegisters = 0xC00;
+    private const int RouteRegisters = 0x6000;
+    // GICD_CTLR: groups enabled (with one security state, Group 0 and Group 1; with two, as
+    // non-secure software sees it, Group 1 twice over), affinity routing, and RWP: a write is
+    // still taking effect.
+    private const uint EnableGroup0 = 1 << 0, EnableGroup1 = 1 << 1, AffinityRouting = 1 << 4;
+    private const uint DistributorWritePending = 1u << 31;
+
+    // Redistributor registers (its first 64 KiB frame), and its SGI frame's after it.
+    private const int RedistributorControl = 0x0, RedistributorType = 0x8, RedistributorWaker = 0x14;
+    private const int SgiFrame = 0x10000;
+    private const uint RedistributorWritePending = 1 << 3;
+    private const uint ProcessorSleep = 1 << 1, ChildrenAsleep = 1 << 2;
+    // GICR_TYPER: the last redistributor of its region; and VLPIs, whose two more frames each has.
+    private const ulong LastRedistributor = 1 << 4, VirtualLpis = 1 << 1;
+
+    /// <summary>INTIDs 1020 to 1023 aren't interrupts: acknowledging gives them when nothing is pending.</summary>
+    private const uint FirstSpecial = 1020;
+    private const byte Priority = 0xA0;
+
+    private readonly byte* _distributor;
+    private readonly byte* _redistributor;
+    private readonly ulong _affinity;
+    private readonly uint _lines;
+    // The pins made so far, by INTID: made by Pin (never in an interrupt), read by the dispatch.
+    private readonly GicPin[] _pins;
+
+    private GicV3(byte* distributor, byte* redistributor, ulong affinity)
+    {
+        _distributor = distributor;
+        _redistributor = redistributor;
+        _affinity = affinity;
+        // GICD_TYPER's ITLinesNumber: 32 × (N + 1) INTIDs, up to the special ones.
+        uint lines = 32 * ((Read32(_distributor, DistributorType) & 0x1F) + 1);
+        _lines = lines < FirstSpecial ? lines : FirstSpecial;
+        _pins = new GicPin[_lines];
+    }
+
+    /// <summary>INTIDs below this are the controller's (SGIs, PPIs and its SPIs).</summary>
+    public uint Lines => _lines;
+
+    /// <summary>
+    /// Starts the GICv3 the device tree describes, if there's one: every interrupt masked until a
+    /// driver configures and subscribes to its pin. Then it takes the processor's IRQs and FIQs,
+    /// and the device tree's interrupts that go to it. Null if there's none.
+    /// </summary>
+    public static GicV3 Start(FlattenedDeviceTree tree)
+    {
+        FdtNode node = null;
+        foreach (var candidate in tree.AllNodes())
+        {
+            if (candidate.IsCompatible("arm,gic-v3") && candidate.IsEnabled)
+            {
+                node = candidate;
+                break;
+            }
+        }
+        if (node == null)
+            return null;
+        // reg: the distributor, then each region of redistributors.
+        var registers = node.Registers;
+        if (registers.Length < 2)
+            Panic.Halt("gic: no redistributors in the device tree");
+        var distributor = (byte*)KernelAddressSpace.MapPhysical(registers[0].Address, registers[0].Size, CacheMode.Uncached);
+        ulong mpidr = SystemRegisters.ReadMpidr();
+        // GICR_TYPER's affinity: Aff3.Aff2.Aff1.Aff0.
+        ulong affinity = (mpidr >> 32 & 0xFF) << 24 | (mpidr & 0xFF_FFFF);
+        byte* redistributor = null;
+        for (int i = 1; i < registers.Length && redistributor == null; i++)
+        {
+            var region = (byte*)KernelAddressSpace.MapPhysical(registers[i].Address, registers[i].Size, CacheMode.Uncached);
+            redistributor = FindRedistributor(region, registers[i].Size, affinity);
+        }
+        if (redistributor == null)
+            Panic.Halt("gic: no redistributor for this processor");
+
+        var gic = new GicV3(distributor, redistributor, affinity);
+        gic.InitializeDistributor();
+        gic.InitializeRedistributor();
+        InitializeCpuInterface();
+        FdtDevices.RegisterInterruptController(node, gic);
+        ExceptionVectors.InterruptController = gic;
+        Serial.WriteLine($"csos: interrupts: GICv3 with {gic._lines} INTIDs, this processor's affinity 0x{affinity:x}");
+        return gic;
+    }
+
+    /// <summary>The redistributor among a region's whose affinity is this processor's; null if none is.</summary>
+    private static byte* FindRedistributor(byte* region, ulong size, ulong affinity)
+    {
+        for (ulong offset = 0; offset < size;)
+        {
+            ulong type = Read64(region + offset, RedistributorType);
+            if (type >> 32 == affinity)
+                return region + offset;
+            if ((type & LastRedistributor) != 0)
+                break;
+            offset += (type & VirtualLpis) != 0 ? 0x40000UL : 0x20000UL;
+        }
+        return null;
+    }
+
+    private void InitializeDistributor()
+    {
+        Write32(_distributor, DistributorControl, 0);
+        WaitForDistributor();
+        // SPIs: Group 1, masked, not pending, the same priority, level-triggered.
+        for (uint intid = 32; intid < _lines; intid += 32)
+        {
+            Write32(_distributor, GroupRegisters + (int)(intid / 8), 0xFFFF_FFFF);
+            Write32(_distributor, ClearEnableRegisters + (int)(intid / 8), 0xFFFF_FFFF);
+            Write32(_distributor, ClearPendingRegisters + (int)(intid / 8), 0xFFFF_FFFF);
+        }
+        for (uint intid = 32; intid < _lines; intid++)
+            _distributor[PriorityRegisters + intid] = Priority;
+        for (uint intid = 32; intid < _lines; intid += 16)
+            Write32(_distributor, ConfigurationRegisters + (int)(intid / 4), 0);
+        WaitForDistributor();
+        // Affinity routing first, then the groups.
+        Write32(_distributor, DistributorControl, AffinityRouting);
+        WaitForDistributor();
+        Write32(_distributor, DistributorControl, AffinityRouting | EnableGroup0 | EnableGroup1);
+        WaitForDistributor();
+    }
+
+    private void InitializeRedistributor()
+    {
+        // Wake it: it then forwards interrupts to the CPU interface.
+        Write32(_redistributor, RedistributorWaker, Read32(_redistributor, RedistributorWaker) & ~ProcessorSleep);
+        for (int i = 0; i < 1_000_000 && (Read32(_redistributor, RedistributorWaker) & ChildrenAsleep) != 0; i++)
+            Csos.Hardware.Cpu.Pause();
+        if ((Read32(_redistributor, RedistributorWaker) & ChildrenAsleep) != 0)
+            Panic.Halt("gic: the redistributor doesn't wake");
+        // SGIs and PPIs: Group 1, masked, not pending, the same priority.
+        byte* sgi = _redistributor + SgiFrame;
+        Write32(sgi, GroupRegisters, 0xFFFF_FFFF);
+        Write32(sgi, ClearEnableRegisters, 0xFFFF_FFFF);
+        Write32(sgi, ClearPendingRegisters, 0xFFFF_FFFF);
+        for (int intid = 0; intid < 32; intid++)
+            sgi[PriorityRegisters + intid] = Priority;
+        WaitForRedistributor();
+    }
+
+    private static void InitializeCpuInterface()
+    {
+        // The system register interface (SRE), with FIQ and IRQ bypass off (DFB, DIB).
+        GicCpuInterface.WriteSre(GicCpuInterface.ReadSre() | 0x7);
+        if ((GicCpuInterface.ReadSre() & 1) == 0)
+            Panic.Halt("gic: the CPU interface can't be reached through system registers");
+        GicCpuInterface.WritePriorityMask(0xFF);
+        GicCpuInterface.WriteBinaryPoint1(0);
+        GicCpuInterface.WriteControl(0);
+        GicCpuInterface.WriteGroup0Enable(1);
+        GicCpuInterface.WriteGroup1Enable(1);
+    }
+
+    /// <summary>The pin of an INTID (SGI, PPI or SPI), made the first time it's asked for.</summary>
+    public IrqPin Pin(uint intid)
+    {
+        if (intid >= _lines)
+            throw new System.ArgumentOutOfRangeException(nameof(intid), $"the GIC has INTIDs up to {_lines - 1}");
+        using var _ = InterruptState.Disable();
+        return _pins[intid] ??= new GicPin(this, intid);
+    }
+
+    /// <summary>
+    /// A device tree interrupt specifier for the GIC (its binding's): the kind (0: SPI, 1: PPI),
+    /// the number among them, and the trigger in the flags' low 4 bits (1: rising edge, 2: falling
+    /// edge, 4: high level, 8: low level).
+    /// </summary>
+    public (IrqPin Pin, IrqConfiguration Configuration) Translate(uint[] specifier)
+    {
+        if (specifier.Length < 3)
+            throw new System.ArgumentException($"a GIC interrupt specifier has 3 cells or more, not {specifier.Length}");
+        uint intid = specifier[0] switch
+        {
+            0 => 32 + specifier[1],
+            1 => 16 + specifier[1],
+            _ => throw new System.ArgumentException($"GIC interrupts of kind {specifier[0]} (extended SPIs or PPIs) aren't supported"),
+        };
+        var configuration = (specifier[2] & 0xF) switch
+        {
+            1 => new IrqConfiguration(TriggerMode.Edge, Polarity.High),
+            2 => new IrqConfiguration(TriggerMode.Edge, Polarity.Low),
+            8 => new IrqConfiguration(TriggerMode.Level, Polarity.Low),
+            _ => new IrqConfiguration(TriggerMode.Level, Polarity.High),
+        };
+        return (Pin(intid), configuration);
+    }
+
+    // ---- Interrupts coming in (in the interrupt: no allocating) ----
+
+    public bool HandleIrq() => Handle(GicCpuInterface.AcknowledgeGroup1(), group: 1);
+
+    public bool HandleFiq() => Handle(GicCpuInterface.AcknowledgeGroup0(), group: 0);
+
+    private bool Handle(ulong acknowledged, int group)
+    {
+        uint intid = (uint)acknowledged & 0xFF_FFFF;
+        if (intid >= FirstSpecial)
+            return false;
+        var pin = intid < _lines ? _pins[intid] : null;
+        if (pin != null)
+            pin.Raise();
+        else if (group == 0)
+            GicCpuInterface.EndGroup0(intid);
+        else
+            GicCpuInterface.EndGroup1(intid);
+        return true;
+    }
+
+    // ---- What pins do to the GIC ----
+
+    private void SetEnabled(uint intid, bool enabled)
+    {
+        int register = enabled ? SetEnableRegisters : ClearEnableRegisters;
+        if (intid < 32)
+        {
+            Write32(_redistributor + SgiFrame, register, 1u << (int)intid);
+            WaitForRedistributor();
+        }
+        else
+        {
+            Write32(_distributor, register + (int)(intid / 32 * 4), 1u << (int)(intid % 32));
+            WaitForDistributor();
+        }
+    }
+
+    private void Program(uint intid, TriggerMode trigger)
+    {
+        // Two bits each in GICD_ICFGR (GICR_ICFGR1 for PPIs; SGIs' are fixed): the upper one says edge-triggered.
+        if (intid < 16)
+            return;
+        byte* configuration = intid < 32 ? _redistributor + SgiFrame + ConfigurationRegisters : _distributor + ConfigurationRegisters;
+        int offset = (int)(intid / 16 * 4);
+        uint bit = 2u << (int)(intid % 16 * 2);
+        uint value = Read32(configuration, offset);
+        Write32(configuration, offset, trigger == TriggerMode.Edge ? value | bit : value & ~bit);
+        // An SPI goes to this processor.
+        if (intid >= 32)
+            Write64(_distributor, RouteRegisters + (int)(intid * 8), _affinity & 0xFF_FFFF | (_affinity >> 24 & 0xFF) << 32);
+    }
+
+    private void WaitForDistributor()
+    {
+        for (int i = 0; i < 1_000_000 && (Read32(_distributor, DistributorControl) & DistributorWritePending) != 0; i++)
+            Csos.Hardware.Cpu.Pause();
+    }
+
+    private void WaitForRedistributor()
+    {
+        for (int i = 0; i < 1_000_000 && (Read32(_redistributor, RedistributorControl) & RedistributorWritePending) != 0; i++)
+            Csos.Hardware.Cpu.Pause();
+    }
+
+    private static uint Read32(byte* registers, int offset) => Volatile.Read(ref *(uint*)(registers + offset));
+    private static void Write32(byte* registers, int offset, uint value) => Volatile.Write(ref *(uint*)(registers + offset), value);
+    private static ulong Read64(byte* registers, ulong offset) => Volatile.Read(ref *(ulong*)(registers + offset));
+    private static void Write64(byte* registers, int offset, ulong value) => Volatile.Write(ref *(ulong*)(registers + offset), value);
+
+    /// <summary>An INTID of the GIC's.</summary>
+    private sealed class GicPin(GicV3 gic, uint intid) : IrqPin($"gic:{intid}")
+    {
+        /// <summary>The group it's in: 1 (IRQs), or 0 (FIQs, with one security state).</summary>
+        private readonly int _group = 1;
+
+        protected override void Program(TriggerMode trigger, Polarity polarity)
+        {
+            // The GIC only takes rising edges and high levels; a low one must be inverted on the way.
+            if (polarity == Polarity.Low)
+                Panic.Halt($"gic: INTID {intid} is configured active low, which a GIC can't take");
+            gic.Program(intid, trigger);
+        }
+
+        protected override void Mask() => gic.SetEnabled(intid, false);
+        protected override void Unmask() => gic.SetEnabled(intid, true);
+
+        protected override void EndOfInterrupt()
+        {
+            if (_group == 0)
+                GicCpuInterface.EndGroup0(intid);
+            else
+                GicCpuInterface.EndGroup1(intid);
+        }
+    }
+}

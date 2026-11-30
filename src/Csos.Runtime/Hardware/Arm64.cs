@@ -43,6 +43,49 @@ public static class SystemRegisters
         return (ReadCurrentEl() >> 2) & 0x3;
     }
 
+    /// <summary>MPIDR_EL1: this processor's affinity (Aff0 to Aff2 in bits 0 to 23, Aff3 in bits 32 to 39).</summary>
+    [InlineAssembly(AArch64, "mrs $0, mpidr_el1", "=r")] public static extern ulong ReadMpidr();
+
     /// <summary>isb: what follows sees the effect of system register writes before it.</summary>
     [InlineAssembly(AArch64, "isb", "~{memory}")] public static extern void InstructionBarrier();
+}
+
+/// <summary>A GICv3's CPU interface: its system registers (ICC_*), through which this processor takes and finishes interrupts.</summary>
+public static class GicCpuInterface
+{
+    /// <summary>ICC_SRE_EL1: bit 0 says the CPU interface is reached through system registers (rather than memory).</summary>
+    [InlineAssembly(AArch64, "mrs $0, icc_sre_el1", "=r,~{memory}")] public static extern ulong ReadSre();
+    [InlineAssembly(AArch64, "msr icc_sre_el1, $0\n\tisb", "r,~{memory}")] public static extern void WriteSre(ulong value);
+    /// <summary>ICC_PMR_EL1: the priority mask; interrupts of higher priority (lower values) than it are signaled.</summary>
+    [InlineAssembly(AArch64, "msr icc_pmr_el1, $0", "r,~{memory}")] public static extern void WritePriorityMask(ulong value);
+    /// <summary>ICC_BPR1_EL1: how much of Group 1 interrupts' priority decides preemption.</summary>
+    [InlineAssembly(AArch64, "msr icc_bpr1_el1, $0", "r,~{memory}")] public static extern void WriteBinaryPoint1(ulong value);
+    /// <summary>ICC_CTLR_EL1: EOImode (bit 1) 0: writing EOIR both drops the priority and deactivates the interrupt.</summary>
+    [InlineAssembly(AArch64, "msr icc_ctlr_el1, $0", "r,~{memory}")] public static extern void WriteControl(ulong value);
+    /// <summary>ICC_IGRPEN0_EL1 and ICC_IGRPEN1_EL1: whether Group 0 (FIQs, with one security state) and Group 1 (IRQs) interrupts are signaled.</summary>
+    [InlineAssembly(AArch64, "msr icc_igrpen0_el1, $0\n\tisb", "r,~{memory}")] public static extern void WriteGroup0Enable(ulong value);
+    [InlineAssembly(AArch64, "msr icc_igrpen1_el1, $0\n\tisb", "r,~{memory}")] public static extern void WriteGroup1Enable(ulong value);
+    /// <summary>ICC_IAR0_EL1 and ICC_IAR1_EL1: acknowledge the highest priority pending Group 0 or Group 1 interrupt; its INTID (1020 to 1023: none).</summary>
+    [InlineAssembly(AArch64, "mrs $0, icc_iar0_el1", "=r,~{memory}")] public static extern ulong AcknowledgeGroup0();
+    [InlineAssembly(AArch64, "mrs $0, icc_iar1_el1", "=r,~{memory}")] public static extern ulong AcknowledgeGroup1();
+    /// <summary>ICC_EOIR0_EL1 and ICC_EOIR1_EL1: the end of the interrupt with the INTID.</summary>
+    [InlineAssembly(AArch64, "msr icc_eoir0_el1, $0\n\tisb", "r,~{memory}")] public static extern void EndGroup0(ulong intid);
+    [InlineAssembly(AArch64, "msr icc_eoir1_el1, $0\n\tisb", "r,~{memory}")] public static extern void EndGroup1(ulong intid);
+}
+
+/// <summary>
+/// The generic timer: its counter, and its virtual timer (at EL2 under VHE, these registers are
+/// the EL2 virtual timer's, whose interrupt is another).
+/// </summary>
+public static class GenericTimer
+{
+    /// <summary>CNTFRQ_EL0: the counter's frequency, in Hz.</summary>
+    [InlineAssembly(AArch64, "mrs $0, cntfrq_el0", "=r")] public static extern ulong ReadFrequency();
+    /// <summary>CNTVCT_EL0: the virtual count, after the reads before it (isb).</summary>
+    [InlineAssembly(AArch64, "isb\n\tmrs $0, cntvct_el0", "=r,~{memory}")] public static extern ulong ReadVirtualCount();
+    /// <summary>CNTV_CVAL_EL0: the count the virtual timer fires at.</summary>
+    [InlineAssembly(AArch64, "msr cntv_cval_el0, $0\n\tisb", "r,~{memory}")] public static extern void WriteVirtualCompare(ulong value);
+    /// <summary>CNTV_CTL_EL0: ENABLE (bit 0), IMASK (bit 1: its interrupt masked), ISTATUS (bit 2: it's fired).</summary>
+    [InlineAssembly(AArch64, "mrs $0, cntv_ctl_el0", "=r,~{memory}")] public static extern ulong ReadVirtualControl();
+    [InlineAssembly(AArch64, "msr cntv_ctl_el0, $0\n\tisb", "r,~{memory}")] public static extern void WriteVirtualControl(ulong value);
 }

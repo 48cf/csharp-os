@@ -77,7 +77,7 @@ internal static class Mouse
         // mouse's: the keyboard's handler would take it) are read here, so no handler may run
         // meanwhile. The pin is ready before the controller's interrupt for the mouse is on, so
         // its first byte isn't lost (the controller sends no more until it's read).
-        using (Idt.DisableInterrupts())
+        using (InterruptState.Disable())
         {
             if (!Ps2Controller.EnableAuxPort(interrupt: false))
                 throw new InvalidOperationException("the PS/2 controller didn't enable its aux port");

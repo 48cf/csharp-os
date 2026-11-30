@@ -58,6 +58,19 @@ internal unsafe struct ExceptionFrame
     public static ulong* Registers(ExceptionFrame* frame) => (ulong*)&frame->X;
 }
 
+/// <summary>
+/// The interrupt controller AArch64's IRQs and FIQs come from, which says which of its lines
+/// interrupted, and raises its pin. (In the interrupt: it mustn't allocate.)
+/// </summary>
+internal interface IArmInterruptController
+{
+    /// <summary>Takes the IRQ that came in: acknowledges it, and raises its pin. False if there was none.</summary>
+    bool HandleIrq();
+
+    /// <summary>Takes the FIQ that came in, as HandleIrq does. False if it wasn't the controller's.</summary>
+    bool HandleFiq();
+}
+
 /// <summary>Handles a synchronous exception, such as a breakpoint. It mustn't allocate.</summary>
 internal unsafe delegate void ExceptionHandler(ExceptionFrame* frame);
 
@@ -77,16 +90,20 @@ internal static unsafe class ExceptionVectors
     private const uint TrapImmediate = 1;
 
     private static ulong s_stackGuard;
-    private static int s_depth;
 
     [DllImport("*", EntryPoint = "csos_exception_vector_table")]
     private static extern ulong VectorTable();
 
+    /// <summary>How many FIQs in a row nobody claims before the kernel gives up: there's no masking a source nobody knows.</summary>
+    private const int UnclaimedFiqLimit = 1000;
+
+    private static int s_unclaimedFiqs;
+
+    /// <summary>Where IRQs and FIQs go: the machine's interrupt controller (until there's one, they stay masked).</summary>
+    public static IArmInterruptController InterruptController { get; set; }
+
     /// <summary>Has brk #0 (Cpu.Breakpoint) call this, then go on after the brk; null: a breakpoint stops the kernel.</summary>
     public static ExceptionHandler BreakpointHandler { get; set; }
-
-    /// <summary>Whether the code running is an exception handler.</summary>
-    public static bool InHandler => s_depth > 0;
 
     /// <summary>Points VBAR_EL1 at the vector table. The image's stack guard page tells a stack overflow from other faults.</summary>
     public static void Initialize(KernelImage* image)
@@ -101,7 +118,6 @@ internal static unsafe class ExceptionVectors
     {
         if (!Arch.IsAArch64)
             return;
-        s_depth++;
         using var noAllocation = Heap.ForbidAllocation();
         if ((frame->KindAndStack & ExceptionFrame.OnExceptionStack) != 0)
         {
@@ -113,16 +129,34 @@ internal static unsafe class ExceptionVectors
             case ExceptionKind.Synchronous:
                 Synchronous(frame);
                 break;
-            case ExceptionKind.Irq:
-            case ExceptionKind.Fiq:
-                // Masked until there's an interrupt controller to take them.
-                Fault(frame);
+            case ExceptionKind.Irq when InterruptController != null:
+                InterruptController.HandleIrq();
+                break;
+            case ExceptionKind.Fiq when InterruptController != null:
+                Fiq(frame);
                 break;
             default:
                 Fault(frame);
                 break;
         }
-        s_depth--;
+    }
+
+    /// <summary>
+    /// An FIQ: an interrupt like an IRQ, from wherever the machine sends them (a GICv3's Group 0;
+    /// on Apple's machines, the timers and the fast IPIs). One nobody claims is just over, unless
+    /// they keep coming.
+    /// </summary>
+    private static void Fiq(ExceptionFrame* frame)
+    {
+        if (InterruptController.HandleFiq())
+        {
+            s_unclaimedFiqs = 0;
+        }
+        else if (++s_unclaimedFiqs == UnclaimedFiqLimit)
+        {
+            Serial.Write("csos: panic: FIQs keep coming, and nothing says where from\n");
+            Fault(frame);
+        }
     }
 
     private static void Synchronous(ExceptionFrame* frame)
@@ -155,7 +189,7 @@ internal static unsafe class ExceptionVectors
         {
             ExceptionKind.Synchronous => Describe(exceptionClass, frame),
             ExceptionKind.Irq => "an IRQ, with no interrupt controller to take it",
-            ExceptionKind.Fiq => "an FIQ, with no interrupt controller to take it",
+            ExceptionKind.Fiq => "an FIQ nobody takes",
             _ => "an SError (an asynchronous abort)",
         });
         Serial.Write(" (ESR ");

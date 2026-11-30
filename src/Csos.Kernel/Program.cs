@@ -32,6 +32,7 @@ internal static unsafe partial class Program
         PhysicalMemory.Initialize();
         KernelAddressSpace.Initialize(image);
         KernelHeap.Initialize();
+        InterruptState.Initialize();
         GC.SetStackTop((void*)image->StackTop);
         FdtDevices.Load();
         if (!Arch.IsX86_64)
@@ -51,12 +52,27 @@ internal static unsafe partial class Program
         }
         else
         {
-            // Interrupts and devices aren't there yet on AArch64.
+            // Devices aren't there yet on AArch64.
             CheckBreakpoint();
+            EventLoop.Initialize();
+            StartArmInterrupts();
+            CheckAsync();
             RunFaultTests();
             Serial.WriteLine("csos: boot ok");
-            Panic.Stop();
+            EventLoop.Run(new TaskCompletionSource().Task);
         }
+    }
+
+    /// <summary>Starts the GIC and the timer, and checks they work: the timer ticks, and IRQ pins do what they should.</summary>
+    private static void StartArmInterrupts()
+    {
+        if (FdtDevices.Tree == null || GicV3.Start(FdtDevices.Tree) == null)
+            Panic.Halt("interrupts: no GICv3 in the device tree");
+        Timer.Initialize();
+        ulong start = Timer.Ticks;
+        Timer.Sleep(10);
+        Serial.WriteLine($"csos: interrupts: the generic timer ({Timer.CounterFrequency / 1000} kHz counter) at {Timer.Frequency} Hz, {Timer.Ticks - start} ticks in a 10-tick sleep");
+        CheckIrqPins();
     }
 
     /// <summary>Checks that a breakpoint (an exception the kernel handles) returns, past the brk.</summary>
@@ -138,7 +154,7 @@ internal static unsafe partial class Program
 
         public void RaiseNow()
         {
-            using (Idt.DisableInterrupts())
+            using (InterruptState.Disable())
                 Raise();
         }
     }

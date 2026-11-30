@@ -131,7 +131,7 @@ internal abstract class IrqPin(string name)
     /// </summary>
     public void Configure(IrqConfiguration configuration)
     {
-        using var _ = Idt.DisableInterrupts();
+        using var _ = InterruptState.Disable();
         if (!IsConfigured)
         {
             Serial.WriteLine($"csos: irq: configuring {Name}: {configuration}");
@@ -152,7 +152,7 @@ internal abstract class IrqPin(string name)
     public IrqSubscription Subscribe(string name, Func<IrqResult> handler)
     {
         var subscription = new IrqSubscription(this, name, handler);
-        using (Idt.DisableInterrupts())
+        using (InterruptState.Disable())
         {
             _subscriptions.Add(subscription);
             // Someone new may handle what nobody did.
@@ -164,7 +164,7 @@ internal abstract class IrqPin(string name)
 
     internal void Unsubscribe(IrqSubscription subscription)
     {
-        using var _ = Idt.DisableInterrupts();
+        using var _ = InterruptState.Disable();
         _subscriptions.Remove(subscription);
         subscription.Pin = null;
         if (_subscriptions.Count == 0)
@@ -173,7 +173,7 @@ internal abstract class IrqPin(string name)
 
     internal void Kick()
     {
-        using var _ = Idt.DisableInterrupts();
+        using var _ = InterruptState.Disable();
         _unhandledRun = 0;
         Change(clear: MaskReasons.Runaway);
     }

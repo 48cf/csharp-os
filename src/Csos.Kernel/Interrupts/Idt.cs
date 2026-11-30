@@ -19,16 +19,6 @@ internal struct InterruptFrame
     public ulong Rip, Cs, Rflags, Rsp, Ss;
 }
 
-/// <summary>From Idt.DisableInterrupts: disposing it enables interrupts again if they were before.</summary>
-internal readonly ref struct InterruptsDisabled
-{
-    private readonly bool _wereEnabled;
-
-    internal InterruptsDisabled(bool wereEnabled) => _wereEnabled = wereEnabled;
-
-    public void Dispose() => Idt.Restore(_wereEnabled);
-}
-
 /// <summary>Handles an interrupt. It mustn't allocate: it may have interrupted an allocation.</summary>
 internal unsafe delegate void InterruptHandler(InterruptFrame* frame);
 
@@ -45,13 +35,9 @@ internal static unsafe class Idt
 
     private static Table s_table;
     private static InterruptHandler[] s_handlers;
-    private static int s_depth;
 
     [DllImport("*", EntryPoint = "csos_interrupt_stub")]
     private static extern ulong Stub(int vector);
-
-    /// <summary>Whether the code running is an interrupt handler.</summary>
-    public static bool InHandler => s_depth > 0;
 
     /// <summary>Sets up the GDT and the IDT. Interrupts stay disabled; the heap must be up.</summary>
     public static void Initialize()
@@ -81,37 +67,13 @@ internal static unsafe class Idt
             descriptor.Base = (ulong)table;
             SystemRegisters.LoadIdt(&descriptor);
         }
-        // No interrupt handler may see the heap mid-collection.
-        GC.SetCollectionHooks(&Disable, &Restore);
     }
 
     /// <summary>Has the vector's interrupts call the handler (null: none).</summary>
     public static void Register(int vector, InterruptHandler handler)
     {
-        using (DisableInterrupts())
+        using (InterruptState.Disable())
             s_handlers[vector] = handler;
-    }
-
-    /// <summary>
-    /// Disables interrupts until the guard is disposed, then enables them again if they were
-    /// before: <c>using (Idt.DisableInterrupts()) { ... }</c>. A ref struct, so it can't be held
-    /// across an await.
-    /// </summary>
-    public static InterruptsDisabled DisableInterrupts() => new(Disable());
-
-    /// <summary>Disables interrupts; returns whether they were enabled, for Restore.</summary>
-    public static bool Disable()
-    {
-        bool enabled = Cpu.InterruptsEnabled;
-        Cpu.DisableInterrupts();
-        return enabled;
-    }
-
-    /// <summary>Enables interrupts again if they were before Disable.</summary>
-    public static void Restore(bool enabled)
-    {
-        if (enabled)
-            Cpu.EnableInterrupts();
     }
 
     /// <summary>Where platform/x86_64/interrupts.S's stubs send every vector. (AArch64's exceptions don't come here.)</summary>
@@ -120,7 +82,6 @@ internal static unsafe class Idt
     {
         if (!Arch.IsX86_64)
             return;
-        s_depth++;
         using var noAllocation = Heap.ForbidAllocation();
         int vector = (int)frame->Vector;
         var handler = s_handlers[vector];
@@ -148,7 +109,6 @@ internal static unsafe class Idt
         {
             Fault(frame);
         }
-        s_depth--;
     }
 
     /// <summary>A CPU exception nothing handles: describes it, prints a backtrace, and stops.</summary>

@@ -1,6 +1,7 @@
 using System;
 using System.Threading;
 using System.Threading.Tasks;
+using Csos.Hardware;
 using Csos.Kernel.Drivers;
 using Csos.Kernel.Tasks;
 
@@ -45,8 +46,10 @@ internal static partial class Program
         var (order, canceled) = EventLoop.Run(AsyncChecks());
         ulong ticks = Timer.Ticks - start;
         Serial.WriteLine($"csos: async: finished in order {order}, {canceled} canceled, {ticks} ticks, {EventLoop.Halts} halts");
-        // The longest delay is 50 ms: 5 ticks at 100 Hz, plus one for the tick that may be just about to happen.
-        if (order != "yield,10ms,30ms,50ms" || canceled != 2 || ticks < 5 || ticks > 20)
+        // The longest delay is 50 ms: 5 ticks at 100 Hz, plus one for the tick that may be just about
+        // to happen. (A keyboard read is canceled too, where there's a PS/2 keyboard.)
+        int expectedCanceled = Arch.IsX86_64 ? 2 : 1;
+        if (order != "yield,10ms,30ms,50ms" || canceled != expectedCanceled || ticks < 5 || ticks > 20)
             Panic.Halt("async: wrong");
     }
 
@@ -68,13 +71,16 @@ internal static partial class Program
         int canceled = 0;
         using var source = new CancellationTokenSource();
         Task forever = Timer.Delay(1_000_000, source.Token);
-        Task<char> key = Keyboard.ReadAsync(source.Token);
+        Task<char> key = Arch.IsX86_64 ? Keyboard.ReadAsync(source.Token) : null;
         await Timer.Delay(10);
         source.Cancel();
         try { await forever; }
         catch (OperationCanceledException) { canceled++; }
-        try { await key; }
-        catch (OperationCanceledException) { canceled++; }
+        if (key != null)
+        {
+            try { await key; }
+            catch (OperationCanceledException) { canceled++; }
+        }
         return (string.Join(",", finished.ToArray()), canceled);
     }
 }

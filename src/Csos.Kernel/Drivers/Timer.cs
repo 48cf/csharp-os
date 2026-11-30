@@ -3,16 +3,20 @@ using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 using Csos.Hardware;
+using Csos.Fdt;
+using Csos.Hardware.Arm64;
 using Csos.Hardware.X64;
+using Csos.Kernel.Devices;
 using Csos.Kernel.Interrupts;
 using Csos.Kernel.Tasks;
 
 namespace Csos.Kernel.Drivers;
 
 /// <summary>
-/// The kernel's clock: an interrupt Frequency times a second. With APICs it's the local APIC's
-/// timer, whose rate (the bus clock's) is measured against the PIT first; otherwise the PIT
-/// (8253/8254) itself, on ISA IRQ 0.
+/// The kernel's clock: an interrupt Frequency times a second. On x86-64, with APICs it's the
+/// local APIC's timer, whose rate (the bus clock's) is measured against the PIT first; otherwise
+/// the PIT (8253/8254) itself, on ISA IRQ 0. On AArch64, it's the generic timer's virtual timer,
+/// whose counter's rate CNTFRQ_EL0 says, on the interrupt the device tree's timer node gives it.
 /// </summary>
 internal static unsafe class Timer
 {
@@ -42,10 +46,25 @@ internal static unsafe class Timer
     /// <summary>The local APIC timer's ticks per second (with the divider), or 0 if it isn't the clock.</summary>
     public static ulong ApicTimerRate { get; private set; }
 
-    /// <summary>Starts the clock. Enables interrupts (measuring the APIC timer needs the PIT's).</summary>
+    /// <summary>The generic timer's counter's rate, in Hz, or 0 if it isn't the clock.</summary>
+    public static ulong CounterFrequency { get; private set; }
+
+    // The generic timer: its counts per tick, and the count of the next tick.
+    private static ulong s_countsPerTick;
+    private static ulong s_nextCompare;
+
+    /// <summary>Starts the clock, and enables interrupts (on x86-64, measuring the APIC timer needs the PIT's).</summary>
     public static void Initialize()
     {
         s_nextDeadline = ulong.MaxValue;
+        if (Arch.IsAArch64)
+            StartGenericTimer();
+        else
+            StartX64Timer();
+    }
+
+    private static void StartX64Timer()
+    {
         StartPit();
         var (pin, configuration) = GlobalIrqs.Isa(PitIrq);
         pin.Configure(configuration);
@@ -93,6 +112,58 @@ internal static unsafe class Timer
             Lapic.EndOfInterrupt();
         });
         Lapic.StartPeriodic(ApicTimerVector, (uint)(ApicTimerRate / Frequency));
+    }
+
+    /// <summary>
+    /// The virtual timer, firing every tick: its compare value goes a tick further each time (so
+    /// ticks don't drift however late the handler is), which also ends its level-triggered
+    /// interrupt. Its interrupt is the device tree timer node's third (the virtual timer's); under
+    /// VHE, at EL2, the timer registers are the EL2 virtual timer's, whose interrupt is the fifth.
+    /// </summary>
+    private static void StartGenericTimer()
+    {
+        var node = FindTimerNode();
+        if (node == null)
+            Panic.Halt("timer: no arm,armv8-timer in the device tree");
+        var interrupts = FdtInterrupts.Of(node);
+        int index = Csos.Hardware.Arm64.SystemRegisters.ReadCurrentEl() == 2 ? 4 : 2;
+        if (interrupts.Length <= index)
+            Panic.Halt("timer: the device tree doesn't say what the virtual timer's interrupt is");
+        var (pin, configuration) = FdtDevices.Resolve(interrupts[index]);
+
+        CounterFrequency = GenericTimer.ReadFrequency();
+        if (CounterFrequency == 0)
+            Panic.Halt("timer: CNTFRQ_EL0 says the counter doesn't count");
+        s_countsPerTick = CounterFrequency / Frequency;
+        GenericTimer.WriteVirtualControl(0);
+        s_nextCompare = GenericTimer.ReadVirtualCount() + s_countsPerTick;
+        GenericTimer.WriteVirtualCompare(s_nextCompare);
+        pin.Configure(configuration);
+        pin.Subscribe("generic timer", () =>
+        {
+            // ISTATUS: it's fired (else the interrupt was another's, sharing the line).
+            if ((GenericTimer.ReadVirtualControl() & 4) == 0)
+                return IrqResult.NotMine;
+            s_nextCompare += s_countsPerTick;
+            ulong now = GenericTimer.ReadVirtualCount();
+            if (s_nextCompare <= now)
+                s_nextCompare = now + s_countsPerTick; // far behind: skip the ticks missed
+            GenericTimer.WriteVirtualCompare(s_nextCompare);
+            Tick();
+            return IrqResult.Handled;
+        });
+        GenericTimer.WriteVirtualControl(1); // enabled, its interrupt not masked
+        Cpu.EnableInterrupts();
+    }
+
+    private static FdtNode FindTimerNode()
+    {
+        foreach (var node in FdtDevices.Tree.AllNodes())
+        {
+            if (node.IsCompatible("arm,armv8-timer") && node.IsEnabled)
+                return node;
+        }
+        return null;
     }
 
     private static void Tick()

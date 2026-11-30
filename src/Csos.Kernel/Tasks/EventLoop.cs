@@ -55,7 +55,7 @@ internal static class EventLoop
 
     internal static void Add(InterruptSignal signal)
     {
-        using (Idt.DisableInterrupts())
+        using (InterruptState.Disable())
             s_signals.Add(signal);
     }
 

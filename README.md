@@ -286,8 +286,21 @@ guard page is a data abort that can still be reported. A synchronous exception n
 what ESR says, the registers and a backtrace, which the stub's unwind information walks into the
 faulting code as on x86-64 (its return address's column is the PC, saved as ELR). A breakpoint
 (`brk #0`) goes to `ExceptionVectors.BreakpointHandler`, then on past the `brk`. IRQs and FIQs
-come in through entries of their own; FIQs are interrupts like IRQs (a GICv3's Group 0, and on
-Apple's machines the timers and the fast IPIs), not faults.
+come in through entries of their own, and go to the machine's interrupt controller
+(`IArmInterruptController`: `HandleIrq`, `HandleFiq`), which acknowledges the interrupt and
+raises its line's `IrqPin`, as x86-64's vectors do. FIQs are interrupts like IRQs (a GICv3's
+Group 0, and on Apple's machines the timers and the fast IPIs), not faults: one nobody claims is
+just over, unless they keep coming. Both are masked and unmasked together.
+
+The interrupt controller is a GICv3 (`GicV3`), which the device tree's `arm,gic-v3` node
+locates: its distributor (SPIs), this processor's redistributor (SGIs and PPIs, the timers'
+among them) and its CPU interface, the ICC_* system registers. Each INTID is an `IrqPin`.
+Interrupts are Group 1, acknowledged and finished through `ICC_IAR1_EL1` and `ICC_EOIR1_EL1`;
+Group 0 ones (FIQs, with one security state, as on QEMU's virt) through their own registers. A
+device tree interrupt goes to its controller's driver (`IFdtInterruptController`, registered
+with `FdtDevices`), which turns its specifier into a pin and how to configure it. The clock is
+the generic timer's virtual timer (at EL2, under VHE, the EL2 virtual timer), on the
+interrupt the device tree's `arm,armv8-timer` node gives it, at the rate `CNTFRQ_EL0` says.
 
 Native code (boot code, interrupt stubs, C) enters the program through `[UnmanagedCallersOnly]`
 methods. Each is exported under its `EntryPoint`, or, without one, under `Namespace.Type.Method`
@@ -306,8 +319,8 @@ and AAVMF, EDK2's UEFI for it). The first `make iso` downloads Limine's binary r
 `ARCH` says which architecture the kernel is built and booted for: `x86_64` (the default) or
 `aarch64`, as in `make ARCH=aarch64 run`. On arm, QEMU's `virt` machine boots it by UEFI, which
 passes the kernel QEMU's device tree; so far it gets as far as the heap, the collector,
-exceptions and CPU exceptions (`make ARCH=aarch64 fault-test` works), with the PL011 the device
-tree's `/chosen` names as its console, but no interrupts or devices.
+exceptions, CPU exceptions (`make ARCH=aarch64 fault-test` works), interrupts, the timer and
+the event loop, with the PL011 the device tree's `/chosen` names as its console, but no devices.
 
     make        # build csosc and the IL under build/bin/
     make kernel # compile and link the kernel: build/$ARCH/kernel.ll, build/$ARCH/kernel.elf
