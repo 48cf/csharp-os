@@ -10,12 +10,13 @@ namespace Csos.Kernel.Interrupts;
 /// <summary>
 /// A RISC-V hart's local interrupts: each cause an interrupt trap has is a pin. 1 is
 /// the supervisor software interrupt, 5 the timer's, 9 the external one, which the PLIC raises.
-/// Masking a pin clears its bit in sie; a cause has nothing to acknowledge (its source clears it:
-/// the timer when it's set again, the PLIC when its interrupt completes).
+/// Masking a pin clears its bit in sie (the boot hart's: another hart sets its own as it starts).
+/// The software interrupt is acknowledged by clearing its bit in sip; the others' sources clear
+/// them (the timer when it's set again, the PLIC when its interrupt completes).
 /// </summary>
 internal sealed class RiscVLocalInterrupts : IRiscVInterruptController
 {
-    public const int TimerCause = 5, ExternalCause = 9;
+    public const int SoftwareCause = 1, TimerCause = 5, ExternalCause = 9;
 
     private readonly LocalPin[] _pins = new LocalPin[64];
     private readonly SpinLock _pinsLock = new("hart pins");
@@ -48,7 +49,11 @@ internal sealed class RiscVLocalInterrupts : IRiscVInterruptController
         protected override void Program(TriggerMode trigger, Polarity polarity) { }
         protected override void Mask() => Supervisor.DisableInterrupts(1UL << cause);
         protected override void Unmask() => Supervisor.EnableInterrupts(1UL << cause);
-        protected override void EndOfInterrupt() { }
+        protected override void EndOfInterrupt()
+        {
+            if (cause == SoftwareCause)
+                Supervisor.ClearPending(1UL << SoftwareCause);
+        }
     }
 }
 

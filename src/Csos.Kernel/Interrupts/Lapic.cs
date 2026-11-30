@@ -1,4 +1,5 @@
 using System.Threading;
+using Csos.Hardware;
 using Csos.Hardware.X64;
 using Csos.Kernel.Memory;
 using Csos.Kernel.Traps;
@@ -16,6 +17,7 @@ internal static unsafe class Lapic
     public const int ErrorVector = 0xFE;
 
     // Register offsets.
+    private const int InterruptCommandLow = 0x300, InterruptCommandHigh = 0x310;
     private const int Id = 0x20, TaskPriority = 0x80, EndOfInterruptRegister = 0xB0, SpuriousInterrupt = 0xF0, ErrorStatus = 0x280;
     private const int TimerLvt = 0x320, Lint0Lvt = 0x350, Lint1Lvt = 0x360, ErrorLvt = 0x370;
     private const int TimerInitialCount = 0x380, TimerCurrentCount = 0x390, TimerDivide = 0x3E0;
@@ -75,6 +77,34 @@ internal static unsafe class Lapic
     /// </summary>
     public static void Disable() =>
         SystemRegisters.WriteMsr(ApicBaseMsr, SystemRegisters.ReadMsr(ApicBaseMsr) & ~ApicGlobalEnable);
+
+    /// <summary>
+    /// Enables another processor's local APIC (each has its own, at the same address), as
+    /// Initialize did the boot processor's: every interrupt accepted, its LINT pins and timer masked.
+    /// </summary>
+    public static void InitializeProcessor()
+    {
+        SystemRegisters.WriteMsr(ApicBaseMsr, SystemRegisters.ReadMsr(ApicBaseMsr) | ApicGlobalEnable);
+        Write(TaskPriority, 0);
+        Write(Lint0Lvt, Masked);
+        Write(Lint1Lvt, Masked);
+        Write(ErrorLvt, ErrorVector);
+        Write(ErrorStatus, 0);
+        Write(ErrorStatus, 0);
+        Write(TimerLvt, Masked);
+        Write(SpuriousInterrupt, 0x100 | SpuriousVector);
+        EndOfInterrupt();
+    }
+
+    /// <summary>Interrupts the processor whose local APIC has the ID on the vector: fixed delivery, edge-triggered.</summary>
+    public static void SendInterrupt(uint apicId, int vector)
+    {
+        // Until the last one's been sent (Delivery Status, bit 12), another can't be.
+        while ((Read(InterruptCommandLow) & (1 << 12)) != 0)
+            Cpu.Pause();
+        Write(InterruptCommandHigh, apicId << 24);
+        Write(InterruptCommandLow, (uint)vector | 1 << 14); // assert
+    }
 
     /// <summary>Acknowledges the interrupt being handled, so the APIC delivers the next.</summary>
     public static void EndOfInterrupt() => Write(EndOfInterruptRegister, 0);

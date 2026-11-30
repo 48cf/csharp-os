@@ -11,7 +11,7 @@ internal static class IrqVectors
     public const int LegacyBase = 32;
     /// <summary>Where allocated vectors start, past the 8259s' and the kernel's own (the local APIC timer's is 0x30).</summary>
     public const int AllocatedBase = 0x40;
-    /// <summary>Where they end: 0xF0 and up are the local APIC's (error, spurious).</summary>
+    /// <summary>Where they end: 0xF0 and up are the kernel's (0xF0 the inter-processor interrupt's) and the local APIC's (error, spurious).</summary>
     public const int AllocatedEnd = 0xF0;
 
     // Made by Initialize rather than a static initializer, which would run (and allocate) on

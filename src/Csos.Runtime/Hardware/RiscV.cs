@@ -40,4 +40,14 @@ public static class Supervisor
     /// </summary>
     [InlineAssembly(RiscV64, "li a7, 0x54494D45\n\tli a6, 0\n\tecall", "={x10},{x10},~{x11},~{x16},~{x17},~{memory}")]
     public static extern long SetTimer(ulong time);
+
+    /// <summary>Clears bits of sip: which interrupts are pending (only the software interrupt's, cause 1, is software's to clear).</summary>
+    [InlineAssembly(RiscV64, "csrc sip, $0", "r,~{memory}")] public static extern void ClearPending(ulong causes);
+
+    /// <summary>
+    /// The SBI's send_ipi (the IPI extension, 0x735049, function 0): a software interrupt (cause 1)
+    /// on the harts in the mask, whose bit 0 is the hart base. Returns the SBI's error (0: none).
+    /// </summary>
+    [InlineAssembly(RiscV64, "li a7, 0x735049\n\tli a6, 0\n\tecall", "={x10},{x10},{x11},~{x16},~{x17},~{memory}")]
+    public static extern long SendIpi(ulong hartMask, ulong hartBase);
 }

@@ -21,6 +21,12 @@ namespace Csos.Kernel;
 
 internal static unsafe partial class Program
 {
+    // AArch64's interrupt controller, which the other processors set themselves up with.
+    private static GicV3 s_gic;
+
+    /// <summary>The GICv3, on AArch64 (null elsewhere).</summary>
+    internal static GicV3 Gic => s_gic;
+
     /// <summary>The kernel's entry point, which Start jumps to on the kernel's own stack, with floating point on.</summary>
     [UnmanagedCallersOnly]
     private static void Main(KernelImage* image)
@@ -102,10 +108,15 @@ internal static unsafe partial class Program
             if (FdtInterruptControllers.StartRiscV(FdtDevices.Tree, Limine.RiscVBootHartId) == null)
                 Log.WriteLine("csos: interrupts: no PLIC, so devices' interrupts won't come");
         }
-        else if (FdtInterruptControllers.StartGic(FdtDevices.Tree) == null)
+        else if (FdtInterruptControllers.StartGic(FdtDevices.Tree) is not { } gic)
         {
             Panic.Halt("interrupts: no GICv3 in the device tree");
         }
+        else
+        {
+            s_gic = gic;
+        }
+        InterProcessorInterrupts.Initialize(s_gic);
 
         if (Arch.IsX86_64)
             PcClock.Start();

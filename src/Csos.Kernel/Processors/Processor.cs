@@ -4,6 +4,7 @@ using System.Runtime.InteropServices;
 using System.Threading;
 using Csos.Hardware;
 using Csos.Kernel.Boot;
+using Csos.Kernel.Interrupts;
 using Csos.Kernel.Memory;
 using Csos.Kernel.Tasks;
 using Csos.Kernel.Threading;
@@ -147,6 +148,30 @@ internal sealed unsafe class Processor
         foreach (var processor in s_all)
             started += processor.IsStarted ? 1 : 0;
         Log.WriteLine($"csos: processors: {started} of {mp->Count} running");
+        PingOthers();
+    }
+
+    /// <summary>Checks each other processor answers an inter-processor interrupt (in 100 ms), stopping the kernel if one doesn't.</summary>
+    private static void PingOthers()
+    {
+        if (!InterProcessorInterrupts.Available)
+        {
+            Log.WriteLine("csos: processors: they can't interrupt each other (no local APICs), so the others stay idle");
+            return;
+        }
+        foreach (var processor in s_all)
+        {
+            if (processor == Current || !processor.IsStarted)
+                continue;
+            int answered = InterProcessorInterrupts.PingsAnswered(processor);
+            InterProcessorInterrupts.Send(processor, ProcessorRequest.Ping);
+            ulong deadline = Clock.Ticks + Clock.Frequency / 10;
+            while (InterProcessorInterrupts.PingsAnswered(processor) == answered && Clock.Ticks < deadline)
+                Cpu.Pause();
+            if (InterProcessorInterrupts.PingsAnswered(processor) == answered)
+                Panic.Halt($"processors: {processor} didn't answer an inter-processor interrupt");
+        }
+        Log.WriteLine("csos: processors: each answers inter-processor interrupts");
     }
 
     /// <summary>Gives a parked processor its block, stacks and Startup, and sends it to Enter.</summary>
@@ -231,6 +256,14 @@ internal sealed unsafe class Processor
         var processor = s_all[startup->Id];
         s_current = processor;
         Scheduler.StartProcessor(processor._idle);
+        if (InterProcessorInterrupts.Available)
+        {
+            if (Arch.IsX86_64)
+                Lapic.InitializeProcessor();
+            else if (Arch.IsAArch64)
+                Program.Gic.InitializeProcessor();
+            InterProcessorInterrupts.InitializeProcessor();
+        }
         Log.Write("csos: processors: processor ");
         Log.WriteDecimal((ulong)processor.Id);
         Log.Write(" started, hardware ID ");
@@ -238,7 +271,9 @@ internal sealed unsafe class Processor
         Log.Write('\n');
         Volatile.Write(ref processor._started, true);
 
-        // Nothing to do here yet: wait, with interrupts off.
+        // Nothing to do here yet but answer other processors: wait, with interrupts on if they can interrupt it.
+        if (InterProcessorInterrupts.Available)
+            Cpu.EnableInterrupts();
         while (true)
             Cpu.Halt();
     }

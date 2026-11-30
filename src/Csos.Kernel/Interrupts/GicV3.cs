@@ -47,7 +47,10 @@ internal sealed unsafe class GicV3 : IArmInterruptController
     private const byte Priority = 0xA0;
 
     private readonly byte* _distributor;
+    // The boot processor's redistributor (another's is only touched as it starts), and every
+    // redistributor region, mapped, where the other processors find theirs.
     private readonly byte* _redistributor;
+    private (ulong Address, ulong Size)[] _regions;
     private readonly ulong _affinity;
     private readonly uint _lines;
     // The pins made so far, by INTID: made by Pin (never in an interrupt), read by the dispatch.
@@ -76,39 +79,64 @@ internal sealed unsafe class GicV3 : IArmInterruptController
     public static GicV3 Start(ulong distributorAddress, ulong distributorSize, (ulong Address, ulong Size)[] redistributorRegions)
     {
         var distributor = (byte*)KernelAddressSpace.MapPhysical(distributorAddress, distributorSize, CacheMode.Uncached);
-        ulong mpidr = SystemRegisters.ReadMpidr();
-        // GICR_TYPER's affinity: Aff3.Aff2.Aff1.Aff0.
-        ulong affinity = (mpidr >> 32 & 0xFF) << 24 | (mpidr & 0xFF_FFFF);
-        byte* redistributor = null;
-        for (int i = 0; i < redistributorRegions.Length && redistributor == null; i++)
-        {
-            var (address, size) = redistributorRegions[i];
-            var region = (byte*)KernelAddressSpace.MapPhysical(address, size, CacheMode.Uncached);
-            redistributor = FindRedistributor(region, size, affinity);
-        }
+        ulong affinity = Affinity(SystemRegisters.ReadMpidr());
+        var regions = new (ulong Address, ulong Size)[redistributorRegions.Length];
+        for (int i = 0; i < regions.Length; i++)
+            regions[i] = ((ulong)KernelAddressSpace.MapPhysical(redistributorRegions[i].Address, redistributorRegions[i].Size, CacheMode.Uncached), redistributorRegions[i].Size);
+        byte* redistributor = FindRedistributor(regions, affinity);
         if (redistributor == null)
             Panic.Halt("gic: no redistributor for this processor");
 
-        var gic = new GicV3(distributor, redistributor, affinity);
+        var gic = new GicV3(distributor, redistributor, affinity) { _regions = regions };
         gic.InitializeDistributor();
-        gic.InitializeRedistributor();
+        InitializeRedistributor(redistributor);
         InitializeCpuInterface();
         ExceptionVectors.InterruptController = gic;
         Log.WriteLine($"csos: interrupts: GICv3 with {gic._lines} INTIDs, this processor's affinity 0x{affinity:x}");
         return gic;
     }
 
-    /// <summary>The redistributor among a region's whose affinity is this processor's; null if none is.</summary>
-    private static byte* FindRedistributor(byte* region, ulong size, ulong affinity)
+    /// <summary>
+    /// For another processor, as it starts: sets up its redistributor (with the private
+    /// interrupts the boot processor's has enabled, enabled: its timer's, the inter-processor
+    /// interrupt's) and its CPU interface.
+    /// </summary>
+    public void InitializeProcessor()
     {
-        for (ulong offset = 0; offset < size;)
+        byte* redistributor = FindRedistributor(_regions, Affinity(SystemRegisters.ReadMpidr()));
+        if (redistributor == null)
+            Panic.Halt("gic: no redistributor for this processor");
+        InitializeRedistributor(redistributor);
+        Write32(redistributor + SgiFrame, SetEnableRegisters, Read32(_redistributor + SgiFrame, SetEnableRegisters));
+        WaitForRedistributor(redistributor);
+        InitializeCpuInterface();
+    }
+
+    /// <summary>Sends SGI intid (0 to 15) to the processor with the affinity (MPIDR's affinity fields).</summary>
+    public static void SendSgi(ulong mpidr, uint intid)
+    {
+        ulong aff0 = mpidr & 0xFF, aff1 = mpidr >> 8 & 0xFF, aff2 = mpidr >> 16 & 0xFF, aff3 = mpidr >> 32 & 0xFF;
+        GicCpuInterface.SendGroup1Sgi(aff3 << 48 | aff2 << 32 | (ulong)intid << 24 | aff1 << 16 | 1UL << (int)(aff0 & 15));
+    }
+
+    /// <summary>GICR_TYPER's affinity of the MPIDR: Aff3.Aff2.Aff1.Aff0.</summary>
+    private static ulong Affinity(ulong mpidr) => (mpidr >> 32 & 0xFF) << 24 | (mpidr & 0xFF_FFFF);
+
+    /// <summary>The redistributor among the (mapped) regions' whose affinity is the one given; null if none is.</summary>
+    private static byte* FindRedistributor((ulong Address, ulong Size)[] regions, ulong affinity)
+    {
+        foreach (var (address, size) in regions)
         {
-            ulong type = Read64(region + offset, RedistributorType);
-            if (type >> 32 == affinity)
-                return region + offset;
-            if ((type & LastRedistributor) != 0)
-                break;
-            offset += (type & VirtualLpis) != 0 ? 0x40000UL : 0x20000UL;
+            var region = (byte*)address;
+            for (ulong offset = 0; offset < size;)
+            {
+                ulong type = Read64(region + offset, RedistributorType);
+                if (type >> 32 == affinity)
+                    return region + offset;
+                if ((type & LastRedistributor) != 0)
+                    break;
+                offset += (type & VirtualLpis) != 0 ? 0x40000UL : 0x20000UL;
+            }
         }
         return null;
     }
@@ -136,22 +164,22 @@ internal sealed unsafe class GicV3 : IArmInterruptController
         WaitForDistributor();
     }
 
-    private void InitializeRedistributor()
+    private static void InitializeRedistributor(byte* redistributor)
     {
         // Wake it: it then forwards interrupts to the CPU interface.
-        Write32(_redistributor, RedistributorWaker, Read32(_redistributor, RedistributorWaker) & ~ProcessorSleep);
-        for (int i = 0; i < 1_000_000 && (Read32(_redistributor, RedistributorWaker) & ChildrenAsleep) != 0; i++)
+        Write32(redistributor, RedistributorWaker, Read32(redistributor, RedistributorWaker) & ~ProcessorSleep);
+        for (int i = 0; i < 1_000_000 && (Read32(redistributor, RedistributorWaker) & ChildrenAsleep) != 0; i++)
             Cpu.Pause();
-        if ((Read32(_redistributor, RedistributorWaker) & ChildrenAsleep) != 0)
+        if ((Read32(redistributor, RedistributorWaker) & ChildrenAsleep) != 0)
             Panic.Halt("gic: the redistributor doesn't wake");
         // SGIs and PPIs: Group 1, masked, not pending, the same priority.
-        byte* sgi = _redistributor + SgiFrame;
+        byte* sgi = redistributor + SgiFrame;
         Write32(sgi, GroupRegisters, 0xFFFF_FFFF);
         Write32(sgi, ClearEnableRegisters, 0xFFFF_FFFF);
         Write32(sgi, ClearPendingRegisters, 0xFFFF_FFFF);
         for (int intid = 0; intid < 32; intid++)
             sgi[PriorityRegisters + intid] = Priority;
-        WaitForRedistributor();
+        WaitForRedistributor(redistributor);
     }
 
     private static void InitializeCpuInterface()
@@ -236,9 +264,11 @@ internal sealed unsafe class GicV3 : IArmInterruptController
             Cpu.Pause();
     }
 
-    private void WaitForRedistributor()
+    private void WaitForRedistributor() => WaitForRedistributor(_redistributor);
+
+    private static void WaitForRedistributor(byte* redistributor)
     {
-        for (int i = 0; i < 1_000_000 && (Read32(_redistributor, RedistributorControl) & RedistributorWritePending) != 0; i++)
+        for (int i = 0; i < 1_000_000 && (Read32(redistributor, RedistributorControl) & RedistributorWritePending) != 0; i++)
             Cpu.Pause();
     }
 

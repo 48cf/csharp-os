@@ -75,6 +75,11 @@ public static class GicCpuInterface
     /// <summary>ICC_EOIR0_EL1 and ICC_EOIR1_EL1: the end of the interrupt with the INTID.</summary>
     [InlineAssembly(AArch64, "msr icc_eoir0_el1, $0\n\tisb", "r,~{memory}")] public static extern void EndGroup0(ulong intid);
     [InlineAssembly(AArch64, "msr icc_eoir1_el1, $0\n\tisb", "r,~{memory}")] public static extern void EndGroup1(ulong intid);
+    /// <summary>
+    /// ICC_SGI1R_EL1: sends a Group 1 SGI: its INTID in bits 24-27, to the processors in the
+    /// target list (bits 0-15, by Aff0) whose other affinity fields are Aff1 (16-23), Aff2 (32-39) and Aff3 (48-55).
+    /// </summary>
+    [InlineAssembly(AArch64, "dsb ishst\n\tmsr icc_sgi1r_el1, $0\n\tisb", "r,~{memory}")] public static extern void SendGroup1Sgi(ulong value);
 }
 
 /// <summary>
