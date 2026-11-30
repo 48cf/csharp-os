@@ -30,7 +30,16 @@ public static unsafe class ProcessorStatics
         *(void**)block = block;
     }
 
-    /// <summary>The offsets in a block of the fields that hold references (of reference fields, and those in struct ones), the count first.</summary>
+    /// <summary>
+    /// The field's copy in the block (another processor's, say): field must be a processor static
+    /// itself, <c>ProcessorStatics.On(block, ref s_field)</c>, for csosc to know where it is in a
+    /// block (anything else is an error). The other processor may be using its copy meanwhile,
+    /// so reading or writing it takes what any memory processors share does: Volatile, Interlocked
+    /// or a lock.
+    /// </summary>
+    [Intrinsic] public static extern ref T On<T>(void* block, ref T field);
+
+    /// <summary>The offsets in a block of the fields that hold references, the count first.</summary>
     internal static uint* ReferenceOffsets => GetReferenceOffsets();
 
 #pragma warning disable CS0626 // extern without DllImport: csosc implements these

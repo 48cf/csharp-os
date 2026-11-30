@@ -60,6 +60,42 @@ public partial class CodeGenTests
         }
         """);
 
+    [Theory, InlineData(Unwinder.Csos), InlineData(Unwinder.CsosAArch64), InlineData(Unwinder.CsosRiscV64)]
+    public void AnotherProcessorsCopyIsReachedThroughItsBlock(Unwinder unwinder) => AssertReturns(unwinder, 0, ProcessorStaticFields + """
+        static int Run()
+        {
+            int fails = 0;
+            // Another processor's block: zeroed, but for its own address.
+            byte* raw = stackalloc byte[(int)Csos.Runtime.ProcessorStatics.Size + 16];
+            void* other = (void*)(((nuint)raw + 15) & ~(nuint)15);
+            Csos.Runtime.ProcessorStatics.Initialize(other);
+            if (*(void**)other != other) fails |= 1;
+
+            PerProcessor.Int = 5;
+            PerProcessor.Text = "mine";
+            ProcessorStaticsOn(other) = 7;
+            Csos.Runtime.ProcessorStatics.On(other, ref PerProcessor.Text) = "theirs";
+            if (PerProcessor.Int != 5 || PerProcessor.Text != "mine") fails |= 2;
+            if (ProcessorStaticsOn(other) != 7 || Csos.Runtime.ProcessorStatics.On(other, ref PerProcessor.Text) != "theirs") fails |= 4;
+            // The boot block's copy is this processor's.
+            if (Csos.Runtime.ProcessorStatics.On(Csos.Runtime.ProcessorStatics.BootBlock, ref PerProcessor.Int) != 5) fails |= 8;
+            if (Interlocked.Add(ref Csos.Runtime.ProcessorStatics.On(other, ref PerProcessor.Long), 3) != 3 || PerProcessor.Long != 0) fails |= 16;
+            return fails;
+        }
+
+        static ref int ProcessorStaticsOn(void* block) => ref Csos.Runtime.ProcessorStatics.On(block, ref PerProcessor.Int);
+        """);
+
+    [Fact]
+    public void AnotherProcessorsCopyNeedsTheFieldItself()
+    {
+        var exception = Assert.Throws<CompilationException>(() => CompileToIR(ProcessorStaticFields + """
+            static int Run() => On(Csos.Runtime.ProcessorStatics.BootBlock, ref PerProcessor.Int);
+            static int On(void* block, ref int field) => Csos.Runtime.ProcessorStatics.On(block, ref field);
+            """));
+        Assert.Contains("isn't to a [ProcessorStatic] field itself", exception.Message);
+    }
+
     [Theory]
     [InlineData("x86_64-unknown-none-elf", @"movl %gs:\d+, \$0", @"movb \$0, %gs:\d+", @"movsd %gs:\d+, \$0")]
     [InlineData("aarch64-unknown-none-elf", @"ldr \$\{0:w\}, \[x18, #\d+\]", @"strb \$\{0:w\}, \[x18, #\d+\]", @"ldr \$\{0:d\}, \[x18, #\d+\]")]

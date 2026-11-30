@@ -15,6 +15,9 @@ namespace Csosc.CodeGen;
 /// </summary>
 internal sealed partial class MethodCompiler
 {
+    // The addresses ldsflda gave of processor statics: which field each is (ProcessorStatics.On needs it).
+    private readonly Dictionary<Value, FieldDesc> _processorStaticAddresses = [];
+
     /// <summary>ldsfld of a processor static: its value in this processor's block.</summary>
     private void LoadProcessorStatic(FieldDesc field)
     {
@@ -42,7 +45,9 @@ internal sealed partial class MethodCompiler
         RejectInitializer(field);
         var block = ProcessorStaticLoad(LLVMType.Ptr, ProcessorStaticLayout.SelfOffset);
         int offset = _generator.ProcessorStatics.OffsetOf(field);
-        Push(_builder.GetElementPtr(LLVMType.I8, block, [ConstantInt.Get(_types.NativeInt, offset)]), StackKind.Ref);
+        var address = _builder.GetElementPtr(LLVMType.I8, block, [ConstantInt.Get(_types.NativeInt, offset)]);
+        _processorStaticAddresses[address] = field;
+        Push(address, StackKind.Ref);
     }
 
     /// <summary>A processor static's type's static constructor (its initializer) would only set the copy of the processor that ran it.</summary>
@@ -102,9 +107,26 @@ internal sealed partial class MethodCompiler
         }
     }
 
-    /// <summary>Csos.Runtime.ProcessorStatics' intrinsics: the block's size, the first processor's block, the offsets of the references in it.</summary>
+    /// <summary>
+    /// Csos.Runtime.ProcessorStatics' intrinsics: the block's size, the first processor's block,
+    /// the offsets of the references in it; and On(block, ref field), the field's copy in the
+    /// block: the block's address plus the field's offset, which csosc knows (so the argument
+    /// must be the field itself, ref s_field, not some other reference).
+    /// </summary>
     private void CallProcessorStaticsIntrinsic(MethodDesc target)
     {
+        if (target.Name == "On")
+        {
+            var reference = Pop();
+            var block = Pop();
+            if (!_processorStaticAddresses.TryGetValue(reference.Value, out var field))
+                throw new CompilationException(
+                    $"{_method} calls ProcessorStatics.On with a reference that isn't to a [ProcessorStatic] field itself (ref s_field): " +
+                    "only for one of those does csosc know where it is in another processor's block");
+            int offset = _generator.ProcessorStatics.OffsetOf(field);
+            Push(_builder.GetElementPtr(LLVMType.I8, Coerce(block, LLVMType.Ptr), [ConstantInt.Get(_types.NativeInt, offset)]), StackKind.Ref);
+            return;
+        }
         Value value = target.Name switch
         {
             "GetSize" => ConstantInt.Get(_types.NativeInt, _generator.ProcessorStatics.Size),
