@@ -233,7 +233,8 @@ csos_trap_entry:
     csrw sscratch, t0
 3:  ld ra, 8(sp)
     ld gp, 24(sp)
-    ld tp, 32(sp)
+    // Not tp: it's the processor's (its processor statics), and the thread may be resumed on
+    // another processor than the one it was interrupted on.
     ld t0, 40(sp)
     ld t1, 48(sp)
     ld t2, 56(sp)

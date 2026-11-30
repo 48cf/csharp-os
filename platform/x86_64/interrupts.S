@@ -122,7 +122,8 @@ csos_interrupt_stub:
     .size csos_interrupt_stub, . - csos_interrupt_stub
 
 // void csos_load_gdt(void* gdtr, ushort codeSelector, ushort dataSelector): loads the GDT, and
-// reloads the segment registers from it (CS with a far return).
+// reloads the segment registers from it (CS with a far return). Not GS: loading it would clear
+// its base on some processors (AMD's), which points at the processor's processor statics.
     .global csos_load_gdt
     .type csos_load_gdt, @function
 csos_load_gdt:
@@ -133,7 +134,6 @@ csos_load_gdt:
     mov %dx, %ss
     xor %eax, %eax
     mov %ax, %fs
-    mov %ax, %gs
     movzwq %si, %rsi
     pop %rax            // the return address
     push %rsi

@@ -213,7 +213,9 @@ exception_common:
     ldp x12, x13, [sp, #96]
     ldp x14, x15, [sp, #112]
     ldp x16, x17, [sp, #128]
-    ldp x18, x19, [sp, #144]
+    // Not x18: it's the processor's (its processor statics), and the thread may be resumed on
+    // another processor than the one it was interrupted on.
+    ldr x19, [sp, #152]
     ldp x20, x21, [sp, #160]
     ldp x22, x23, [sp, #176]
     ldp x24, x25, [sp, #192]

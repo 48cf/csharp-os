@@ -5,6 +5,7 @@ using Csos.Hardware;
 using Csos.Kernel.Boot;
 using Csos.Kernel.Interrupts;
 using Csos.Kernel.Memory;
+using Csos.Kernel.Processors;
 using Csos.Kernel.Tasks;
 using Csos.Runtime;
 
@@ -375,9 +376,13 @@ internal static unsafe class Scheduler
         thread.SavedStackPointer = null;
     }
 
-    /// <summary>The collector's stack scanner: the running thread's stack from sp up, and every other thread's from where it stopped.</summary>
+    /// <summary>
+    /// The collector's stack scanner: the running thread's stack from sp up, every other thread's
+    /// from where it stopped, and every processor's processor statics.
+    /// </summary>
     private static void ScanStacks(byte* sp)
     {
+        Processor.ScanProcessorStatics();
         foreach (var thread in s_threads)
         {
             if (thread == s_current)

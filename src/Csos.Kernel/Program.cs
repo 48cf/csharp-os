@@ -11,6 +11,7 @@ using Csos.Kernel.Fdt;
 using Csos.Kernel.Input;
 using Csos.Kernel.Interrupts;
 using Csos.Kernel.Memory;
+using Csos.Kernel.Processors;
 using Csos.Kernel.Tasks;
 using Csos.Kernel.Threading;
 using Csos.Kernel.Traps;
@@ -24,6 +25,7 @@ internal static unsafe partial class Program
     [UnmanagedCallersOnly]
     private static void Main(KernelImage* image)
     {
+        Processor.StartBoot();
         DebugPort.Start();
         Log.WriteLine("csos: hello from C#");
         if (Arch.IsAArch64)
@@ -41,6 +43,7 @@ internal static unsafe partial class Program
         KernelHeap.Initialize();
         InterruptState.Initialize();
         GC.SetStackTop((void*)image->StackTop);
+        Processor.InitializeBoot();
         Scheduler.Initialize(image);
 
         // Where the firmware gives a device tree, it says where the console is (what's been
