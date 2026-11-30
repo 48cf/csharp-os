@@ -63,6 +63,11 @@ internal sealed partial class MethodCompiler
             CallVolatile(target);
             return;
         }
+        if (target.OwningType.ToString() == "System.Threading.Interlocked")
+        {
+            CallInterlocked(target);
+            return;
+        }
         if (target.OwningType.ToString() == "System.Environment" && target.Name == "FailFast")
         {
             Pop(); // the message: nowhere to show it yet
@@ -127,7 +132,11 @@ internal sealed partial class MethodCompiler
             _stack.Add(ToStack(call, returnType));
     }
 
-    /// <summary>Volatile.Read(ref x) and Volatile.Write(ref x, value): a volatile load or store.</summary>
+    /// <summary>
+    /// Volatile.Read(ref x) and Volatile.Write(ref x, value): a volatile load with acquire
+    /// ordering, or a volatile store with release ordering, as .NET's are: nothing after the read
+    /// happens before it, and nothing before the write after it, as other processors see it.
+    /// </summary>
     private void CallVolatile(MethodDesc target)
     {
         var parameters = target.Signature.ParameterTypes;
@@ -135,17 +144,65 @@ internal sealed partial class MethodCompiler
         {
             var type = target.Signature.ReturnType;
             var address = Address(Pop());
-            _stack.Add(ToStack(_builder.Load(_types.Storage(type), address, isVolatile: true), type));
+            _stack.Add(ToStack(_builder.Load(_types.Storage(type), address, isVolatile: true, ordering: AtomicOrdering.Acquire), type));
         }
         else if (target.Name == "Write" && parameters.Length == 2)
         {
             var value = Pop();
             var address = Address(Pop());
-            _builder.Store(Coerce(value, _types.Storage(parameters[1])), address, isVolatile: true);
+            _builder.Store(Coerce(value, _types.Storage(parameters[1])), address, isVolatile: true, ordering: AtomicOrdering.Release);
         }
         else
         {
             throw new CompilationException($"{target} is marked [Intrinsic], but csosc doesn't know it");
+        }
+    }
+
+    /// <summary>
+    /// Interlocked's operations, each an LLVM atomic with sequentially consistent ordering:
+    /// CompareExchange a cmpxchg, Exchange, Add, And and Or an atomicrmw (Add giving the sum,
+    /// where atomicrmw gives what was there), MemoryBarrier a fence.
+    /// </summary>
+    private void CallInterlocked(MethodDesc target)
+    {
+        const AtomicOrdering ordering = AtomicOrdering.SequentiallyConsistent;
+        if (target.Name == "MemoryBarrier")
+        {
+            _builder.Fence(ordering);
+            return;
+        }
+        var type = target.Signature.ReturnType;
+        var storage = _types.Storage(type);
+        switch (target.Name)
+        {
+            case "CompareExchange":
+            {
+                var comparand = Coerce(Pop(), storage);
+                var value = Coerce(Pop(), storage);
+                var address = Address(Pop());
+                var pair = _builder.CmpXchg(address, comparand, value, ordering, ordering);
+                _stack.Add(ToStack(_builder.ExtractValue(pair, 0), type));
+                return;
+            }
+            case "Exchange" or "Add" or "And" or "Or":
+            {
+                var value = Coerce(Pop(), storage);
+                var address = Address(Pop());
+                var op = target.Name switch
+                {
+                    "Exchange" => AtomicRMWOp.Xchg,
+                    "Add" => AtomicRMWOp.Add,
+                    "And" => AtomicRMWOp.And,
+                    _ => AtomicRMWOp.Or,
+                };
+                Value result = _builder.AtomicRMW(op, address, value, ordering);
+                if (op == AtomicRMWOp.Add)
+                    result = _builder.Binary(BinaryOp.Add, result, value);
+                _stack.Add(ToStack(result, type));
+                return;
+            }
+            default:
+                throw new CompilationException($"{target} is marked [Intrinsic], but csosc doesn't know it");
         }
     }
 }

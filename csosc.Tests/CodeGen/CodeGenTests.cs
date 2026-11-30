@@ -1801,9 +1801,42 @@ public partial class CodeGenTests
                 return System.Threading.Volatile.Read(ref x);
             }
             """);
-        Assert.Contains("store volatile i32 7", ir);
-        Assert.Contains("load volatile i32", ir);
+        Assert.Contains("store atomic volatile i32 7, ptr %", ir);
+        Assert.Matches(@"store atomic volatile i32 7, ptr %\S+ release, align 4", ir);
+        Assert.Matches(@"load atomic volatile i32, ptr %\S+ acquire, align 4", ir);
         Assert.Equal(7, LLVMTools.Interpret(ir));
+    }
+
+    [Fact]
+    public void InterlockedOperations()
+    {
+        string ir = CompileToIR("""
+            static int Run()
+            {
+                int i = 5;
+                long l = 1L << 40;
+                object a = "a", b = "b";
+                string s = "s";
+                int fails = 0;
+                if (System.Threading.Interlocked.CompareExchange(ref i, 7, 5) != 5 || i != 7) fails |= 1;
+                if (System.Threading.Interlocked.CompareExchange(ref i, 9, 5) != 7 || i != 7) fails |= 2;
+                if (System.Threading.Interlocked.Exchange(ref l, 3) != 1L << 40 || l != 3) fails |= 4;
+                if (System.Threading.Interlocked.Add(ref l, 4) != 7 || System.Threading.Interlocked.Increment(ref i) != 8) fails |= 8;
+                if (System.Threading.Interlocked.Decrement(ref l) != 6 || System.Threading.Interlocked.Read(ref l) != 6) fails |= 16;
+                if (System.Threading.Interlocked.And(ref i, 12) != 8 || i != 8 || System.Threading.Interlocked.Or(ref i, 3) != 8 || i != 11) fails |= 32;
+                if (System.Threading.Interlocked.CompareExchange(ref a, b, "x") != (object)"a" || a != (object)"a") fails |= 64;
+                if (System.Threading.Interlocked.Exchange(ref s, "t") != "s" || s != "t") fails |= 128;
+                uint u = 0;
+                if (System.Threading.Interlocked.Decrement(ref u) != uint.MaxValue) fails |= 256;
+                System.Threading.Interlocked.MemoryBarrier();
+                return fails;
+            }
+            """);
+        Assert.Contains("cmpxchg ptr %", ir);
+        Assert.Matches(@"atomicrmw xchg ptr %\S+, i64 \S+ seq_cst, align 8", ir);
+        Assert.Matches(@"atomicrmw add ptr %\S+, i64 \S+ seq_cst, align 8", ir);
+        Assert.Contains("fence seq_cst", ir);
+        Assert.Equal(0, LLVMTools.Interpret(ir));
     }
 
     [Fact]
