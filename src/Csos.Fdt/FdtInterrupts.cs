@@ -11,7 +11,7 @@ public sealed class FdtInterrupt(FdtNode controller, uint[] specifier)
     public FdtNode Controller { get; } = controller;
     public uint[] Specifier { get; } = specifier;
 
-    public override string ToString() => $"{Controller.Path} <{string.Join(" ", Specifier)}>";
+    public override string ToString() => $"{Controller.Path} <{FdtInterrupts.Cells(Specifier)}>";
 }
 
 /// <summary>
@@ -80,6 +80,15 @@ public static class FdtInterrupts
                 return next;
             current = next;
         }
+    }
+
+    /// <summary>Cells as device tree source writes them, separated by spaces. (Csos.CoreLib's string.Join only joins strings and objects.)</summary>
+    internal static string Cells(uint[] cells)
+    {
+        string text = "";
+        for (int i = 0; i < cells.Length; i++)
+            text += (i == 0 ? "" : " ") + cells[i].ToString();
+        return text;
     }
 
     private static int InterruptCells(FdtNode node) =>
@@ -160,6 +169,6 @@ public static class FdtInterrupts
             }
             i = next;
         }
-        throw new FdtException($"{device.Path}: {nexus.Path}'s interrupt-map has no entry for <{string.Join(" ", key)}>");
+        throw new FdtException($"{device.Path}: {nexus.Path}'s interrupt-map has no entry for <{Cells(key)}>");
     }
 }
