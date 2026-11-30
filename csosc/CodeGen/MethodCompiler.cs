@@ -464,7 +464,7 @@ internal sealed partial class MethodCompiler
                     ConstrainedCall(constrained, target, op.Name);
                     break;
                 }
-                if (target.IsIntrinsic)
+                if (target.IsImplementedByCompiler)
                 {
                     CallIntrinsic(target);
                     break;

@@ -376,7 +376,7 @@ internal sealed class ReachabilityScanner
             return;
         }
         // An intrinsic has no IL: csosc emits it inline wherever it's called.
-        if (!target.IsIntrinsic)
+        if (!target.IsImplementedByCompiler)
         {
             Reach(target, method);
         }

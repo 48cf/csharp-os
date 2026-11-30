@@ -2,7 +2,6 @@ using System;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using Csos.Hardware;
-using Csos.Hardware.X64;
 using Csos.Runtime;
 
 namespace Csos.Unwinder;

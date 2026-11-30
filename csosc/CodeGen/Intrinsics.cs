@@ -4,12 +4,9 @@ using LLVMType = Csosc.LLVM.LLVMType;
 
 namespace Csosc.CodeGen;
 
-/// <summary>The [Intrinsic] methods csosc knows, and what they compile to.</summary>
+/// <summary>The [Intrinsic] methods csosc knows, and what they compile to; and [InlineAssembly] methods.</summary>
 internal static class Intrinsics
 {
-    /// <summary>An instruction as LLVM inline assembly (AT&amp;T syntax; $0, $1, ... are the operands).</summary>
-    public sealed record Assembly(string Asm, string Constraints, Architecture Architecture);
-
     /// <summary>Csos.Hardware.Arch.IsX86_64 and the like: their value on the architecture, or null for any other method.</summary>
     public static bool? ArchitectureConstant(MethodDesc method, Architecture architecture)
     {
@@ -49,54 +46,6 @@ internal static class Intrinsics
         throw new CompilationException($"{caller} creates a new {type}, which can't have instances of its own");
     }
 
-    /// <summary>The instruction an intrinsic is, by its type and name (Csos.Hardware.X64.Port.In8, ...).</summary>
-    public static Assembly? AssemblyFor(MethodDesc method) => $"{method.OwningType}.{method.Name}" switch
-    {
-        // Constraints list outputs, then inputs in the method's parameter order (Out8(port, value):
-        // $0 is the port). ~{memory}: the compiler mustn't move memory accesses across them
-        // (memory-mapped and port I/O are often ordered with respect to each other).
-        "Csos.Hardware.X64.Port.In8" => X64("inb $1, $0", "={al},{dx},~{memory}"),
-        "Csos.Hardware.X64.Port.In16" => X64("inw $1, $0", "={ax},{dx},~{memory}"),
-        "Csos.Hardware.X64.Port.In32" => X64("inl $1, $0", "={eax},{dx},~{memory}"),
-        "Csos.Hardware.X64.Port.Out8" => X64("outb $1, $0", "{dx},{al},~{memory}"),
-        "Csos.Hardware.X64.Port.Out16" => X64("outw $1, $0", "{dx},{ax},~{memory}"),
-        "Csos.Hardware.X64.Port.Out32" => X64("outl $1, $0", "{dx},{eax},~{memory}"),
-        "Csos.Hardware.X64.Cpu.Halt" => X64("hlt", "~{memory}"),
-        "Csos.Hardware.X64.Cpu.DisableInterrupts" => X64("cli", "~{memory}"),
-        "Csos.Hardware.X64.Cpu.EnableInterrupts" => X64("sti", "~{memory}"),
-        "Csos.Hardware.X64.Cpu.Pause" => X64("pause", ""),
-        "Csos.Hardware.X64.Cpu.ReadCr0" => X64("mov %cr0, $0", "=r,~{memory}"),
-        "Csos.Hardware.X64.Cpu.ReadCr2" => X64("mov %cr2, $0", "=r,~{memory}"),
-        "Csos.Hardware.X64.Cpu.ReadCr3" => X64("mov %cr3, $0", "=r,~{memory}"),
-        "Csos.Hardware.X64.Cpu.ReadCr4" => X64("mov %cr4, $0", "=r,~{memory}"),
-        "Csos.Hardware.X64.Cpu.WriteCr0" => X64("mov $0, %cr0", "r,~{memory}"),
-        "Csos.Hardware.X64.Cpu.WriteCr3" => X64("mov $0, %cr3", "r,~{memory}"),
-        "Csos.Hardware.X64.Cpu.WriteCr4" => X64("mov $0, %cr4", "r,~{memory}"),
-        // rdmsr and wrmsr take the value in edx:eax ($$ is a literal $).
-        "Csos.Hardware.X64.Cpu.ReadMsr" => X64("rdmsr\n\tshlq $$32, %rdx\n\torq %rdx, %rax", "={rax},{ecx},~{rdx},~{memory}"),
-        "Csos.Hardware.X64.Cpu.WriteMsr" => X64("movq %rax, %rdx\n\tshrq $$32, %rdx\n\twrmsr", "{ecx},{rax},~{rdx},~{memory}"),
-        "Csos.Hardware.X64.Cpu.InvalidatePage" => X64("invlpg ($0)", "r,~{memory}"),
-        "Csos.Hardware.X64.Cpu.LoadIdt" => X64("lidt ($0)", "r,~{memory}"),
-        "Csos.Hardware.X64.Cpu.LoadTaskRegister" => X64("ltr $0", "r,~{memory}"),
-        "Csos.Hardware.X64.Cpu.Breakpoint" => X64("int3", "~{memory}"),
-        "Csos.Hardware.X64.Cpu.ReadFlags" => X64("pushfq\n\tpopq $0", "=r,~{memory}"),
-        // The offsets are DWARF register numbers times 8 (rbx 3, rbp 6, rsp 7, r12 12, ..., the
-        // return address 16). Resume loads rsp last but one, and jumps through rcx: once rsp
-        // moves up, an interrupt could overwrite the array, which is below it.
-        "Csos.Hardware.X64.Context.Save" => X64(
-            "movq %rbx, 24($0)\n\tmovq %rbp, 48($0)\n\tmovq %rsp, 56($0)\n\t" +
-            "movq %r12, 96($0)\n\tmovq %r13, 104($0)\n\tmovq %r14, 112($0)\n\tmovq %r15, 120($0)\n\t" +
-            "leaq 1f(%rip), %rax\n\tmovq %rax, 128($0)\n1:",
-            "r,~{rax},~{memory}"),
-        "Csos.Hardware.X64.Context.Resume" => X64(
-            "movq 0($0), %rax\n\tmovq 8($0), %rdx\n\tmovq 24($0), %rbx\n\tmovq 48($0), %rbp\n\t" +
-            "movq 96($0), %r12\n\tmovq 104($0), %r13\n\tmovq 112($0), %r14\n\tmovq 120($0), %r15\n\t" +
-            "movq 128($0), %rcx\n\tmovq 56($0), %rsp\n\tjmpq *%rcx",
-            "{rdi},~{memory}"),
-        _ => null,
-    };
-
-    private static Assembly X64(string asm, string constraints) => new(asm, constraints, Architecture.X86_64);
 }
 
 internal sealed partial class MethodCompiler
@@ -159,7 +108,7 @@ internal sealed partial class MethodCompiler
                 _stack.Add(ToStack(new ConstantZero(_types.Storage(created)), created));
             return;
         }
-        if (Intrinsics.AssemblyFor(target) is not { } assembly)
+        if (target.InlineAssembly is not { } assembly)
             throw new CompilationException($"{target} is marked [Intrinsic], but csosc doesn't know it");
         if (assembly.Architecture != _generator.Target.Architecture)
             throw new CompilationException(
@@ -172,7 +121,7 @@ internal sealed partial class MethodCompiler
             arguments[i] = Coerce(Pop(), _types.Storage(argumentTypes[i]));
         var returnType = target.Signature.ReturnType;
         var type = new FunctionType(_types.Storage(returnType), [.. arguments.Select(a => a.Type)]);
-        var call = _builder.Call(type, new InlineAsm(type, assembly.Asm, assembly.Constraints, hasSideEffects: true), [.. arguments]);
+        var call = _builder.Call(type, new InlineAsm(type, assembly.Assembly, assembly.Constraints, hasSideEffects: true), [.. arguments]);
         if (call.Type is not VoidType)
             _stack.Add(ToStack(call, returnType));
     }

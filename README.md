@@ -28,7 +28,7 @@ An operating system written in C#, compiled ahead of time to native code through
   - `Csos.Runtime`: what compiled code calls into: the garbage-collected heap (`Heap`, `GC`),
     allocation, type checks, throwing exceptions and the personality routine that dispatches
     them, `memcpy` and friends; and `Csos.Hardware`,
-    the CPU's instructions as intrinsics (port I/O, `hlt`, control registers)
+    the CPU's instructions as inline assembly (port I/O, `hlt`, control registers, MSRs)
   - `Csos.Unwinder`: the `_Unwind_*` functions exceptions are thrown with, for the kernel: it walks
     the stack with the unwind tables (`.eh_frame`) LLVM writes for every function
   - `Csos.Kernel`: the kernel: the Limine boot protocol (`Boot/`), drivers (`Drivers/`), memory
@@ -68,6 +68,12 @@ message and halts. Unlike .NET, a filter runs in the second phase, after the
 `finally` blocks inside its `try` block (so those have run even if nothing catches the
 exception), and a static constructor that throws isn't remembered as failed (no
 `TypeInitializationException`).
+
+An `extern` method with `[Csos.Hardware.InlineAssembly(architecture, assembly, constraints)]`
+is LLVM inline assembly, emitted wherever it's called: that's how `Csos.Hardware` has the CPU's
+instructions, and how Csos.Unwinder saves and restores registers, without csosc knowing either.
+Calling one when compiling for another architecture is an error, unless it's in a branch on
+`Csos.Hardware.Arch` that isn't taken there.
 
 Some core library methods are intrinsics csosc writes itself (`Unsafe`, `MemoryMarshal`,
 `RuntimeHelpers`), and some decisions it makes at compile time, knowing each instantiation's

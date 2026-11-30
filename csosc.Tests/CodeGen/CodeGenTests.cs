@@ -1612,6 +1612,21 @@ public partial class CodeGenTests
     }
 
     [Fact]
+    public void InlineAssemblyMethodsAnywhere()
+    {
+        if (RuntimeInformation.OSArchitecture != System.Runtime.InteropServices.Architecture.X64)
+            return;
+        string ir = CompileToIR("""
+            static int Run() => (int)AddThree(39);
+
+            [Csos.Hardware.InlineAssembly(Csos.Hardware.Architecture.X86_64, "leaq 3($1), $0", "=r,r")]
+            static extern long AddThree(long value);
+            """);
+        Assert.Contains("asm sideeffect \"leaq 3($1), $0\", \"=r,r\"", ir);
+        Assert.Equal(42, LLVMTools.Interpret(ir));
+    }
+
+    [Fact]
     public void VolatileReadsAndWrites()
     {
         string ir = CompileToIR("""

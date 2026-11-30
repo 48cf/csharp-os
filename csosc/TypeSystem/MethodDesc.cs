@@ -97,6 +97,37 @@ internal sealed class MethodDesc
     /// <summary>[Intrinsic]: csosc implements the method itself, rather than compiling its IL.</summary>
     public bool IsIntrinsic => _isIntrinsic ??= GetCustomAttribute("System.Runtime.CompilerServices", "IntrinsicAttribute") != null;
 
+    /// <summary>
+    /// [Csos.Hardware.InlineAssembly(architecture, assembly, constraints)]: the method is inline
+    /// assembly, which calls to it become. Null for any other method.
+    /// </summary>
+    public InlineAssembly? InlineAssembly
+    {
+        get
+        {
+            if (!_inlineAssemblyRead)
+            {
+                _inlineAssembly = ReadInlineAssembly();
+                _inlineAssemblyRead = true;
+            }
+            return _inlineAssembly;
+        }
+    }
+
+    private InlineAssembly? _inlineAssembly;
+    private bool _inlineAssemblyRead;
+
+    private InlineAssembly? ReadInlineAssembly()
+    {
+        if (GetCustomAttribute("Csos.Hardware", "InlineAssemblyAttribute") is not { } attribute)
+            return null;
+        var arguments = attribute.FixedArguments;
+        return new InlineAssembly((Csosc.CodeGen.Architecture)Convert.ToInt32(arguments[0].Value), (string)arguments[1].Value!, (string)arguments[2].Value!);
+    }
+
+    /// <summary>Whether csosc emits calls to the method itself, rather than calling a function: [Intrinsic] or [InlineAssembly].</summary>
+    public bool IsImplementedByCompiler => IsIntrinsic || InlineAssembly != null;
+
     /// <summary>[MethodImpl(MethodImplOptions.NoInlining)]: it stays a function of its own.</summary>
     public bool IsNoInlining => (_definition.ImplAttributes & MethodImplAttributes.NoInlining) != 0;
 
@@ -208,3 +239,6 @@ internal sealed class FieldDesc
 
     public override string ToString() => $"{FieldType} {OwningType}.{Name}";
 }
+
+/// <summary>What an [InlineAssembly] method is: LLVM inline assembly and its constraint string, for one architecture.</summary>
+internal sealed record InlineAssembly(Csosc.CodeGen.Architecture Architecture, string Assembly, string Constraints);
