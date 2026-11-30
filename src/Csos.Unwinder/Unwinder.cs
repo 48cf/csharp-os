@@ -140,11 +140,13 @@ public static unsafe class Unwinder
     {
         // A return address is just past the call, maybe past the function's end (a call that
         // doesn't return can be its last instruction): the call itself is at the address before.
-        nuint pc = frame->IP - 1;
+        // An interrupted frame's IP is the instruction itself.
+        nuint pc = frame->IPIsExact ? frame->IP : frame->IP - 1;
         FrameInfo info;
         if (!EhFrame.Find(pc, &info))
             return false;
         frame->FunctionStart = info.FunctionStart;
+        frame->IsSignalFrame = info.IsSignalFrame;
         frame->Lsda = info.Lsda;
         frame->Personality = info.Personality;
         frame->ReturnAddressRegister = info.ReturnAddressRegister;
@@ -195,12 +197,16 @@ public static unsafe class Unwinder
                     break;
             }
         }
-        caller[Registers.StackPointer] = cfa;
+        // The caller's stack pointer is the CFA, unless the rules say otherwise (as an interrupt
+        // entry's do: the interrupted code's is saved in the interrupt's frame).
+        if (rules[Registers.StackPointer].Kind is RuleKind.SameValue or RuleKind.Undefined)
+            caller[Registers.StackPointer] = cfa;
         nuint returnAddress = (nuint)caller[frame->ReturnAddressRegister];
         if (returnAddress == 0)
             return false;
         frame->Registers = callerRegisters;
         frame->IP = returnAddress;
+        frame->IPIsExact = frame->IsSignalFrame;
         return true;
     }
 
@@ -210,6 +216,32 @@ public static unsafe class Unwinder
         ulong* registers = UnwindContext.RegistersOf(frame);
         registers[Registers.Count - 1] = frame->IP;
         Context.Resume(registers);
+    }
+
+    /// <summary>
+    /// Walks the stack from the caller up, calling trace(context, argument) for each frame until
+    /// it returns something other than NoReason (NormalStop is returned then) or the stack ends
+    /// (EndOfStack). For backtraces.
+    /// </summary>
+    [UnmanagedCallersOnly(EntryPoint = "_Unwind_Backtrace")]
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static UnwindReasonCode Backtrace(delegate* unmanaged<UnwindContext*, void*, UnwindReasonCode> trace, void* argument)
+    {
+        if (!Arch.IsX86_64)
+            return UnwindReasonCode.FatalPhase1Error;
+        UnwindContext frame;
+        Capture(&frame);
+        FrameState state;
+        if (!Load(&frame, &state) || !Step(&frame, &state))
+            return UnwindReasonCode.EndOfStack;
+        while (Load(&frame, &state))
+        {
+            if (trace(&frame, argument) != UnwindReasonCode.NoReason)
+                return UnwindReasonCode.NormalStop;
+            if (!Step(&frame, &state))
+                break;
+        }
+        return UnwindReasonCode.EndOfStack;
     }
 
     [UnmanagedCallersOnly(EntryPoint = "_Unwind_DeleteException")]
@@ -230,7 +262,7 @@ public static unsafe class Unwinder
     [UnmanagedCallersOnly(EntryPoint = "_Unwind_GetIPInfo")]
     private static nuint GetIPInfo(UnwindContext* context, int* ipBefore)
     {
-        *ipBefore = 0; // always a return address: csosc's code doesn't take signals
+        *ipBefore = context->IPIsExact ? 1 : 0;
         return context->IP;
     }
 

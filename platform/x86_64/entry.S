@@ -46,8 +46,10 @@ kernel_image:
     .quad __data_start, __kernel_end
     .quad boot_stack_bottom, boot_stack_top
 
+// The kernel leaves the stack's lowest page unmapped, as a guard: overflowing the stack faults
+// there rather than overwriting what's below it.
     .section .bss
-    .balign 16
+    .balign 4096
 boot_stack_bottom:
     .skip 256 * 1024
 boot_stack_top:

@@ -2,7 +2,9 @@ using System;
 using System.Runtime.InteropServices;
 using Csos.Kernel.Boot;
 using Csos.Kernel.Drivers;
+using Csos.Kernel.Interrupts;
 using Csos.Kernel.Memory;
+using Csos.Hardware.X64;
 using Csos.Runtime;
 
 namespace Csos.Kernel;
@@ -28,6 +30,13 @@ internal static unsafe class Program
         CheckHeap();
         CheckGarbageCollection();
         CheckExceptions();
+        CheckLibrary();
+        StartInterrupts();
+        string commandLine = Limine.CommandLine ?? "";
+        if (commandLine.Contains("test=page-fault"))
+            CauseAPageFault(3);
+        if (commandLine.Contains("test=stack-overflow"))
+            OverflowTheStack(0);
 
         var framebuffers = Limine.Framebuffers;
         if (framebuffers != null && framebuffers->FramebufferCount > 0)
@@ -36,7 +45,82 @@ internal static unsafe class Program
             Serial.WriteLine("csos: no framebuffer");
 
         Serial.WriteLine("csos: boot ok");
-        Panic.Stop();
+        EchoKeys();
+    }
+
+    /// <summary>Sets up interrupts, and checks they work: a breakpoint returns, and the timer ticks.</summary>
+    private static void StartInterrupts()
+    {
+        Pic.Initialize();
+        Idt.Initialize();
+        ulong breakpoints = 0;
+        Idt.Register(3, frame => breakpoints++);
+        Cpu.Breakpoint();
+        Idt.Register(3, null);
+
+        Timer.Initialize();
+        Keyboard.Initialize();
+        Cpu.EnableInterrupts();
+        ulong start = Timer.Ticks;
+        Timer.Sleep(10);
+        Serial.WriteLine($"csos: interrupts: {breakpoints} breakpoint, timer at {Timer.Frequency} Hz, {Timer.Ticks - start} ticks in a 10-tick sleep");
+        if (breakpoints != 1)
+            Panic.Halt("interrupts: the breakpoint handler didn't run once");
+    }
+
+    /// <summary>For make fault-test: a page fault some calls deep, which stops the kernel with a backtrace.</summary>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    private static void CauseAPageFault(int depth)
+    {
+        if (depth > 0)
+        {
+            CauseAPageFault(depth - 1);
+            Serial.WriteLine("not reached");
+            return;
+        }
+        *(int*)0xDEAD_0000 = 1;
+    }
+
+    /// <summary>For make fault-test: recurses until the stack overflows into its guard page, which is a double fault.</summary>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    private static int OverflowTheStack(int depth)
+    {
+        Span<byte> frame = stackalloc byte[512];
+        frame[depth % 512] = (byte)depth;
+        return OverflowTheStack(depth + 1) + Use(frame);
+    }
+
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    private static int Use(Span<byte> bytes) => bytes[0];
+
+    /// <summary>Writes what's typed to the serial port, forever.</summary>
+    private static void EchoKeys()
+    {
+        while (true)
+        {
+            while (Keyboard.TryRead(out char c))
+                Serial.Write(c);
+            Cpu.Halt();
+        }
+    }
+
+    /// <summary>Uses the core library's strings, formatting and collections.</summary>
+    private static void CheckLibrary()
+    {
+        var words = new System.Collections.Generic.Dictionary<string, int>();
+        foreach (string word in "the quick brown fox jumps over the lazy dog the end".Split(' '))
+        {
+            words.TryGetValue(word, out int count);
+            words[word] = count + 1;
+        }
+        var list = new System.Collections.Generic.List<string>();
+        foreach (var (word, count) in words)
+            list.Add($"{word}={count}");
+        list.Sort((a, b) => string.CompareOrdinal(a, b));
+        string text = string.Join(" ", list.ToArray());
+        Serial.WriteLine($"csos: library: {words.Count} words, {text.Length} characters: {text.Substring(0, 27)}...");
+        if (words["the"] != 3 || words.Count != 9)
+            Panic.Halt("library: wrong word counts");
     }
 
     /// <summary>Creates some objects, to check that new works and they don't overlap.</summary>

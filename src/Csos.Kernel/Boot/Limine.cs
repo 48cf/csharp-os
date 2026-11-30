@@ -24,6 +24,7 @@ internal static unsafe class Limine
     private static Request s_hhdm = new(0x48dcf1cb8ad2b852, 0x63984e959a98244b);
     private static Request s_memoryMap = new(0x67cf3d9d378a806f, 0xe304acdfc50c3c62);
     private static Request s_executableAddress = new(0x71ba76863cc55f63, 0xb2644a48c516a487);
+    private static Request s_executableCmdline = new(0x4b161536e598651e, 0xb390ad4a2f1f303a);
 
     /// <summary>Whether the bootloader follows the base revision the kernel asked for (it then zeroes the tag's last field).</summary>
     public static bool BaseRevisionSupported => Volatile.Read(ref s_baseRevision.Revision) == 0;
@@ -37,6 +38,25 @@ internal static unsafe class Limine
 
     /// <summary>Where the kernel was loaded: its physical address, and the virtual one it was linked at.</summary>
     public static ExecutableAddressResponse* ExecutableAddress => (ExecutableAddressResponse*)s_executableAddress.Response;
+
+    /// <summary>The kernel's command line (limine.conf's cmdline), or null.</summary>
+    public static string CommandLine
+    {
+        get
+        {
+            var response = (ExecutableCmdlineResponse*)s_executableCmdline.Response;
+            if (response == null || response->Cmdline == null)
+                return null;
+            // ASCII, '\0'-terminated.
+            int length = 0;
+            while (response->Cmdline[length] != 0)
+                length++;
+            var chars = new char[length];
+            for (int i = 0; i < length; i++)
+                chars[i] = (char)response->Cmdline[i];
+            return new string(chars);
+        }
+    }
 
     [StructLayout(LayoutKind.Sequential)]
     private struct BaseRevisionTag(ulong revision)
@@ -115,6 +135,13 @@ internal struct ExecutableAddressResponse
     public ulong Revision;
     public ulong PhysicalBase;
     public ulong VirtualBase;
+}
+
+[StructLayout(LayoutKind.Sequential)]
+internal unsafe struct ExecutableCmdlineResponse
+{
+    public ulong Revision;
+    public byte* Cmdline;
 }
 
 internal enum MemoryType : ulong

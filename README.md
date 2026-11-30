@@ -34,10 +34,12 @@ An operating system written in C#, compiled ahead of time to native code through
   - `Csos.Kernel`: the kernel: the Limine boot protocol (`Boot/`), drivers (`Drivers/`), memory
     (`Memory/`: physical memory by 4 KiB frame (`PhysicalMemory`), x86-64 page tables (`Paging`),
     the kernel's own address space (`KernelAddressSpace`), and the heap `new` allocates from
-    (`KernelHeap`), which gets frames mapped as it grows)
+    (`KernelHeap`), which gets frames mapped as it grows), interrupts (`Interrupts/`: the GDT and
+    TSS, the IDT and dispatching to handlers, the 8259 PICs) and drivers for the PIT timer and
+    the PS/2 keyboard
 - `platform/x86_64/`: what isn't C#: the entry stub that turns on SSE, switches to the kernel's
-  own stack and tells `Main` where the kernel's sections are (`entry.S`), the linker script and
-  Limine's configuration
+  own stack and tells `Main` where the kernel's sections are (`entry.S`), the interrupt stubs
+  (`interrupts.S`), the linker script and Limine's configuration
 - `tools/boot-test.sh`: boots an image in QEMU without a display and waits for a line on the serial port
 - `csosc.Tests/`: csosc's tests. Test programs are C# compiled in memory against Csos.CoreLib's
   sources; the LLVM tests check csosc's output with LLVM's `opt` and run it with `lli`. Exception
@@ -109,6 +111,18 @@ after the last collection (or 4 MiB, at least), and when the heap is full. Not y
 weak references, and more than one thread. An object only a pointer (rather than a reference)
 points to isn't kept alive.
 
+Each interrupt vector's stub (`platform/x86_64/interrupts.S`) saves the interrupted code's
+registers, and its SSE state, which compiled C# uses too, and calls `Idt.Dispatch`, which calls
+the handler registered for the vector (a delegate). A handler mustn't allocate, since it may
+have interrupted an allocation: the heap fails fast if one does. The collector disables
+interrupts while it runs. A CPU exception without a handler stops the kernel with its
+registers and a backtrace (return addresses, for `llvm-symbolizer --obj=build/kernel.elf`): the
+stub's unwind information describes the interrupted code's registers, so the unwinder walks
+from the handler into the code that faulted. Double faults, NMIs and machine checks get stacks
+of their own, and the boot stack has an unmapped guard page below it, so a stack overflow is a
+double fault rather than corrupted memory. Faults in compiled C# aren't .NET exceptions:
+compiled code checks for null and division by zero before it gets that far.
+
 Native code (boot code, interrupt stubs, C) enters the program through `[UnmanagedCallersOnly]`
 methods. Each is exported under its `EntryPoint`, or, without one, under `Namespace.Type.Method`
 (nested types joined by dots too). Two methods exported under the same name are an error. The
@@ -122,8 +136,9 @@ QEMU to boot. The first `make iso` downloads Limine's binary release into `build
 
     make        # build csosc and the IL under build/bin/
     make kernel # compile and link the kernel: build/kernel.ll, build/kernel.elf
-    make run    # boot it in QEMU (the serial port on stdio)
+    make run    # boot it in QEMU (the serial port on stdio; what you type in its window comes out there)
     make boot-test  # boot it without a display, and check it gets to "csos: boot ok"
+    make fault-test # boot it to fault on purpose (a page fault, a stack overflow), and check it stops with a backtrace
     make dump   # print the kernel's, runtime's and core library's IL
     make roots  # list the [UnmanagedCallersOnly] methods and the symbols they're exported as
     make reachable  # list every method csosc would compile, and what reached it

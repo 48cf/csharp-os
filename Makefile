@@ -3,6 +3,7 @@
 # make iso        ... and make a bootable image with Limine: build/csos.iso
 # make run        ... and boot it in QEMU, with the serial port on stdio
 # make boot-test  ... and boot it without a display, checking that it gets to "csos: boot ok"
+# make fault-test ... and boot it to fault on purpose, checking that it stops with a backtrace
 # make dump       ... print what csosc reads from the kernel, runtime and core library
 # make roots      ... list the [UnmanagedCallersOnly] methods csosc starts compiling from
 # make reachable  ... list every method csosc would compile, and what reached it
@@ -29,7 +30,7 @@ LIMINE := build/limine
 LIMINE_BRANCH := v11.x-binary
 ISO := build/csos.iso
 
-.PHONY: all kernel iso run boot-test dump roots reachable test clean
+.PHONY: all kernel iso run boot-test fault-test dump roots reachable test clean
 
 # dotnet build tracks its own dependencies, so these targets always run it.
 all:
@@ -40,30 +41,45 @@ kernel: all
 	$(CSOSC) compile --target $(TARGET) -o build/kernel.ll $(ASSEMBLIES)
 	clang --target=$(TARGET) -O2 -mcmodel=kernel -c build/kernel.ll -o build/kernel.o
 	clang --target=$(TARGET) -c platform/x86_64/entry.S -o build/entry.o
+	clang --target=$(TARGET) -c platform/x86_64/interrupts.S -o build/interrupts.o
 	ld.lld -m elf_x86_64 -nostdlib -static -z max-page-size=0x1000 --eh-frame-hdr -T platform/x86_64/linker.ld \
-		build/entry.o build/kernel.o -o build/kernel.elf
+		build/entry.o build/interrupts.o build/kernel.o -o build/kernel.elf
 
 $(LIMINE)/limine:
 	rm -rf $(LIMINE)
 	git clone --depth=1 --branch=$(LIMINE_BRANCH) https://github.com/limine-bootloader/limine $(LIMINE)
 	$(MAKE) -C $(LIMINE) CC=clang
 
-iso: kernel $(LIMINE)/limine
-	rm -rf build/iso
-	mkdir -p build/iso/boot/limine build/iso/EFI/BOOT
-	cp build/kernel.elf build/iso/boot/
-	cp platform/x86_64/limine.conf $(LIMINE)/limine-bios.sys $(LIMINE)/limine-bios-cd.bin $(LIMINE)/limine-uefi-cd.bin build/iso/boot/limine/
-	cp $(LIMINE)/BOOTX64.EFI build/iso/EFI/BOOT/
+# $(call make-iso,image,kernel command line): a bootable image of build/kernel.elf.
+define make-iso
+	rm -rf $(1).d
+	mkdir -p $(1).d/boot/limine $(1).d/EFI/BOOT
+	cp build/kernel.elf $(1).d/boot/
+	sed 's|^\(    path: .*\)$$|\1\n    cmdline: $(2)|' platform/x86_64/limine.conf > $(1).d/boot/limine/limine.conf
+	cp $(LIMINE)/limine-bios.sys $(LIMINE)/limine-bios-cd.bin $(LIMINE)/limine-uefi-cd.bin $(1).d/boot/limine/
+	cp $(LIMINE)/BOOTX64.EFI $(1).d/EFI/BOOT/
 	xorriso -as mkisofs -quiet -R -r -J -b boot/limine/limine-bios-cd.bin -no-emul-boot -boot-load-size 4 -boot-info-table \
 		-hfsplus -apm-block-size 2048 --efi-boot boot/limine/limine-uefi-cd.bin -efi-boot-part --efi-boot-image \
-		--protective-msdos-label build/iso -o $(ISO)
-	$(LIMINE)/limine bios-install $(ISO)
+		--protective-msdos-label $(1).d -o $(1)
+	$(LIMINE)/limine bios-install $(1)
+endef
+
+iso: kernel $(LIMINE)/limine
+	$(call make-iso,$(ISO),)
 
 run: iso
 	$(QEMU) $(QEMUFLAGS) $(KVM) -cdrom $(ISO) -serial stdio
 
 boot-test: iso
 	tools/boot-test.sh $(ISO) "csos: boot ok"
+
+# Boots with test=page-fault, then test=stack-overflow, on the command line: the kernel faults
+# on purpose, and must stop with a backtrace.
+fault-test: kernel $(LIMINE)/limine
+	$(call make-iso,build/csos-page-fault.iso,test=page-fault)
+	tools/boot-test.sh build/csos-page-fault.iso "csos: backtrace:"
+	$(call make-iso,build/csos-stack-overflow.iso,test=stack-overflow)
+	tools/boot-test.sh build/csos-stack-overflow.iso "csos: backtrace:"
 
 dump: all
 	$(CSOSC) dump $(ASSEMBLIES)

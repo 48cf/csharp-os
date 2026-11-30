@@ -16,7 +16,7 @@ public static class Port
     [Intrinsic] public static extern void Out32(ushort port, uint value);
 }
 
-public static class Cpu
+public static unsafe class Cpu
 {
     /// <summary>hlt: waits for the next interrupt.</summary>
     [Intrinsic] public static extern void Halt();
@@ -41,6 +41,14 @@ public static class Cpu
     [Intrinsic] public static extern void WriteMsr(uint msr, ulong value);
     /// <summary>invlpg: drops the TLB's entry for the page holding the address.</summary>
     [Intrinsic] public static extern void InvalidatePage(ulong address);
+    /// <summary>lidt: loads the interrupt descriptor table register from the 10 bytes at the address (limit, then base).</summary>
+    [Intrinsic] public static extern void LoadIdt(void* descriptor);
+    /// <summary>ltr: loads the task register with the TSS's selector.</summary>
+    [Intrinsic] public static extern void LoadTaskRegister(ushort selector);
+    /// <summary>int3: raises a breakpoint exception (vector 3).</summary>
+    [Intrinsic] public static extern void Breakpoint();
+    /// <summary>pushfq: RFLAGS (bit 9, IF: whether interrupts are enabled).</summary>
+    [Intrinsic] public static extern ulong ReadFlags();
 }
 
 /// <summary>

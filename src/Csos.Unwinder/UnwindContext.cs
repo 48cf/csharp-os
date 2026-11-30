@@ -38,6 +38,10 @@ internal unsafe struct UnwindContext
     public nuint ArgsSize;
     /// <summary>Which column of the frame's CFI rules is its return address.</summary>
     public int ReturnAddressRegister;
+    /// <summary>Whether IP is where the frame was interrupted (an instruction), rather than a return address (just past a call).</summary>
+    public bool IPIsExact;
+    /// <summary>Whether the frame's function is an interrupt entry (its CIE says 'S'): its caller's IP is exact.</summary>
+    public bool IsSignalFrame;
 
     public static ulong* RegistersOf(UnwindContext* context) => (ulong*)&context->Registers;
 }

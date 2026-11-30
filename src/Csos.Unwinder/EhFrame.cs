@@ -18,6 +18,11 @@ internal unsafe struct FrameInfo
     /// <summary>How the FDE's LSDA address is encoded; Omit if it has none.</summary>
     public byte LsdaEncoding;
     public bool HasAugmentationData;
+    /// <summary>
+    /// The CIE says 'S': the function is an interrupt (or signal) entry, whose caller was
+    /// interrupted rather than calling it, so the caller's IP is where it was, not a return address.
+    /// </summary>
+    public bool IsSignalFrame;
     /// <summary>The CIE's instructions: the rules at the start of every function it covers.</summary>
     public byte* CieInstructions;
     public byte* CieInstructionsEnd;
@@ -145,7 +150,9 @@ internal static unsafe class EhFrame
                         byte encoding = *p++;
                         info->Personality = (void*)Dwarf.ReadEncoded(&p, encoding, 0);
                         break;
-                    case (byte)'S': // a signal handler's frame: csosc doesn't make those
+                    case (byte)'S':
+                        info->IsSignalFrame = true;
+                        break;
                     case (byte)'B': // AArch64's branch target identification
                         break;
                     default:

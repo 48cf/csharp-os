@@ -7,7 +7,8 @@ namespace Csos.Kernel.Memory;
 /// The kernel's own page tables, replacing the bootloader's. They map:
 /// <list type="bullet">
 /// <item>the kernel image where it was linked, each section with its own permissions (code
-/// read and execute, constants read only, data read and write);</item>
+/// read and execute, constants read only, data read and write), but for a guard page below the
+/// boot stack;</item>
 /// <item>physical memory at the direct map's offset, where Limine had it (so pointers in its
 /// responses still work): RAM, the framebuffer (write-combining) and ACPI tables, not executable;</item>
 /// <item>the heap, at <see cref="HeapBase"/>, as the heap grows (<see cref="KernelHeap"/>).</item>
@@ -36,7 +37,9 @@ internal static unsafe class KernelAddressSpace
         ulong toPhysical = executable->PhysicalBase - executable->VirtualBase;
         MapKernel(image->TextStart, image->TextEnd, toPhysical, PageAccess.Execute);
         MapKernel(image->RodataStart, image->RodataEnd, toPhysical, PageAccess.Read);
-        MapKernel(image->DataStart, image->DataEnd, toPhysical, PageAccess.Write);
+        // All of data and bss but the stack's lowest page, its guard.
+        MapKernel(image->DataStart, image->StackBottom, toPhysical, PageAccess.Write);
+        MapKernel(image->StackBottom + Paging.PageSize, image->DataEnd, toPhysical, PageAccess.Write);
         MapPhysicalMemory();
 
         Paging.Activate(Root);

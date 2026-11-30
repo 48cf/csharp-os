@@ -86,6 +86,16 @@ public static unsafe class Heap
     private static ulong* AllocatedBits(SmallSpan* span) => (ulong*)(span + 1);
     private static ulong* MarkBits(SmallSpan* span) => (ulong*)(span + 1) + BitmapWords;
 
+    private static int _allocationForbidden;
+
+    /// <summary>
+    /// Until the matching AllowAllocation, allocating fails fast: for interrupt handlers, which
+    /// may interrupt an allocation (and the heap isn't reentrant).
+    /// </summary>
+    public static void ForbidAllocation() => _allocationForbidden++;
+
+    public static void AllowAllocation() => _allocationForbidden--;
+
     /// <summary>How many bytes of address space the heap has.</summary>
     public static nuint Size => (nuint)(_end - _start);
 
@@ -148,6 +158,8 @@ public static unsafe class Heap
     /// </summary>
     public static void* Alloc(nuint size)
     {
+        if (_allocationForbidden > 0)
+            Environment.FailFast("allocating where nothing may allocate (in an interrupt handler?)");
         size = size == 0 ? 16 : AlignUp(size, 16);
         if (_allocatedSinceCollection + size > _collectionThreshold)
             GC.Collect();
