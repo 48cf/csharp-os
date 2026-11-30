@@ -1,3 +1,4 @@
+using System;
 using Csos.Hardware;
 using ArmRegisters = Csos.Hardware.Arm64.SystemRegisters;
 using RiscVSupervisor = Csos.Hardware.RiscV.Supervisor;
@@ -6,7 +7,7 @@ using X64Registers = Csos.Hardware.X64.SystemRegisters;
 namespace Csos.Kernel.Memory;
 
 /// <summary>What a mapping allows. Pages are always readable.</summary>
-[System.Flags]
+[Flags]
 internal enum PageAccess
 {
     Read = 0,

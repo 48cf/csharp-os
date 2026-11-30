@@ -1,4 +1,6 @@
+using System;
 using System.Threading;
+using Csos.Hardware;
 using Csos.Hardware.Arm64;
 using Csos.Kernel.Memory;
 
@@ -136,7 +138,7 @@ internal sealed unsafe class GicV3 : IArmInterruptController
         // Wake it: it then forwards interrupts to the CPU interface.
         Write32(_redistributor, RedistributorWaker, Read32(_redistributor, RedistributorWaker) & ~ProcessorSleep);
         for (int i = 0; i < 1_000_000 && (Read32(_redistributor, RedistributorWaker) & ChildrenAsleep) != 0; i++)
-            Csos.Hardware.Cpu.Pause();
+            Cpu.Pause();
         if ((Read32(_redistributor, RedistributorWaker) & ChildrenAsleep) != 0)
             Panic.Halt("gic: the redistributor doesn't wake");
         // SGIs and PPIs: Group 1, masked, not pending, the same priority.
@@ -166,7 +168,7 @@ internal sealed unsafe class GicV3 : IArmInterruptController
     public IrqPin Pin(uint intid)
     {
         if (intid >= _lines)
-            throw new System.ArgumentOutOfRangeException(nameof(intid), $"the GIC has INTIDs up to {_lines - 1}");
+            throw new ArgumentOutOfRangeException(nameof(intid), $"the GIC has INTIDs up to {_lines - 1}");
         using var _ = InterruptState.Disable();
         return _pins[intid] ??= new GicPin(this, intid);
     }
@@ -227,13 +229,13 @@ internal sealed unsafe class GicV3 : IArmInterruptController
     private void WaitForDistributor()
     {
         for (int i = 0; i < 1_000_000 && (Read32(_distributor, DistributorControl) & DistributorWritePending) != 0; i++)
-            Csos.Hardware.Cpu.Pause();
+            Cpu.Pause();
     }
 
     private void WaitForRedistributor()
     {
         for (int i = 0; i < 1_000_000 && (Read32(_redistributor, RedistributorControl) & RedistributorWritePending) != 0; i++)
-            Csos.Hardware.Cpu.Pause();
+            Cpu.Pause();
     }
 
     private static uint Read32(byte* registers, int offset) => Volatile.Read(ref *(uint*)(registers + offset));

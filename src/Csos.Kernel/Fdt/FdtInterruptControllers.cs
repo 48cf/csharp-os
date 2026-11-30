@@ -1,3 +1,4 @@
+using System;
 using Csos.Fdt;
 using Csos.Kernel.Interrupts;
 
@@ -101,12 +102,12 @@ internal static class FdtInterruptControllers
         public (IrqPin Pin, IrqConfiguration Configuration) Translate(uint[] specifier)
         {
             if (specifier.Length < 3)
-                throw new System.ArgumentException($"a GIC interrupt specifier has 3 cells or more, not {specifier.Length}");
+                throw new ArgumentException($"a GIC interrupt specifier has 3 cells or more, not {specifier.Length}");
             uint intid = specifier[0] switch
             {
                 0 => 32 + specifier[1],
                 1 => 16 + specifier[1],
-                _ => throw new System.ArgumentException($"GIC interrupts of kind {specifier[0]} (extended SPIs or PPIs) aren't supported"),
+                _ => throw new ArgumentException($"GIC interrupts of kind {specifier[0]} (extended SPIs or PPIs) aren't supported"),
             };
             var configuration = (specifier[2] & 0xF) switch
             {
@@ -129,7 +130,7 @@ internal static class FdtInterruptControllers
         public (IrqPin Pin, IrqConfiguration Configuration) Translate(uint[] specifier)
         {
             if (specifier.Length != 1)
-                throw new System.ArgumentException("a riscv,cpu-intc interrupt specifier is one cell: the cause");
+                throw new ArgumentException("a riscv,cpu-intc interrupt specifier is one cell: the cause");
             var configuration = new IrqConfiguration(TriggerMode.Level, Polarity.High);
             return specifier[0] < 64 ? (hart.Pin((int)specifier[0]), configuration) : (null, configuration);
         }
@@ -141,7 +142,7 @@ internal static class FdtInterruptControllers
         public (IrqPin Pin, IrqConfiguration Configuration) Translate(uint[] specifier)
         {
             if (specifier.Length != 1)
-                throw new System.ArgumentException("a PLIC interrupt specifier is one cell: a source");
+                throw new ArgumentException("a PLIC interrupt specifier is one cell: a source");
             return (plic.Pin(specifier[0]), new IrqConfiguration(TriggerMode.Level, Polarity.High));
         }
     }

@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using Csos.Acpi;
 using Csos.Kernel.Devices;
@@ -54,7 +55,7 @@ internal sealed class AcpiDevice : Device
         return false;
     }
 
-    private static T TryOr<T>(System.Func<T> evaluate, T fallback, AcpiNode node, string what)
+    private static T TryOr<T>(Func<T> evaluate, T fallback, AcpiNode node, string what)
     {
         try
         {

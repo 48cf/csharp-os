@@ -1,4 +1,5 @@
 using System;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Threading.Tasks;
 using Csos.Hardware;
@@ -102,7 +103,7 @@ internal static unsafe partial class Program
     }
 
     /// <summary>For make fault-test: a page fault some calls deep, which stops the kernel with a backtrace.</summary>
-    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    [MethodImpl(MethodImplOptions.NoInlining)]
     private static void CauseAPageFault(int depth)
     {
         if (depth > 0)
@@ -115,7 +116,7 @@ internal static unsafe partial class Program
     }
 
     /// <summary>For make fault-test: recurses until the stack overflows into its guard page (on x86-64, a double fault; on AArch64, a data abort, on the exception stack).</summary>
-    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    [MethodImpl(MethodImplOptions.NoInlining)]
     private static int OverflowTheStack(int depth)
     {
         Span<byte> frame = stackalloc byte[512];
@@ -123,7 +124,7 @@ internal static unsafe partial class Program
         return OverflowTheStack(depth + 1) + Use(frame);
     }
 
-    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    [MethodImpl(MethodImplOptions.NoInlining)]
     private static int Use(Span<byte> bytes) => bytes[0];
 
     /// <summary>Fills the screen with a gradient.</summary>

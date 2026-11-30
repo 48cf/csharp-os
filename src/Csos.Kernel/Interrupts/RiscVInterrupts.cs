@@ -1,3 +1,4 @@
+using System;
 using System.Threading;
 using Csos.Hardware.RiscV;
 using Csos.Kernel.Memory;
@@ -99,7 +100,7 @@ internal sealed unsafe class Plic
     public IrqPin Pin(uint source)
     {
         if (source == 0 || source > _sources)
-            throw new System.ArgumentOutOfRangeException(nameof(source), $"the PLIC has sources 1 to {_sources}");
+            throw new ArgumentOutOfRangeException(nameof(source), $"the PLIC has sources 1 to {_sources}");
         using var _ = InterruptState.Disable();
         return _pins[source] ??= new PlicPin(this, source);
     }

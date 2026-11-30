@@ -1,3 +1,5 @@
+using System;
+using System.Collections.Generic;
 using Csos.Fdt;
 using Csos.Kernel.Boot;
 using Csos.Kernel.Devices;
@@ -61,7 +63,7 @@ internal sealed class FdtPciBus(FdtNode node) : PciBusFirmware
 /// <summary>The device tree the firmware describes the machine with, when it gives one (on AArch64, instead of ACPI).</summary>
 internal static unsafe class FdtDevices
 {
-    private static readonly System.Collections.Generic.Dictionary<FdtNode, IFdtInterruptController> s_interruptControllers = new();
+    private static readonly Dictionary<FdtNode, IFdtInterruptController> s_interruptControllers = new();
 
     /// <summary>The firmware's device tree; null if it gave none.</summary>
     public static FlattenedDeviceTree Tree { get; private set; }
@@ -207,7 +209,7 @@ internal static unsafe class FdtDevices
     public static (IrqPin Pin, IrqConfiguration Configuration) Resolve(FdtInterrupt interrupt) =>
         s_interruptControllers.TryGetValue(interrupt.Controller, out var controller)
             ? controller.Translate(interrupt.Specifier)
-            : throw new System.InvalidOperationException($"no driver for {interrupt.Controller.Path}, which {interrupt} goes to");
+            : throw new InvalidOperationException($"no driver for {interrupt.Controller.Path}, which {interrupt} goes to");
 
     /// <summary>Reads the device tree the bootloader passed on, if there's one. Needs the heap.</summary>
     public static void Load()
@@ -215,8 +217,8 @@ internal static unsafe class FdtDevices
         var response = Limine.DeviceTree;
         if (response == null || response->Blob == null)
             return;
-        uint size = FlattenedDeviceTree.TotalSize(new System.ReadOnlySpan<byte>(response->Blob, 8));
-        Tree = FlattenedDeviceTree.Parse(new System.ReadOnlySpan<byte>(response->Blob, (int)size));
+        uint size = FlattenedDeviceTree.TotalSize(new ReadOnlySpan<byte>(response->Blob, 8));
+        Tree = FlattenedDeviceTree.Parse(new ReadOnlySpan<byte>(response->Blob, (int)size));
     }
 
     /// <summary>

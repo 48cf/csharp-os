@@ -1,3 +1,5 @@
+using System;
+
 namespace Csos.Kernel.Interrupts;
 
 /// <summary>
@@ -21,7 +23,7 @@ internal static class IsaIrqs
     /// <summary>The pin the IRQ comes in on, and how it signals; throws if nothing has said.</summary>
     public static (IrqPin Pin, IrqConfiguration Configuration) Get(int irq) =>
         TryGet(irq, out var pin, out var configuration) ? (pin, configuration)
-        : throw new System.ArgumentOutOfRangeException(nameof(irq), $"nothing says where ISA IRQ {irq} comes in");
+        : throw new ArgumentOutOfRangeException(nameof(irq), $"nothing says where ISA IRQ {irq} comes in");
 
     /// <summary>The pin the IRQ comes in on, and how it signals; false if nothing has said.</summary>
     public static bool TryGet(int irq, out IrqPin pin, out IrqConfiguration configuration)

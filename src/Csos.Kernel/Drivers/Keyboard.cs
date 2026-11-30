@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
@@ -66,14 +67,14 @@ internal static unsafe class Keyboard
     /// <summary>The next character typed, if there is one.</summary>
     public static bool TryRead(out char c)
     {
-        int head = System.Threading.Volatile.Read(ref s_head);
-        if (head == System.Threading.Volatile.Read(ref s_tail))
+        int head = Volatile.Read(ref s_head);
+        if (head == Volatile.Read(ref s_tail))
         {
             c = '\0';
             return false;
         }
         c = s_buffer[head];
-        System.Threading.Volatile.Write(ref s_head, (head + 1) % s_buffer.Length);
+        Volatile.Write(ref s_head, (head + 1) % s_buffer.Length);
         return true;
     }
 
@@ -157,7 +158,7 @@ internal static unsafe class Keyboard
         if (next == s_head)
             return; // full: the character is lost
         s_buffer[tail] = c;
-        System.Threading.Volatile.Write(ref s_tail, next);
+        Volatile.Write(ref s_tail, next);
         s_typed.Raise();
     }
 }
@@ -190,7 +191,7 @@ internal sealed class Ps2KeyboardDriver : Driver
             }
         }
         if (data == null || status == null || irq == null)
-            throw new System.InvalidOperationException("its resources aren't two I/O ports and an IRQ");
+            throw new InvalidOperationException("its resources aren't two I/O ports and an IRQ");
         var (pin, configuration) = (irq.Pin, irq.Configuration);
         Keyboard.Start(data.Start, status.Start, pin, configuration);
         return Task.CompletedTask;
