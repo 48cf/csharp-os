@@ -94,6 +94,14 @@ public class OperationCanceledException : SystemException
     public System.Threading.CancellationToken CancellationToken { get; }
 }
 
+/// <summary>Something that didn't happen in the time it was given.</summary>
+public class TimeoutException : SystemException
+{
+    public TimeoutException() : base("The operation has timed out.") { }
+    public TimeoutException(string message) : base(message) { }
+    public TimeoutException(string message, Exception innerException) : base(message, innerException) { }
+}
+
 public class NotSupportedException : SystemException
 {
     public NotSupportedException() : base("Specified method is not supported.") { }
