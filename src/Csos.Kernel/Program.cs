@@ -1,5 +1,6 @@
 using System;
 using System.Runtime.InteropServices;
+using System.Threading.Tasks;
 using Csos.Kernel.Acpi;
 using Csos.Kernel.Boot;
 using Csos.Kernel.Drivers;
@@ -52,7 +53,7 @@ internal static unsafe partial class Program
             Serial.WriteLine("csos: no framebuffer");
 
         Serial.WriteLine("csos: boot ok");
-        EventLoop.Run(EchoKeysAsync());
+        EventLoop.Run(Task.WhenAll(EchoKeysAsync(), EchoMouseAsync()));
     }
 
     /// <summary>Sets up interrupts, and checks they work: a breakpoint returns, and the timer ticks.</summary>
@@ -69,6 +70,7 @@ internal static unsafe partial class Program
 
         Timer.Initialize();
         Keyboard.Initialize();
+        Mouse.Initialize();
         ulong start = Timer.Ticks;
         Timer.Sleep(10);
         string clock = InterruptControllers.UsingApic ? $"the local APIC timer ({Timer.ApicTimerRate / 1000} kHz)" : "the PIT";

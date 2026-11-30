@@ -21,6 +21,7 @@ internal static partial class Program
         DeviceTree.Initialize();
         CheckDeviceTree();
         DeviceTree.Register(new Ps2KeyboardDriver());
+        DeviceTree.Register(new Ps2MouseDriver());
         DeviceTree.Register(new VirtioEntropyDriver());
         DeviceTree.Register(new VirtioBlockDriver());
         Aml.Initialize();

@@ -52,6 +52,8 @@ internal static unsafe class Keyboard
     {
         s_dataPort = dataPort;
         s_statusPort = statusPort;
+        Ps2Controller.DataPort = dataPort;
+        Ps2Controller.StatusPort = statusPort;
         // Drop anything the controller has buffered (it holds a few bytes at most).
         for (int i = 0; i < 32 && (Port.In8(s_statusPort) & 1) != 0; i++)
             Port.In8(s_dataPort);
@@ -120,8 +122,9 @@ internal static unsafe class Keyboard
 
     private static IrqResult OnInterrupt()
     {
-        // The controller says whether it has a byte; on a shared line, this may not be its interrupt.
-        if ((Port.In8(s_statusPort) & 1) == 0)
+        // The controller says whether it has a byte, and whether it's the mouse's; on a shared
+        // line, this may not be the keyboard's interrupt at all.
+        if ((Port.In8(s_statusPort) & (Ps2Controller.OutputFull | Ps2Controller.FromAux)) != Ps2Controller.OutputFull)
             return IrqResult.NotMine;
         byte code = Port.In8(s_dataPort);
         HandleScanCode(code);

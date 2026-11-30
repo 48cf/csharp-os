@@ -49,7 +49,7 @@ An operating system written in C#, compiled ahead of time to native code through
     the MADT and the MCFG, and loading the namespace with the hardware behind `IAcpiHost`), the device tree and drivers' binding to it (`Devices/`), PCI
     (`Pci/`: enumerating functions through ECAM), interrupts (`Interrupts/`: the GDT and TSS, the IDT and dispatching to
     handlers, the local and I/O APICs, and the 8259 PICs where there are no APICs), drivers
-    for the timer and the PS/2 keyboard, and the event loop async code runs on (`Tasks/`).
+    for the timer and the PS/2 keyboard and mouse, and the event loop async code runs on (`Tasks/`).
     `Acpi/` also puts the namespace's devices in the device tree; `Pci/` has message-signaled
     interrupts too; `Virtio/` is virtio's transports (PCI, MMIO), virtqueues, and the drivers
     for its entropy and block devices
@@ -196,7 +196,9 @@ device in its bridge's scope with its `_ADR`, and the companion's own devices go
 function: QEMU's keyboard, serial port and RTC are under its ISA bridge. An ECAM region no
 host bridge claims (or every region, without ACPI) gets a host bridge of its own. The PS/2
 keyboard driver binds to the `PNP0303` device, and takes its ports and IRQ from it (without
-one, it tries the usual ones). `make run` and `make boot-test` give QEMU a PCI Express root port
+one, it tries the usual ones); the PS/2 mouse driver binds to the `PNP0F13` device (the
+controller's second port, with a wheel if the mouse says it's an IntelliMouse), and
+`Mouse.ReadAsync` gives what it does (`MouseEvent`: movement, wheel, buttons). `make run` and `make boot-test` give QEMU a PCI Express root port
 with a virtio device behind it, so there's a bridge to go through. A function's interrupt pin
 (INTx) is routed by the routing table (`_PRT`) of the nearest bridge above it that has one,
 swizzled through those that don't (device d's pin p is its bridge's pin (p + d) mod 4): to a
