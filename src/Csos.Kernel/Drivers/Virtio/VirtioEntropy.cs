@@ -1,10 +1,9 @@
 using System;
 using System.Collections.Generic;
 using System.Threading.Tasks;
-using Csos.Kernel.Drivers;
 using Csos.Kernel.Memory;
 
-namespace Csos.Kernel.Virtio;
+namespace Csos.Kernel.Drivers.Virtio;
 
 /// <summary>A virtio entropy device (virtio-rng): random bytes from the host, one request queue of buffers it fills.</summary>
 internal sealed class VirtioEntropySource(VirtioDevice device)

@@ -6,7 +6,7 @@ using Csos.Kernel.Devices;
 using Csos.Kernel.Interrupts;
 using Csos.Kernel.Memory;
 
-namespace Csos.Kernel.Virtio;
+namespace Csos.Kernel.Drivers.Virtio;
 
 /// <summary>
 /// Virtio over memory-mapped registers (virtio-mmio, version 2: the modern interface), as

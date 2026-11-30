@@ -3,7 +3,7 @@ using System.Threading.Tasks;
 using Csos.Hardware;
 using Csos.Kernel.Devices;
 
-namespace Csos.Kernel.Virtio;
+namespace Csos.Kernel.Drivers.Virtio;
 
 /// <summary>Virtio's device types (the subsystem ID of a transitional PCI device; 0x1040 less a modern one's device ID).</summary>
 internal enum VirtioDeviceType : ushort

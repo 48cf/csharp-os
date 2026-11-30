@@ -3,7 +3,7 @@ using Csos.Kernel.Acpi;
 using Csos.Kernel.Devices;
 using Csos.Kernel.Pci;
 
-namespace Csos.Kernel.Virtio;
+namespace Csos.Kernel.Drivers.Virtio;
 
 /// <summary>
 /// How a virtio device is reached: its status, features, queues, notifications, interrupts and

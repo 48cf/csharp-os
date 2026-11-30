@@ -60,7 +60,7 @@ An operating system written in C#, compiled ahead of time to native code through
     handlers, the local and I/O APICs, and the 8259 PICs where there are no APICs), drivers
     for the timer and the PS/2 keyboard and mouse, and the event loop async code runs on (`Tasks/`).
     `Acpi/` also puts the namespace's devices in the device tree; `Pci/` has message-signaled
-    interrupts too; `Virtio/` is virtio's transports (PCI, MMIO), virtqueues, and the drivers
+    interrupts too; `Drivers/Virtio/` is virtio's transports (PCI, MMIO), virtqueues, and the drivers
     for its entropy and block devices
 - `platform/`: what isn't C#, for each architecture: the entry stub that turns floating point
   on, switches to the kernel's own stack and tells `Main` where the kernel's sections are
@@ -240,7 +240,7 @@ configure and subscribe to like any other; messages go to the local APIC, so the
 with the 8259s. Memory a device reads and writes is a `DmaBuffer`: physically contiguous frames
 outside the garbage-collected heap, freed by `Dispose`.
 
-Virtio devices (`Virtio/`) are reached through a `VirtioTransport`: over PCI (virtio 1.x's
+Virtio devices (`Drivers/Virtio/`) are reached through a `VirtioTransport`: over PCI (virtio 1.x's
 capabilities, pointing into the function's BARs; an MSI-X vector per queue, or else the
 function's INTx, shared by the queues, with the ISR status saying whether it was the device's) or over
 memory-mapped registers (virtio-mmio version 2, devices the ACPI namespace describes as

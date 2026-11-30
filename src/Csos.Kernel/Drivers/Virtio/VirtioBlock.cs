@@ -1,10 +1,9 @@
 using System;
 using System.Collections.Generic;
 using System.Threading.Tasks;
-using Csos.Kernel.Drivers;
 using Csos.Kernel.Memory;
 
-namespace Csos.Kernel.Virtio;
+namespace Csos.Kernel.Drivers.Virtio;
 
 /// <summary>
 /// A virtio block device (virtio-blk): a disk of 512-byte sectors. Each request is a chain: a

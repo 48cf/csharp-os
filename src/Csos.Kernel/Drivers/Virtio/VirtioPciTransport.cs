@@ -5,7 +5,7 @@ using Csos.Kernel.Interrupts;
 using Csos.Kernel.Memory;
 using Csos.Kernel.Pci;
 
-namespace Csos.Kernel.Virtio;
+namespace Csos.Kernel.Drivers.Virtio;
 
 /// <summary>
 /// Virtio over PCI (virtio 1.x, "modern"): vendor-specific capabilities point into the

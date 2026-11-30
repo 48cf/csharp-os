@@ -3,11 +3,10 @@ using System.Collections.Generic;
 using System.Runtime.InteropServices;
 using System.Threading;
 using System.Threading.Tasks;
-using Csos.Kernel.Drivers;
 using Csos.Kernel.Memory;
 using Csos.Kernel.Tasks;
 
-namespace Csos.Kernel.Virtio;
+namespace Csos.Kernel.Drivers.Virtio;
 
 /// <summary>A buffer for the device, by physical address: one it reads (a request), or one it writes (room for a response).</summary>
 internal readonly struct VirtqueueBuffer(ulong physical, uint length, bool deviceWritable)

@@ -4,9 +4,9 @@ using Csos.Hardware;
 using Csos.Kernel.Acpi;
 using Csos.Kernel.Devices;
 using Csos.Kernel.Drivers;
+using Csos.Kernel.Drivers.Virtio;
 using Csos.Kernel.Pci;
 using Csos.Kernel.Tasks;
-using Csos.Kernel.Virtio;
 
 namespace Csos.Kernel;
 
