@@ -3,6 +3,7 @@ using System.Runtime.InteropServices;
 using Csos.Hardware;
 using Csos.Hardware.X64;
 using Csos.Kernel.Interrupts;
+using Csos.Kernel.Threading;
 using Csos.Runtime;
 
 namespace Csos.Kernel.Traps;
@@ -76,12 +77,22 @@ internal static unsafe class Idt
             s_handlers[vector] = handler;
     }
 
-    /// <summary>Where platform/x86_64/interrupts.S's stubs send every vector. (AArch64's exceptions don't come here.)</summary>
+    /// <summary>
+    /// Where platform/x86_64/interrupts.S's stubs send every vector. (AArch64's exceptions don't
+    /// come here.) At the end of an interrupt (not an exception), the scheduler may switch threads.
+    /// </summary>
     [UnmanagedCallersOnly(EntryPoint = "csos_interrupt_dispatch")]
     private static void Dispatch(InterruptFrame* frame)
     {
         if (!Arch.IsX86_64)
             return;
+        Handle(frame);
+        if (frame->Vector >= 32)
+            Scheduler.OnInterruptEnd();
+    }
+
+    private static void Handle(InterruptFrame* frame)
+    {
         using var noAllocation = Heap.ForbidAllocation();
         int vector = (int)frame->Vector;
         var handler = s_handlers[vector];

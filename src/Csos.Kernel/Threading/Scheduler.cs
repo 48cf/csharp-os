@@ -1,0 +1,375 @@
+using System;
+using System.Collections.Generic;
+using System.Runtime.InteropServices;
+using Csos.Hardware;
+using Csos.Kernel.Boot;
+using Csos.Kernel.Interrupts;
+using Csos.Kernel.Memory;
+using Csos.Kernel.Tasks;
+using Csos.Runtime;
+
+namespace Csos.Kernel.Threading;
+
+/// <summary>
+/// Decides which kernel thread runs, and switches between them: the ready thread of the highest
+/// priority, those of one priority taking turns, each for up to <see cref="SliceTicks"/> ticks of
+/// the clock; or, with none ready, the idle thread, which halts until an interrupt.
+/// </summary>
+/// <remarks>
+/// <para>
+/// A thread stops running when it blocks, yields or finishes, and when it's preempted: at the end
+/// of an interrupt (the timer's, when its slice is up; or a device's, whose handler woke a thread
+/// of a higher priority), whose handler then switches to another thread, leaving the interrupt's
+/// frame on the preempted thread's stack until it's resumed. Waking a thread from another one
+/// switches to it at once, if it's more urgent.
+/// </para>
+/// <para>
+/// There's one processor, so disabling interrupts is all the locking there is: what the scheduler
+/// keeps is only touched with them disabled (and so is the heap), threads are switched with them
+/// disabled, and each thread enables them again as it was before. Code that disables them is
+/// never preempted meanwhile, and mustn't block.
+/// </para>
+/// </remarks>
+internal static unsafe class Scheduler
+{
+    /// <summary>How many clock ticks a thread runs for before others at its priority get a turn.</summary>
+    public const int SliceTicks = 2;
+
+    private const ulong IdleStackSize = 16 * 1024;
+
+    private static KernelThread s_current;
+    private static KernelThread s_idle;
+    // The ready threads, by priority.
+    private static ThreadQueue[] s_ready;
+    // The threads blocked until a tick (a sleep, or a wait's timeout), soonest first.
+    private static KernelThread s_sleepers;
+    // Every thread with a stack the collector must scan.
+    private static List<KernelThread> s_threads;
+    // A thread that has finished, whose stack the next thread to run frees.
+    private static KernelThread s_finished;
+    private static bool s_rescheduleRequested;
+    private static int s_sliceLeft;
+
+    [DllImport("*", EntryPoint = "csos_switch_stack")]
+    private static extern void SwitchStack(void** saved, void* next);
+
+    [DllImport("*", EntryPoint = "csos_thread_start_address")]
+    private static extern ulong ThreadStartAddress();
+
+    /// <summary>The thread that's running (null until the scheduler is initialized).</summary>
+    public static KernelThread Current => s_current;
+
+    /// <summary>How many times a thread has been switched to.</summary>
+    public static ulong Switches { get; private set; }
+
+    /// <summary>
+    /// Makes what's running (Main, on the boot stack) the boot thread, and creates the idle
+    /// thread; from now on, the collector scans every thread's stack. The heap must be up; the
+    /// clock ticking calls <see cref="Tick"/>.
+    /// </summary>
+    public static void Initialize(KernelImage* image)
+    {
+        s_ready = new ThreadQueue[3];
+        for (int i = 0; i < s_ready.Length; i++)
+            s_ready[i] = new ThreadQueue();
+        s_threads = new List<KernelThread>();
+
+        var boot = new KernelThread("boot", image->StackTop);
+        s_idle = new KernelThread(Idle, "idle", IdleStackSize) { Priority = ThreadPriority.Low };
+        s_idle.StackTop = KernelStacks.Allocate(IdleStackSize);
+        s_idle.SavedStackPointer = NewStack(s_idle.StackTop);
+        s_idle.State = ThreadState.Ready;
+        s_threads.Add(boot);
+        s_threads.Add(s_idle);
+        s_sliceLeft = SliceTicks;
+        s_current = boot;
+        GC.SetStackScanner(&ScanStacks);
+    }
+
+    /// <summary>KernelThread.Start's: has the thread, whose stack is allocated, run.</summary>
+    internal static void Start(KernelThread thread)
+    {
+        thread.SavedStackPointer = NewStack(thread.StackTop);
+        using (InterruptState.Disable())
+        {
+            s_threads.Add(thread);
+            MakeReady(thread);
+        }
+        PreemptIfRequested();
+    }
+
+    /// <summary>
+    /// Lays out a new stack as csos_switch_stack leaves one: the registers it restores (zeros),
+    /// and a return address of csos_thread_start, which calls ThreadStart; returns the stack
+    /// pointer to switch to.
+    /// </summary>
+    private static void* NewStack(ulong top)
+    {
+        // How many words csos_switch_stack pops, and which of them it returns to. On x86-64, the
+        // return address is popped too, leaving the stack 16-byte aligned for csos_thread_start's call.
+        int words = Arch.IsX86_64 ? 7 : Arch.IsAArch64 ? 20 : 26;
+        int returnAddress = Arch.IsX86_64 ? 6 : Arch.IsAArch64 ? 11 : 0;
+        ulong* stack = (ulong*)top - words;
+        for (int i = 0; i < words; i++)
+            stack[i] = 0;
+        stack[returnAddress] = ThreadStartAddress();
+        return stack;
+    }
+
+    /// <summary>Where a new thread starts, on its own stack, with interrupts disabled: runs its method, then finishes it.</summary>
+    [UnmanagedCallersOnly(EntryPoint = "csos_thread_entry")]
+    private static void ThreadStart()
+    {
+        FreeFinished();
+        var thread = s_current;
+        Cpu.EnableInterrupts();
+        try
+        {
+            thread.Run();
+        }
+        catch (Exception exception)
+        {
+            Log.WriteLine($"csos: panic: an exception escaped {thread}: {exception}");
+            Panic.Stop();
+        }
+        Finish();
+    }
+
+    /// <summary>The idle thread: halts until an interrupt, whose end switches to whatever it made ready.</summary>
+    private static void Idle()
+    {
+        while (true)
+            Cpu.Halt();
+    }
+
+    /// <summary>The running thread is done: wakes what's joining it, and switches away for good.</summary>
+    private static void Finish()
+    {
+        Cpu.DisableInterrupts();
+        var thread = s_current;
+        thread.State = ThreadState.Finished;
+        while (thread.Joiners.Dequeue() is { } joiner)
+            Wake(joiner);
+        s_finished = thread;
+        SwitchAway();
+        Panic.Halt("a finished thread was switched back to");
+    }
+
+    // ---- Blocking and waking ----
+
+    /// <summary>
+    /// Disables interrupts for a thread about to block (until disposed, once it's woken), after
+    /// checking it may: not in an interrupt handler, nor anywhere else interrupts were disabled
+    /// (whatever disabled them counts on not being preempted).
+    /// </summary>
+    public static InterruptsDisabled EnterWait()
+    {
+        if (s_current == null)
+            throw new InvalidOperationException("there are no threads to block yet");
+        if (!Cpu.InterruptsEnabled)
+            Panic.Halt($"{s_current} blocked with interrupts disabled (in an interrupt handler?)");
+        return InterruptState.Disable();
+    }
+
+    /// <summary>
+    /// Blocks the running thread, in the queue (if any), until it's woken, or the milliseconds
+    /// have passed (-1: forever): returns whether it was woken. Interrupts must be disabled, by
+    /// <see cref="EnterWait"/>.
+    /// </summary>
+    public static bool Block(ThreadQueue queue, int millisecondsTimeout)
+    {
+        var thread = s_current;
+        if (thread == s_idle)
+            Panic.Halt("the idle thread blocked");
+        thread.State = ThreadState.Blocked;
+        thread.TimedOut = false;
+        queue?.Enqueue(thread);
+        if (millisecondsTimeout >= 0)
+            AddSleeper(thread, Clock.Ticks + ((ulong)millisecondsTimeout * Clock.Frequency + 999) / 1000 + 1);
+        SwitchAway();
+        return !thread.TimedOut;
+    }
+
+    /// <summary>
+    /// Makes a blocked thread ready again (taking it out of whatever queue it's waiting in). With
+    /// interrupts disabled; it allocates nothing, so an interrupt handler may call it. A thread
+    /// calling it should call <see cref="PreemptIfRequested"/> once it enables interrupts again.
+    /// </summary>
+    public static void Wake(KernelThread thread)
+    {
+        if (thread.State != ThreadState.Blocked)
+            return;
+        thread.Queue?.Remove(thread);
+        RemoveSleeper(thread);
+        MakeReady(thread);
+    }
+
+    /// <summary>Lets other threads ready at the same priority (or a higher one) run first.</summary>
+    public static void Yield()
+    {
+        if (s_current == null)
+            return;
+        using var _ = InterruptState.Disable();
+        Requeue();
+        SwitchAway();
+    }
+
+    /// <summary>
+    /// Switches to a more urgent thread, if one was made ready (or the running one's slice is
+    /// up): a thread calls this after waking another, once interrupts are enabled (it does
+    /// nothing while they're disabled: whatever disabled them counts on not being preempted).
+    /// </summary>
+    public static void PreemptIfRequested()
+    {
+        if (!s_rescheduleRequested || !Cpu.InterruptsEnabled)
+            return;
+        using var _ = InterruptState.Disable();
+        Preempt();
+    }
+
+    /// <summary>
+    /// At the end of an interrupt (from the interrupt's dispatch, with interrupts disabled, after
+    /// its end of interrupt): switches threads if one more urgent was made ready, or the running
+    /// one's slice is up. Not after an exception: only an interrupt can come where preempting is
+    /// fine (with interrupts enabled).
+    /// </summary>
+    public static void OnInterruptEnd()
+    {
+        if (s_rescheduleRequested && s_current != null)
+            Preempt();
+    }
+
+    private static void Preempt()
+    {
+        if (!s_rescheduleRequested)
+            return;
+        Requeue();
+        SwitchAway();
+    }
+
+    // ---- The clock ----
+
+    /// <summary>A clock tick, in its interrupt: wakes the threads whose time has come, and counts down the running one's slice.</summary>
+    public static void Tick()
+    {
+        if (s_current == null)
+            return;
+        ulong now = Clock.Ticks;
+        while (s_sleepers != null && s_sleepers.WakeTick <= now)
+        {
+            var thread = s_sleepers;
+            RemoveSleeper(thread);
+            thread.TimedOut = true;
+            thread.Queue?.Remove(thread);
+            MakeReady(thread);
+        }
+        if (--s_sliceLeft <= 0)
+            s_rescheduleRequested = true;
+    }
+
+    private static void AddSleeper(KernelThread thread, ulong wakeTick)
+    {
+        thread.WakeTick = wakeTick;
+        thread.Sleeping = true;
+        KernelThread previous = null;
+        var next = s_sleepers;
+        while (next != null && next.WakeTick <= wakeTick)
+        {
+            previous = next;
+            next = next.NextSleeper;
+        }
+        thread.NextSleeper = next;
+        if (previous == null)
+            s_sleepers = thread;
+        else
+            previous.NextSleeper = thread;
+    }
+
+    private static void RemoveSleeper(KernelThread thread)
+    {
+        if (!thread.Sleeping)
+            return;
+        thread.Sleeping = false;
+        if (s_sleepers == thread)
+        {
+            s_sleepers = thread.NextSleeper;
+        }
+        else
+        {
+            var previous = s_sleepers;
+            while (previous.NextSleeper != thread)
+                previous = previous.NextSleeper;
+            previous.NextSleeper = thread.NextSleeper;
+        }
+        thread.NextSleeper = null;
+    }
+
+    // ---- Switching ----
+
+    /// <summary>Queues a thread ready to run, asking for a switch if it's more urgent than the running one.</summary>
+    private static void MakeReady(KernelThread thread)
+    {
+        thread.State = ThreadState.Ready;
+        s_ready[(int)thread.Priority].Enqueue(thread);
+        if (s_current == s_idle || thread.Priority > s_current.Priority)
+            s_rescheduleRequested = true;
+    }
+
+    /// <summary>Puts the running thread back in line, at the end of its priority's queue (unless it's the idle thread, which is never in one).</summary>
+    private static void Requeue()
+    {
+        var thread = s_current;
+        thread.State = ThreadState.Ready;
+        if (thread != s_idle)
+            s_ready[(int)thread.Priority].Enqueue(thread);
+    }
+
+    /// <summary>
+    /// Switches to the most urgent ready thread, or the idle thread if none is: the running one has
+    /// blocked, finished, or been put back in line. Returns once it's switched back to. With
+    /// interrupts disabled.
+    /// </summary>
+    private static void SwitchAway()
+    {
+        KernelThread next = null;
+        for (int priority = s_ready.Length - 1; priority >= 0 && next == null; priority--)
+            next = s_ready[priority].Dequeue();
+        next ??= s_idle;
+        s_rescheduleRequested = false;
+        s_sliceLeft = SliceTicks;
+
+        var previous = s_current;
+        next.State = ThreadState.Running;
+        if (next == previous)
+            return;
+        s_current = next;
+        Switches++;
+        fixed (void** saved = &previous.SavedStackPointer)
+            SwitchStack(saved, next.SavedStackPointer);
+        FreeFinished();
+    }
+
+    /// <summary>Frees the stack of the thread that finished, now that something else runs. Allocates nothing.</summary>
+    private static void FreeFinished()
+    {
+        var thread = s_finished;
+        if (thread == null)
+            return;
+        s_finished = null;
+        s_threads.Remove(thread);
+        KernelStacks.Free(thread.StackTop, thread.StackSize);
+        thread.SavedStackPointer = null;
+    }
+
+    /// <summary>The collector's stack scanner: the running thread's stack from sp up, and every other thread's from where it stopped.</summary>
+    private static void ScanStacks(byte* sp)
+    {
+        foreach (var thread in s_threads)
+        {
+            if (thread == s_current)
+                GC.ScanStack(sp, (void*)thread.StackTop);
+            else if (thread.State is ThreadState.Ready or ThreadState.Blocked)
+                GC.ScanStack(thread.SavedStackPointer, (void*)thread.StackTop);
+        }
+    }
+}

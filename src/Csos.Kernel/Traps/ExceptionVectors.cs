@@ -2,6 +2,8 @@ using System;
 using System.Runtime.InteropServices;
 using Csos.Hardware;
 using Csos.Kernel.Boot;
+using Csos.Kernel.Memory;
+using Csos.Kernel.Threading;
 using Csos.Runtime;
 using ArmRegisters = Csos.Hardware.Arm64.SystemRegisters;
 
@@ -111,12 +113,19 @@ internal static unsafe class ExceptionVectors
         ArmRegisters.WriteVbar(VectorTable());
     }
 
-    /// <summary>Where vectors.S sends every exception.</summary>
+    /// <summary>Where vectors.S sends every exception. At the end of an IRQ or FIQ, the scheduler may switch threads.</summary>
     [UnmanagedCallersOnly(EntryPoint = "csos_exception_dispatch")]
     private static void Dispatch(ExceptionFrame* frame)
     {
         if (!Arch.IsAArch64)
             return;
+        Handle(frame);
+        if (frame->Kind is ExceptionKind.Irq or ExceptionKind.Fiq)
+            Scheduler.OnInterruptEnd();
+    }
+
+    private static void Handle(ExceptionFrame* frame)
+    {
         using var noAllocation = Heap.ForbidAllocation();
         if ((frame->KindAndStack & ExceptionFrame.OnExceptionStack) != 0)
         {
@@ -210,7 +219,7 @@ internal static unsafe class ExceptionVectors
         ClassIllegalState => "an illegal execution state",
         ClassInstructionAbort => "an instruction abort",
         ClassPcAlignment => "a misaligned PC",
-        ClassDataAbort when frame->Far - s_stackGuard < 4096 => "a data abort in the stack's guard page (a kernel stack overflow?)",
+        ClassDataAbort when frame->Far - s_stackGuard < 4096 || KernelStacks.IsGuard(frame->Far) => "a data abort in the stack's guard page (a kernel stack overflow?)",
         ClassDataAbort => "a data abort",
         ClassSpAlignment => "a misaligned stack pointer",
         ClassSError => "an SError (an asynchronous abort)",

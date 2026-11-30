@@ -2,6 +2,8 @@ using System.Runtime.InteropServices;
 using Csos.Hardware;
 using Csos.Hardware.RiscV;
 using Csos.Kernel.Boot;
+using Csos.Kernel.Memory;
+using Csos.Kernel.Threading;
 using Csos.Runtime;
 
 namespace Csos.Kernel.Traps;
@@ -82,18 +84,20 @@ internal static unsafe class TrapVectors
         Supervisor.WriteTrapVector(TrapVector());
     }
 
-    /// <summary>Where traps.S sends every trap.</summary>
+    /// <summary>Where traps.S sends every trap. At the end of an interrupt, the scheduler may switch threads.</summary>
     [UnmanagedCallersOnly(EntryPoint = "csos_trap_dispatch")]
     private static void Dispatch(TrapFrame* frame)
     {
         if (!Arch.IsRiscV64)
             return;
-        using var noAllocation = Heap.ForbidAllocation();
         if (frame->Stack == TrapFrame.StackInterrupt && InterruptController != null)
         {
-            InterruptController.HandleInterrupt((int)(frame->Scause & 0x3F));
+            using (Heap.ForbidAllocation())
+                InterruptController.HandleInterrupt((int)(frame->Scause & 0x3F));
+            Scheduler.OnInterruptEnd();
             return;
         }
+        using var noAllocation = Heap.ForbidAllocation();
         if (frame->Stack == TrapFrame.StackNested)
             Log.Write("csos: panic: a trap in a trap handler\n");
         Fault(frame);
@@ -133,7 +137,7 @@ internal static unsafe class TrapVectors
         7 => "a store access fault",
         9 => "an environment call from S-mode",
         CauseInstructionPageFault => "an instruction page fault",
-        CauseLoadPageFault or CauseStorePageFault when frame->Stval - s_stackGuard < 4096 => "a page fault in the stack's guard page (a kernel stack overflow?)",
+        CauseLoadPageFault or CauseStorePageFault when frame->Stval - s_stackGuard < 4096 || KernelStacks.IsGuard(frame->Stval) => "a page fault in the stack's guard page (a kernel stack overflow?)",
         CauseLoadPageFault => "a page fault, reading",
         CauseStorePageFault => "a page fault, writing",
         _ => "an exception",

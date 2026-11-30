@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 using Csos.Hardware;
+using Csos.Kernel.Threading;
 
 namespace Csos.Kernel.Tasks;
 
@@ -36,6 +37,7 @@ internal static unsafe class Clock
         s_ticks++;
         if (s_ticks >= Volatile.Read(ref s_nextDeadline))
             s_delaysDue?.Raise();
+        Scheduler.Tick();
     }
 
     /// <summary>Has Stall wait by the function, which waits busily for its microseconds (the clock source gives it).</summary>
