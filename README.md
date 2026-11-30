@@ -53,7 +53,7 @@ An operating system written in C#, compiled ahead of time to native code through
     tests, and on QEMU's arm `virt` machine's (`Trees/`, from `make fdt-dump`)
   - `Csos.Kernel`: the kernel: the Limine boot protocol (`Boot/`), its log (`Log`: written out by
     whichever UART is the console, `Uart16550` or `Pl011`, once one is), drivers (`Drivers/`), memory
-    (`Memory/`: physical memory by 4 KiB frame (`PhysicalMemory`), page tables (`Paging`: x86-64's, and AArch64's for the upper half),
+    (`Memory/`: physical memory by 4 KiB frame (`PhysicalMemory`), page tables (`Paging`, in each architecture's format: `X64PageTables`, `ArmPageTables`, for the upper half, and `RiscVPageTables`),
     the kernel's own address space (`KernelAddressSpace`), and the heap `new` allocates from
     (`KernelHeap`), which gets frames mapped as it grows), ACPI's tables (`Acpi/`: finding them,
     the MADT and the MCFG, and loading the namespace with the hardware behind `IAcpiHost`), the device tree and drivers' binding to it (`Devices/`), the firmware's flattened device tree, where it gives one (`Fdt/`: its devices, `FdtDevices`), PCI
