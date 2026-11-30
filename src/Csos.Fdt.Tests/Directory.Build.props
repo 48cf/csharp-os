@@ -1,0 +1,5 @@
+<Project>
+  <!-- These tests run on .NET, not on csos: take the repository's settings, not src/'s (which
+       build against Csos.CoreLib). -->
+  <Import Project="../../Directory.Build.props" />
+</Project>

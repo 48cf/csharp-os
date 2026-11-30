@@ -1,0 +1,8 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Device trees: reading the flattened form (DTB) firmware hands the kernel, and what its
+       nodes say (registers, interrupts). It touches no hardware, and uses nothing of
+       Csos.CoreLib that .NET lacks, so Csos.Fdt.Tests compiles the same sources for the host. -->
+  <ItemGroup>
+    <ProjectReference Include="../Csos.CoreLib/Csos.CoreLib.csproj" />
+  </ItemGroup>
+</Project>

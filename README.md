@@ -42,6 +42,13 @@ An operating system written in C#, compiled ahead of time to native code through
     `Directory.Build.props` opts out of building against Csos.CoreLib). Csos.Acpi's sources are
     compiled for .NET and run on tables ACPICA's `iasl` compiles from ASL in the tests, and on
     QEMU's own tables (`Tables/`, from `make acpi-dump`)
+  - `Csos.Fdt`: device trees: reading the flattened form (a DTB) firmware describes the machine
+    with, its nodes and properties, the registers a node decodes (translated through its buses'
+    `ranges`), and where its interrupts go (`interrupt-parent`, `interrupts-extended`, and
+    nexuses' `interrupt-map`, which is how PCI's INTx are wired). Like Csos.Acpi, it reaches no
+    hardware
+  - `Csos.Fdt.Tests`: Csos.Fdt's tests, on .NET too: on trees `dtc` compiles from source in the
+    tests, and on QEMU's arm `virt` machine's (`Trees/`, from `make fdt-dump`)
   - `Csos.Kernel`: the kernel: the Limine boot protocol (`Boot/`), drivers (`Drivers/`), memory
     (`Memory/`: physical memory by 4 KiB frame (`PhysicalMemory`), x86-64 page tables (`Paging`),
     the kernel's own address space (`KernelAddressSpace`), and the heap `new` allocates from
@@ -290,4 +297,5 @@ Limine's binary release into `build/limine`.
     make roots  # list the [UnmanagedCallersOnly] methods and the symbols they're exported as
     make reachable  # list every method csosc would compile, and what reached it
     make acpi-dump  # boot it to dump QEMU's ACPI tables (q35 and pc) into src/Csos.Acpi.Tests/Tables/
-    make test   # run csosc's tests, and Csos.Acpi's
+    make fdt-dump   # dump the device tree of QEMU's arm virt machine into src/Csos.Fdt.Tests/Trees/
+    make test   # run csosc's tests, Csos.Acpi's and Csos.Fdt's

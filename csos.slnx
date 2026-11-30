@@ -7,6 +7,8 @@
     <Project Path="src/Csos.Unwinder/Csos.Unwinder.csproj" />
     <Project Path="src/Csos.Acpi/Csos.Acpi.csproj" />
     <Project Path="src/Csos.Acpi.Tests/Csos.Acpi.Tests.csproj" />
+    <Project Path="src/Csos.Fdt/Csos.Fdt.csproj" />
+    <Project Path="src/Csos.Fdt.Tests/Csos.Fdt.Tests.csproj" />
     <Project Path="src/Csos.Kernel/Csos.Kernel.csproj" />
   </Folder>
 </Solution>

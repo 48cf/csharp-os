@@ -8,7 +8,8 @@
 # make roots      ... list the [UnmanagedCallersOnly] methods csosc starts compiling from
 # make reachable  ... list every method csosc would compile, and what reached it
 # make acpi-dump  ... and boot it to dump QEMU's ACPI tables into src/Csos.Acpi.Tests/Tables/
-# make test       run csosc's tests (needs LLVM's opt and lli on PATH) and Csos.Acpi's (needs iasl)
+# make fdt-dump   dump the device tree of QEMU's arm virt machine into src/Csos.Fdt.Tests/Trees/
+# make test       run csosc's tests (needs LLVM's opt and lli on PATH), Csos.Acpi's (needs iasl) and Csos.Fdt's (needs dtc)
 # make clean      remove build/
 #
 # The first make iso downloads Limine's binary release into build/limine.
@@ -38,7 +39,7 @@ LIMINE := build/limine
 LIMINE_BRANCH := v11.x-binary
 ISO := build/csos.iso
 
-.PHONY: all kernel iso run boot-test fault-test acpi-dump dump roots reachable test clean
+.PHONY: all kernel iso run boot-test fault-test acpi-dump fdt-dump dump roots reachable test clean
 
 # dotnet build tracks its own dependencies, so these targets always run it.
 all:
@@ -116,6 +117,14 @@ acpi-dump: kernel $(LIMINE)/limine
 	tools/dump-acpi.sh build/csos-acpi-dump.iso src/Csos.Acpi.Tests/Tables/qemu-q35
 	QEMUFLAGS="-M pc -m 256M" tools/dump-acpi.sh build/csos-acpi-dump.iso src/Csos.Acpi.Tests/Tables/qemu-pc
 
+# The device tree QEMU gives its arm virt machine (with a PCI Express root port, as make run has
+# on x86), for Csos.Fdt's tests; recompiled by dtc, which drops the padding QEMU leaves at the end.
+fdt-dump:
+	mkdir -p build src/Csos.Fdt.Tests/Trees
+	qemu-system-aarch64 -M virt,gic-version=3,acpi=off,dumpdtb=build/qemu-virt.dtb -cpu cortex-a72 -m 256M \
+		-device pcie-root-port,id=rp0,chassis=1 -device virtio-rng-pci,bus=rp0 -display none
+	dtc -q -I dtb -O dtb -o src/Csos.Fdt.Tests/Trees/qemu-virt.dtb build/qemu-virt.dtb
+
 dump: all
 	$(CSOSC) dump $(ASSEMBLIES)
 
@@ -128,6 +137,7 @@ reachable: all
 test:
 	$(DOTNET) test csosc.Tests -nologo
 	$(DOTNET) test src/Csos.Acpi.Tests -nologo
+	$(DOTNET) test src/Csos.Fdt.Tests -nologo
 
 clean:
 	rm -rf build
