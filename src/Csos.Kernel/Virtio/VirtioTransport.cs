@@ -78,7 +78,7 @@ internal abstract class VirtioTransport
     public static VirtioDeviceType TypeOf(Device device) => device switch
     {
         PciFunction function => VirtioPciTransport.TypeOf(function),
-        _ when VirtioMmioTransport.IsVirtioMmio(device) => VirtioMmioTransport.TypeOf(device),
+        _ when VirtioMmioTransport.IsVirtioMmio(device) => VirtioMmioTransport.ReadDeviceType(device),
         _ => VirtioDeviceType.None,
     };
 

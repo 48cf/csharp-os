@@ -250,7 +250,7 @@ without an interrupt, the queue is polled every tick. A `VirtioDriver` names
 its device type, the features it wants and how many queues; the drivers are virtio-rng
 (`VirtioEntropySource.ReadAsync`) and virtio-blk (`VirtioBlockDevice`: reading and writing
 sectors, flushing). QEMU's machines get a virtio-blk disk, `build/disk.img` (a snapshot, so
-writes don't change it), which the kernel reads and writes at boot; `make boot-test` also boots
+writes don't change it); `make boot-test` also boots
 QEMU's microvm, where there's no PCI and the virtio devices are memory-mapped. Not yet: packed
 virtqueues, indirect descriptors, event index notification suppression, and virtio-net.
 
@@ -328,10 +328,10 @@ and AAVMF, EDK2's UEFI for it). The first `make iso` downloads Limine's binary r
 
 `ARCH` says which architecture the kernel is built and booted for: `x86_64` (the default) or
 `aarch64`, as in `make ARCH=aarch64 run`. On arm, QEMU's `virt` machine boots it by UEFI, which
-passes the kernel QEMU's device tree; so far it gets as far as the heap, the collector,
-exceptions, CPU exceptions (`make ARCH=aarch64 fault-test` works), interrupts, the timer, the
-event loop and devices, with the PL011 the device tree's `/chosen` names as its console: virtio
-over PCI (INTx, so far: no MSIs without a GICv3 ITS driver) and over virtio-mmio.
+passes the kernel QEMU's device tree. It boots the way it does on x86-64, with the PL011 the
+device tree's `/chosen` names as its console (what's logged before the kernel finds it waits
+for it): virtio over PCI (INTx, so far: no MSIs without a GICv3 ITS driver) and over
+virtio-mmio, but no keyboard or mouse.
 
     make        # build csosc and the IL under build/bin/
     make kernel # compile and link the kernel: build/$ARCH/kernel.ll, build/$ARCH/kernel.elf

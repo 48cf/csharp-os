@@ -61,7 +61,7 @@ internal sealed unsafe class VirtioMmioTransport : VirtioTransport
     };
 
     /// <summary>The device type its registers say (reading them has no side effects); None if they don't look like virtio-mmio's.</summary>
-    public static VirtioDeviceType TypeOf(Device device)
+    public static VirtioDeviceType ReadDeviceType(Device device)
     {
         var registers = Registers(device);
         if (registers == null || registers.Length < Configuration)

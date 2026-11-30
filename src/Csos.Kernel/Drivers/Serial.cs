@@ -7,8 +7,9 @@ namespace Csos.Kernel.Drivers;
 /// <summary>
 /// The serial port the kernel logs to: on x86-64, the first one (COM1, a 16550 UART at its I/O
 /// ports); elsewhere, the console the firmware names (a PL011's registers, from the device tree's
-/// /chosen), from once the kernel has found it (<see cref="UsePl011"/>): until then, what's
-/// written goes nowhere. QEMU shows it with -serial stdio.
+/// /chosen), from once the kernel has found it (<see cref="UsePl011"/>). Until then, what's
+/// written waits in a buffer (the first 16 KiB of it), and comes out then. QEMU shows it with
+/// -serial stdio.
 /// </summary>
 internal static unsafe class Serial
 {
@@ -28,6 +29,14 @@ internal static unsafe class Serial
 
     private static uint* s_pl011;
 
+    /// <summary>What's written before there's a console: no allocating, it's before the heap.</summary>
+    [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential, Size = EarlySize)]
+    private struct EarlyBuffer { private byte _first; }
+
+    private const int EarlySize = 16 * 1024;
+    private static EarlyBuffer s_early;
+    private static int s_earlyLength;
+
     /// <summary>On x86-64, sets COM1 up: 115200 baud, 8 data bits, no parity, 1 stop bit; no interrupts.</summary>
     public static void Initialize()
     {
@@ -42,20 +51,43 @@ internal static unsafe class Serial
         Port.Out8(ModemControl, 0x03);  // DTR and RTS
     }
 
-    /// <summary>Logs to the PL011 whose registers (mapped uncached) are here, as the firmware set it up.</summary>
-    public static void UsePl011(void* registers) => s_pl011 = (uint*)registers;
+    /// <summary>Logs to the PL011 whose registers (mapped uncached) are here, as the firmware set it up, starting with what's been written so far.</summary>
+    public static void UsePl011(void* registers)
+    {
+        s_pl011 = (uint*)registers;
+        fixed (EarlyBuffer* early = &s_early)
+        {
+            for (int i = 0; i < s_earlyLength; i++)
+                Transmit((char)((byte*)early)[i]);
+        }
+        s_earlyLength = 0;
+    }
 
     public static void Write(char c)
     {
+        if (!Arch.IsX86_64 && s_pl011 == null)
+        {
+            if (s_earlyLength < EarlySize)
+            {
+                fixed (EarlyBuffer* early = &s_early)
+                    ((byte*)early)[s_earlyLength++] = (byte)c;
+            }
+            return;
+        }
+        Transmit(c);
+    }
+
+    private static void Transmit(char c)
+    {
         if (c == '\n')
-            Write('\r');
+            Transmit('\r');
         if (Arch.IsX86_64)
         {
             while ((Port.In8(LineStatus) & TransmitterEmpty) == 0)
                 Cpu.Pause();
             Port.Out8(Data, (byte)c);
         }
-        else if (s_pl011 != null)
+        else
         {
             while ((Volatile.Read(ref s_pl011[Pl011Flags / 4]) & Pl011TransmitFull) != 0)
                 Cpu.Pause();
