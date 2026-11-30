@@ -24,11 +24,20 @@ internal sealed class IRBuilder
     public AllocaInstruction Alloca(LLVMType type, int? alignment = null, string? name = null, Value? count = null) =>
         Insert(new AllocaInstruction(type, alignment, count), name);
 
-    public LoadInstruction Load(LLVMType type, Value address, int? alignment = null, bool isVolatile = false, string? name = null) =>
-        Insert(new LoadInstruction(type, address, alignment, isVolatile), name);
+    public LoadInstruction Load(LLVMType type, Value address, int? alignment = null, bool isVolatile = false, string? name = null,
+        AtomicOrdering? ordering = null) =>
+        Insert(new LoadInstruction(type, address, alignment, isVolatile, ordering), name);
 
-    public StoreInstruction Store(Value value, Value address, int? alignment = null, bool isVolatile = false) =>
-        Insert(new StoreInstruction(value, address, alignment, isVolatile), null);
+    public StoreInstruction Store(Value value, Value address, int? alignment = null, bool isVolatile = false, AtomicOrdering? ordering = null) =>
+        Insert(new StoreInstruction(value, address, alignment, isVolatile, ordering), null);
+
+    public AtomicRMWInstruction AtomicRMW(AtomicRMWOp op, Value address, Value value, AtomicOrdering ordering, string? name = null) =>
+        Insert(new AtomicRMWInstruction(op, address, value, ordering), name);
+
+    public CmpXchgInstruction CmpXchg(Value address, Value expected, Value replacement, AtomicOrdering success, AtomicOrdering failure, string? name = null) =>
+        Insert(new CmpXchgInstruction(address, expected, replacement, success, failure), name);
+
+    public FenceInstruction Fence(AtomicOrdering ordering) => Insert(new FenceInstruction(ordering), null);
 
     public GetElementPtrInstruction GetElementPtr(LLVMType sourceElementType, Value address, ImmutableArray<Value> indices,
         bool inBounds = false, string? name = null) =>

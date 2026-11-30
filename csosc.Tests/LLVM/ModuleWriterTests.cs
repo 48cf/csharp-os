@@ -50,6 +50,33 @@ public class ModuleWriterTests
         LLVMTools.Verify(ir);
     }
 
+    [Fact]
+    public void WritesAtomics()
+    {
+        var module = new Module();
+        var f = module.AddFunction("f", new FunctionType(I32, [LLVMType.Ptr, LLVMType.Ptr]));
+        f.Arguments[0].Name = "p";
+        f.Arguments[1].Name = "q";
+        var b = new IRBuilder();
+        b.PositionAtEnd(f.AppendBlock("entry"));
+        var loaded = b.Load(I32, f.Arguments[0], isVolatile: true, ordering: AtomicOrdering.Acquire, name: "loaded");
+        b.Store(loaded, f.Arguments[0], isVolatile: true, ordering: AtomicOrdering.Release);
+        var old = b.AtomicRMW(AtomicRMWOp.Add, f.Arguments[0], ConstantInt.Get(I32, 1), AtomicOrdering.SequentiallyConsistent, "old");
+        var pair = b.CmpXchg(f.Arguments[1], f.Arguments[0], f.Arguments[1], AtomicOrdering.AcquireRelease, AtomicOrdering.Acquire, "pair");
+        b.AtomicRMW(AtomicRMWOp.Xchg, f.Arguments[1], b.ExtractValue(pair, 0, "seen"), AtomicOrdering.Monotonic, "swapped");
+        b.Fence(AtomicOrdering.SequentiallyConsistent);
+        b.Ret(old);
+
+        string ir = ModuleWriter.Write(module);
+        Assert.Contains("%loaded = load atomic volatile i32, ptr %p acquire, align 4", ir);
+        Assert.Contains("store atomic volatile i32 %loaded, ptr %p release, align 4", ir);
+        Assert.Contains("%old = atomicrmw add ptr %p, i32 1 seq_cst, align 4", ir);
+        Assert.Contains("%pair = cmpxchg ptr %q, ptr %p, ptr %q acq_rel acquire, align 8", ir);
+        Assert.Contains("%swapped = atomicrmw xchg ptr %q, ptr %seen monotonic, align 8", ir);
+        Assert.Contains("fence seq_cst", ir);
+        LLVMTools.Verify(ir);
+    }
+
     [Theory]
     [InlineData("Csos.Kernel.Program.Main", "@Csos.Kernel.Program.Main")]
     [InlineData("_start", "@_start")]

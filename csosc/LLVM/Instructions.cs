@@ -138,39 +138,145 @@ internal sealed class AllocaInstruction(LLVMType allocatedType, int? alignment =
     public Value? Count { get; } = count;
 }
 
-internal sealed class LoadInstruction : Instruction
+/// <summary>How an atomic access orders the memory accesses around it, with other threads' (LLVM's orderings).</summary>
+internal enum AtomicOrdering
 {
-    public LoadInstruction(LLVMType type, Value address, int? alignment = null, bool isVolatile = false) : base(type)
+    /// <summary>Atomic, but ordering nothing else.</summary>
+    Monotonic,
+    /// <summary>Nothing after it (in this thread) happens before it: for loads, taking a lock.</summary>
+    Acquire,
+    /// <summary>Nothing before it happens after it: for stores, releasing a lock.</summary>
+    Release,
+    /// <summary>Both: for read-modify-writes.</summary>
+    AcquireRelease,
+    /// <summary>Acquire and release, and in one order every thread agrees on with the other such accesses.</summary>
+    SequentiallyConsistent,
+}
+
+/// <summary>What an atomicrmw does to the memory, with the value.</summary>
+internal enum AtomicRMWOp
+{
+    Xchg, Add, Sub, And, Nand, Or, Xor, Max, Min, UMax, UMin,
+}
+
+/// <summary>An instruction that may be atomic: then it needs an alignment, the type's size at least.</summary>
+internal abstract class MemoryInstruction(LLVMType type) : Instruction(type)
+{
+    /// <summary>The natural alignment of an atomic access to the type: its size, for the integers and pointers atomics take.</summary>
+    protected static int AtomicAlignment(LLVMType type) => type switch
+    {
+        IntegerType integer when integer.Bits is 8 or 16 or 32 or 64 or 128 => integer.Bits / 8,
+        PointerType => 8,
+        _ => throw new ArgumentException($"an atomic access to a {type}"),
+    };
+}
+
+internal sealed class LoadInstruction : MemoryInstruction
+{
+    public LoadInstruction(LLVMType type, Value address, int? alignment = null, bool isVolatile = false, AtomicOrdering? ordering = null)
+        : base(type)
     {
         Require(address.Type is PointerType, $"load from a {address.Type}");
         Require(type is not (VoidType or LabelType or FunctionType), $"load of a {type}");
+        Require(ordering is not (AtomicOrdering.Release or AtomicOrdering.AcquireRelease), $"a load with {ordering} ordering");
         Address = address;
-        Alignment = alignment;
+        Alignment = ordering != null ? alignment ?? AtomicAlignment(type) : alignment;
         IsVolatile = isVolatile;
+        Ordering = ordering;
     }
 
     public Value Address { get; }
     public int? Alignment { get; }
     /// <summary>Never removed, merged or reordered with other volatile accesses: for memory-mapped I/O.</summary>
     public bool IsVolatile { get; }
+    /// <summary>If it's atomic, how it orders the accesses around it.</summary>
+    public AtomicOrdering? Ordering { get; }
 }
 
-internal sealed class StoreInstruction : Instruction
+internal sealed class StoreInstruction : MemoryInstruction
 {
-    public StoreInstruction(Value value, Value address, int? alignment = null, bool isVolatile = false) : base(LLVMType.Void)
+    public StoreInstruction(Value value, Value address, int? alignment = null, bool isVolatile = false, AtomicOrdering? ordering = null)
+        : base(LLVMType.Void)
     {
         Require(address.Type is PointerType, $"store to a {address.Type}");
         Require(value.Type is not (VoidType or LabelType or FunctionType), $"store of a {value.Type}");
+        Require(ordering is not (AtomicOrdering.Acquire or AtomicOrdering.AcquireRelease), $"a store with {ordering} ordering");
         StoredValue = value;
         Address = address;
-        Alignment = alignment;
+        Alignment = ordering != null ? alignment ?? AtomicAlignment(value.Type) : alignment;
         IsVolatile = isVolatile;
+        Ordering = ordering;
     }
 
     public Value StoredValue { get; }
     public Value Address { get; }
     public int? Alignment { get; }
     public bool IsVolatile { get; }
+    /// <summary>If it's atomic, how it orders the accesses around it.</summary>
+    public AtomicOrdering? Ordering { get; }
+}
+
+/// <summary>Atomically reads the memory, writes it what the operation makes of it and the value, and gives what it read.</summary>
+internal sealed class AtomicRMWInstruction : MemoryInstruction
+{
+    public AtomicRMWInstruction(AtomicRMWOp op, Value address, Value value, AtomicOrdering ordering) : base(value.Type)
+    {
+        Require(address.Type is PointerType, $"atomicrmw on a {address.Type}");
+        Require(value.Type is IntegerType || (op == AtomicRMWOp.Xchg && value.Type is PointerType), $"atomicrmw {op} of a {value.Type}");
+        Op = op;
+        Address = address;
+        Operand = value;
+        Ordering = ordering;
+        Alignment = AtomicAlignment(value.Type);
+    }
+
+    public AtomicRMWOp Op { get; }
+    public Value Address { get; }
+    public Value Operand { get; }
+    public AtomicOrdering Ordering { get; }
+    public int Alignment { get; }
+}
+
+/// <summary>
+/// Atomically compares the memory with Expected, and writes it Replacement if they're equal:
+/// gives { what it read, whether it wrote }.
+/// </summary>
+internal sealed class CmpXchgInstruction : MemoryInstruction
+{
+    public CmpXchgInstruction(Value address, Value expected, Value replacement, AtomicOrdering success, AtomicOrdering failure)
+        : base(new StructType([expected.Type, LLVMType.I1]))
+    {
+        Require(address.Type is PointerType, $"cmpxchg on a {address.Type}");
+        Require(expected.Type is IntegerType or PointerType, $"cmpxchg of a {expected.Type}");
+        Require(expected.Type.Equals(replacement.Type), $"cmpxchg of a {expected.Type} with a {replacement.Type}");
+        Require(success != AtomicOrdering.Monotonic || failure == AtomicOrdering.Monotonic, "cmpxchg failing with a stronger ordering than succeeding");
+        Require(failure is not (AtomicOrdering.Release or AtomicOrdering.AcquireRelease), $"cmpxchg failing with {failure} ordering");
+        Address = address;
+        Expected = expected;
+        Replacement = replacement;
+        SuccessOrdering = success;
+        FailureOrdering = failure;
+        Alignment = AtomicAlignment(expected.Type);
+    }
+
+    public Value Address { get; }
+    public Value Expected { get; }
+    public Value Replacement { get; }
+    public AtomicOrdering SuccessOrdering { get; }
+    public AtomicOrdering FailureOrdering { get; }
+    public int Alignment { get; }
+}
+
+/// <summary>Orders the memory accesses before it and after it, as an atomic access with the ordering would.</summary>
+internal sealed class FenceInstruction : Instruction
+{
+    public FenceInstruction(AtomicOrdering ordering) : base(LLVMType.Void)
+    {
+        Require(ordering != AtomicOrdering.Monotonic, "a monotonic fence");
+        Ordering = ordering;
+    }
+
+    public AtomicOrdering Ordering { get; }
 }
 
 /// <summary>

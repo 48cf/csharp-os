@@ -166,8 +166,12 @@ internal sealed class ModuleWriter
             FCmpInstruction c => $"fcmp {Keyword(c.Predicate)} {Typed(c.Left)}, {Ref(c.Right)}",
             CastInstruction c => $"{Keyword(c.Op)} {Typed(c.Operand)} to {c.Type}",
             AllocaInstruction a => $"alloca {a.AllocatedType}{(a.Count != null ? ", " + Typed(a.Count) : "")}{Align(a.Alignment)}",
-            LoadInstruction l => $"load {(l.IsVolatile ? "volatile " : "")}{l.Type}, {Typed(l.Address)}{Align(l.Alignment)}",
-            StoreInstruction s => $"store {(s.IsVolatile ? "volatile " : "")}{Typed(s.StoredValue)}, {Typed(s.Address)}{Align(s.Alignment)}",
+            LoadInstruction l => $"load {Atomic(l.Ordering)}{(l.IsVolatile ? "volatile " : "")}{l.Type}, {Typed(l.Address)}{Ordering(l.Ordering)}{Align(l.Alignment)}",
+            StoreInstruction s => $"store {Atomic(s.Ordering)}{(s.IsVolatile ? "volatile " : "")}{Typed(s.StoredValue)}, {Typed(s.Address)}{Ordering(s.Ordering)}{Align(s.Alignment)}",
+            AtomicRMWInstruction a => $"atomicrmw {Keyword(a.Op)} {Typed(a.Address)}, {Typed(a.Operand)} {Keyword(a.Ordering)}{Align(a.Alignment)}",
+            CmpXchgInstruction c =>
+                $"cmpxchg {Typed(c.Address)}, {Typed(c.Expected)}, {Typed(c.Replacement)} {Keyword(c.SuccessOrdering)} {Keyword(c.FailureOrdering)}{Align(c.Alignment)}",
+            FenceInstruction f => $"fence {Keyword(f.Ordering)}",
             GetElementPtrInstruction g =>
                 $"getelementptr {(g.InBounds ? "inbounds " : "")}{g.SourceElementType}, {Typed(g.Address)}, {string.Join(", ", g.Indices.Select(Typed))}",
             CallInstruction c => $"call {Call(c)}",
@@ -245,6 +249,22 @@ internal sealed class ModuleWriter
         + ((flags & ArithmeticFlags.Exact) != 0 ? " exact" : "");
 
     private static string Keyword<T>(T value) where T : Enum => value.ToString().ToLowerInvariant();
+
+    private static string Keyword(AtomicOrdering ordering) => ordering switch
+    {
+        AtomicOrdering.Monotonic => "monotonic",
+        AtomicOrdering.Acquire => "acquire",
+        AtomicOrdering.Release => "release",
+        AtomicOrdering.AcquireRelease => "acq_rel",
+        AtomicOrdering.SequentiallyConsistent => "seq_cst",
+        _ => throw new ArgumentOutOfRangeException(nameof(ordering)),
+    };
+
+    /// <summary>What an atomic load or store has after load or store.</summary>
+    private static string Atomic(AtomicOrdering? ordering) => ordering != null ? "atomic " : "";
+
+    /// <summary>What an atomic load or store has after its address.</summary>
+    private static string Ordering(AtomicOrdering? ordering) => ordering is { } o ? " " + Keyword(o) : "";
 
     private static string LinkagePrefix(Linkage linkage) => linkage switch
     {
