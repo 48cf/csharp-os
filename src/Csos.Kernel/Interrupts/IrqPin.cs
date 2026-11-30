@@ -57,8 +57,8 @@ internal sealed class IrqSubscription : IDisposable
 }
 
 /// <summary>
-/// An interrupt controller's input line (not necessarily a physical pin): an I/O APIC input, an
-/// 8259 IRQ. The controller's subclass programs, masks and acknowledges it; this class calls the
+/// An interrupt controller's input line (not necessarily a physical pin): an I/O APIC input, a
+/// GIC's interrupt, a PLIC source. The controller's subclass programs, masks and acknowledges it; this class calls the
 /// handlers subscribed to it when its interrupt comes in.
 /// </summary>
 /// <remarks>
@@ -115,14 +115,8 @@ internal abstract class IrqPin(string name)
     protected abstract void Mask();
     protected abstract void Unmask();
 
-    /// <summary>Tells the controller the interrupt has been handled (an APIC's or an 8259's end of interrupt).</summary>
+    /// <summary>Tells the controller the interrupt has been handled (an APIC's end of interrupt, say).</summary>
     protected abstract void EndOfInterrupt();
-
-    /// <summary>
-    /// Whether an interrupt that came in on the pin's vector wasn't really one: the 8259s send
-    /// spurious IRQ 7s and 15s. Then Raise isn't called.
-    /// </summary>
-    public virtual bool IsSpurious() => false;
 
     // ---- Configuring, and subscribing ----
 

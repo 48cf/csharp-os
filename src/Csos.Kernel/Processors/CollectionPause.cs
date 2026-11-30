@@ -57,8 +57,6 @@ internal static unsafe class CollectionPause
 
     private static void StopOthers()
     {
-        if (!InterProcessorInterrupts.Available)
-            return;
         Volatile.Write(ref s_stopping, true);
         var current = Processor.Current;
         // By index: enumerating the list would allocate, which a collection can't.
@@ -77,8 +75,6 @@ internal static unsafe class CollectionPause
 
     private static void ResumeOthers()
     {
-        if (!InterProcessorInterrupts.Available)
-            return;
         Volatile.Write(ref s_stopping, false);
         // Each says it's going on: otherwise the next collection could take it for stopped already.
         var current = Processor.Current;

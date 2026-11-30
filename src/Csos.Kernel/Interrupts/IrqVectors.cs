@@ -2,12 +2,11 @@ namespace Csos.Kernel.Interrupts;
 
 /// <summary>
 /// Which IRQ pin each interrupt vector belongs to: controllers that let vectors be chosen (the
-/// I/O APIC) allocate them here, and the 8259s take their fixed ones. Idt.Dispatch raises the
-/// pin of a vector that has one.
+/// I/O APIC) allocate them here. Idt.Dispatch raises the pin of a vector that has one.
 /// </summary>
 internal static class IrqVectors
 {
-    /// <summary>The 8259s' vectors: IRQ n is vector 32 + n.</summary>
+    /// <summary>Where the 8259s, masked, are remapped to: IRQ n would be vector 32 + n.</summary>
     public const int LegacyBase = 32;
     /// <summary>Where allocated vectors start, past the 8259s' and the kernel's own (the local APIC timer's is 0x30).</summary>
     public const int AllocatedBase = 0x40;

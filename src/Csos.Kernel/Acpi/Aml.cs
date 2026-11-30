@@ -45,7 +45,7 @@ internal static class Aml
         {
             try
             {
-                interpreter.Evaluate(pic, new AmlInteger(GlobalIrqs.UsingApic ? 1UL : 0UL));
+                interpreter.Evaluate(pic, new AmlInteger(1) /* the APICs */);
             }
             catch (AmlException e)
             {

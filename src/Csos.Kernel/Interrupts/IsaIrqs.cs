@@ -4,7 +4,7 @@ namespace Csos.Kernel.Interrupts;
 
 /// <summary>
 /// The PC's ISA IRQs (0 to 15: the PIT's, the keyboard's, ...): the pin each comes in on, and how
-/// it signals, as the firmware says they're wired (the 8259s' inputs, or the I/O APICs').
+/// it signals, as the firmware says they're wired (the I/O APICs' inputs).
 /// </summary>
 internal static class IsaIrqs
 {

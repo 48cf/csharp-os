@@ -29,10 +29,6 @@ internal enum ProcessorRequest
 /// statics (atomically, so they add up), then an interrupt makes it look: a local APIC's IPI on
 /// x86-64, an SGI on AArch64, the SBI's IPI on RISC-V.
 /// </summary>
-/// <remarks>
-/// On x86-64, it's only there with the local APICs: without them (with the 8259s, noapic), one
-/// processor can't interrupt another, so the others stay idle.
-/// </remarks>
 internal static unsafe class InterProcessorInterrupts
 {
     /// <summary>The x86-64 vector, and the AArch64 SGI, it interrupts on.</summary>
@@ -42,19 +38,14 @@ internal static unsafe class InterProcessorInterrupts
     [ProcessorStatic] private static int s_requests;
     [ProcessorStatic] private static int s_pings;
 
-    /// <summary>Whether processors can interrupt each other: Initialize found how.</summary>
-    public static bool Available { get; private set; }
-
     /// <summary>
     /// On the boot processor, once its interrupt controller is up: has its interrupt (and each
-    /// other processor's, enabled as it starts) come here. On x86-64, only with local APICs.
+    /// other processor's, enabled as it starts) come here.
     /// </summary>
     public static void Initialize(GicV3 gic = null)
     {
         if (Arch.IsX86_64)
         {
-            if (!Lapic.Enabled)
-                return;
             Idt.Register(Vector, frame =>
             {
                 Lapic.EndOfInterrupt();
@@ -72,7 +63,6 @@ internal static unsafe class InterProcessorInterrupts
                 return IrqResult.Handled;
             });
         }
-        Available = true;
     }
 
     /// <summary>On another processor, as it starts: lets it be interrupted (the AArch64 GIC's start enables its SGI).</summary>
@@ -85,8 +75,6 @@ internal static unsafe class InterProcessorInterrupts
     /// <summary>Asks the processor for what the request says, interrupting it. Safe anywhere, an interrupt handler too.</summary>
     public static void Send(Processor target, ProcessorRequest request)
     {
-        if (!Available)
-            throw new InvalidOperationException("processors can't interrupt each other here");
         Interlocked.Or(ref ProcessorStatics.On(target.Block, ref s_requests), (int)request);
         if (Arch.IsX86_64)
             Lapic.SendInterrupt((uint)target.HardwareId, Vector);

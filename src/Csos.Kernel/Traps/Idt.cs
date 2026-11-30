@@ -107,8 +107,7 @@ internal static unsafe class Idt
         if (IrqVectors.PinFor(vector) is { } pin)
         {
             // A device's: the pin calls its subscribers, and acknowledges it.
-            if (!pin.IsSpurious())
-                pin.Raise();
+            pin.Raise();
         }
         else if (handler != null)
         {

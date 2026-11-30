@@ -37,7 +37,7 @@ internal static unsafe class Madt
         public uint Flags; // bit 0: there are 8259 PICs too
     }
 
-    /// <summary>Whether the machine has a MADT (otherwise there's just the 8259 PICs).</summary>
+    /// <summary>Whether the machine has a MADT (otherwise it has no APICs).</summary>
     public static bool Available { get; private set; }
     /// <summary>The local APICs' registers' physical address (the same for every processor).</summary>
     public static ulong LocalApicAddress { get; private set; }

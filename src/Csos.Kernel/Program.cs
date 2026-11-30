@@ -85,8 +85,7 @@ internal static unsafe partial class Program
 
     /// <summary>
     /// Starts the interrupt controllers, then the clock, and enables interrupts. On x86-64, the
-    /// local and I/O APICs the MADT describes, or else (or with noapic on the command line) the
-    /// 8259s, and the PC's clock; on AArch64, the GICv3 the device tree describes and the generic
+    /// local and I/O APICs the MADT describes, and the PC's clock; on AArch64, the GICv3 the device tree describes and the generic
     /// timer; on RISC-V, the boot hart's local interrupts and the PLIC behind them, and the SBI's
     /// timer.
     /// </summary>
@@ -97,7 +96,7 @@ internal static unsafe partial class Program
             Acpi.Acpi.Initialize();
             Madt.Initialize();
             Idt.Initialize();
-            GlobalIrqs.Start(allowApic: !(Limine.CommandLine ?? "").Contains("noapic"));
+            GlobalIrqs.Start();
         }
         else if (FdtDevices.Tree == null)
         {

@@ -196,14 +196,11 @@ MICROVMFLAGS := -M microvm,acpi=on,pit=on,pic=on,rtc=on -m 256M -bios $(MICROVM_
 	-drive file=build/disk.img,if=none,id=disk0,format=raw,snapshot=on -device virtio-blk-device,drive=disk0 \
 	-device virtio-rng-device -netdev user,id=net0 -device virtio-net-device,netdev=net0
 
-# On x86-64, boots it three times: as it is; with noapic on the command line (the 8259 PICs,
-# the PIT as the clock, and virtio polled); and on microvm (virtio over MMIO). On arm and RISC-V,
+# On x86-64, boots it twice: as it is, and on microvm (virtio over MMIO). On arm and RISC-V,
 # once, on virt (with TCG, so it's given longer).
 ifeq ($(ARCH),x86_64)
 boot-test: iso $(FIRMWARE)
 	tools/boot-test.sh $(ISO) "csos: boot ok"
-	$(call make-iso,$(OUT)/csos-noapic.iso,noapic)
-	tools/boot-test.sh $(OUT)/csos-noapic.iso "csos: boot ok"
 	QEMUFLAGS="$(MICROVMFLAGS)" tools/boot-test.sh $(ISO) "csos: boot ok"
 else
 boot-test: iso $(FIRMWARE)

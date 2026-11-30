@@ -25,7 +25,7 @@ internal static unsafe class MessageSignaledInterrupts
     /// Enables up to count message-signaled interrupts: MSI-X if the function has it (as many as
     /// its table has, at most), otherwise one MSI. Turns the function's legacy interrupt off, and
     /// bus mastering on (a message is a memory write). Empty if it has neither, or no interrupt
-    /// controller takes messages (x86's 8259s don't).
+    /// controller takes messages.
     /// </summary>
     public static IrqPin[] Enable(PciFunction function, int count, out MessageSignaledKind kind)
     {

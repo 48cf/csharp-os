@@ -17,6 +17,6 @@ internal interface IMessageInterruptController
 /// <summary>Where devices' messages go: the controller that takes them, if there's one.</summary>
 internal static class MessageInterrupts
 {
-    /// <summary>The controller that takes messages; null if none does (x86's 8259s don't).</summary>
+    /// <summary>The controller that takes messages; null if none does.</summary>
     public static IMessageInterruptController Controller { get; set; }
 }

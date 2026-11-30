@@ -33,9 +33,6 @@ internal static unsafe class Lapic
     /// <summary>This processor's APIC ID.</summary>
     public static byte ApicId => (byte)(Read(Id) >> 24);
 
-    /// <summary>Whether it's enabled: interrupts come through it (rather than the 8259s).</summary>
-    public static bool Enabled { get; private set; }
-
     /// <summary>
     /// Enables the local APIC whose registers are at the address, with LINT0 masked (the 8259s
     /// are, too) and NMIs on the LINT pin given (LINT1 if it's negative: none was said). Its
@@ -45,7 +42,6 @@ internal static unsafe class Lapic
     {
         SystemRegisters.WriteMsr(ApicBaseMsr, SystemRegisters.ReadMsr(ApicBaseMsr) | ApicGlobalEnable);
         s_registers = (byte*)KernelAddressSpace.MapPhysical(address, 4096, CacheMode.Uncached);
-        Enabled = true;
         MessageInterrupts.Controller = new Messages();
 
         Write(TaskPriority, 0); // accept every interrupt
@@ -68,14 +64,6 @@ internal static unsafe class Lapic
         Idt.Register(SpuriousVector, frame => { });
         EndOfInterrupt();
     }
-
-    /// <summary>
-    /// Turns the local APIC off (IA32_APIC_BASE's global enable), for when interrupts come from
-    /// the 8259s: then their INTR goes straight to the CPU. Enabled, the APIC would take it on
-    /// LINT0, which the bootloader leaves masked.
-    /// </summary>
-    public static void Disable() =>
-        SystemRegisters.WriteMsr(ApicBaseMsr, SystemRegisters.ReadMsr(ApicBaseMsr) & ~ApicGlobalEnable);
 
     /// <summary>
     /// Enables another processor's local APIC (each has its own, at the same address), as

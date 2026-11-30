@@ -6,8 +6,8 @@ namespace Csos.Kernel.Acpi;
 /// <summary>
 /// The machine's interrupt lines by global system interrupt (GSI) number, as ACPI numbers them,
 /// and the controllers the MADT describes that they're the pins of: the I/O APICs, each taking
-/// the GSIs from its base on, or else the 8259s, whose inputs are GSIs 0 to 15. The ISA IRQs are
-/// GSIs too, maybe not the ones with their numbers.
+/// the GSIs from its base on. The ISA IRQs are GSIs too, maybe not the ones with their numbers.
+/// The 8259s are only ever masked: csos needs the APICs.
 /// </summary>
 internal static class GlobalIrqs
 {
@@ -15,30 +15,17 @@ internal static class GlobalIrqs
 
     private static readonly Dictionary<uint, IrqPin> s_pins = new();
 
-    /// <summary>Whether interrupts come through the APICs (rather than the 8259s).</summary>
-    public static bool UsingApic { get; private set; }
-
     /// <summary>
     /// Starts the interrupt controllers, every line masked until a driver configures and
-    /// subscribes to its pin, and says where the ISA IRQs come in. Without allowApic, the 8259s
-    /// even if there are APICs (the noapic command line option).
+    /// subscribes to its pin, and says where the ISA IRQs come in. Stops the kernel if the MADT
+    /// describes no I/O APIC.
     /// </summary>
-    public static void Start(bool allowApic)
+    public static void Start()
     {
-        // The 8259s are remapped either way, so anything they might still send lands clear of the CPU's exceptions.
+        // Remapped, so anything they might still send lands clear of the CPU's exceptions.
         Pic.RemapAndMask();
-        if (!allowApic || !Madt.Available || Madt.IoApics.Count == 0)
-        {
-            Lapic.Disable();
-            var pins = Pic.Start();
-            for (int irq = 0; irq < pins.Length; irq++)
-            {
-                s_pins[(uint)irq] = pins[irq];
-                IsaIrqs.Register(irq, pins[irq], new IrqConfiguration(TriggerMode.Edge, Polarity.High));
-            }
-            Log.WriteLine("csos: interrupts: no APICs, using the 8259 PICs");
-            return;
-        }
+        if (!Madt.Available || Madt.IoApics.Count == 0)
+            Panic.Halt("interrupts: no local and I/O APICs (in the MADT), which csos needs");
 
         Lapic.Initialize(Madt.LocalApicAddress, Madt.NmiPin);
         int inputs = 0;
@@ -49,7 +36,6 @@ internal static class GlobalIrqs
                 s_pins[info.GsiBase + (uint)i] = chip.Pins[i];
             inputs += chip.Pins.Length;
         }
-        UsingApic = true;
         RegisterIsaIrqs();
         Log.WriteLine($"csos: interrupts: local APIC {Lapic.ApicId}, {Madt.IoApics.Count} I/O APIC with {inputs} inputs");
     }
