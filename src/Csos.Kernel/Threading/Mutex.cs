@@ -1,5 +1,4 @@
 using System;
-using Csos.Kernel.Interrupts;
 
 namespace Csos.Kernel.Threading;
 
@@ -42,7 +41,7 @@ internal sealed class Mutex
     /// <summary>Takes the lock if it's free; returns whether the running thread holds it now.</summary>
     public bool TryEnter()
     {
-        using var _ = InterruptState.Disable();
+        using var _ = Scheduler.Lock();
         if (_owner != null)
             return false;
         _owner = KernelThread.Current;
@@ -52,7 +51,7 @@ internal sealed class Mutex
     /// <summary>Releases the lock, which the running thread holds: hands it to the first thread waiting.</summary>
     public void Exit()
     {
-        using (InterruptState.Disable())
+        using (Scheduler.Lock())
         {
             if (_owner != KernelThread.Current)
                 throw new InvalidOperationException("the thread doesn't hold the mutex");

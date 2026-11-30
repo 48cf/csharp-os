@@ -25,10 +25,10 @@ namespace Csos.Kernel.Threading;
 /// switches to it at once, if it's more urgent.
 /// </para>
 /// <para>
-/// There's one processor, so disabling interrupts is all the locking there is: what the scheduler
-/// keeps is only touched with them disabled (and so is the heap), threads are switched with them
-/// disabled, and each thread enables them again as it was before. Code that disables them is
-/// never preempted meanwhile, and mustn't block.
+/// What the scheduler keeps, and the threads' states and queues, are guarded by its spin lock,
+/// taken with interrupts disabled (handlers wake threads). Threads are switched with it held:
+/// the thread switched to releases it, and enables interrupts again as they were for it. Code
+/// that disables interrupts or preemption is never preempted meanwhile, and mustn't block.
 /// </para>
 /// </remarks>
 internal static unsafe class Scheduler
@@ -46,6 +46,11 @@ internal static unsafe class Scheduler
     [ProcessorStatic] private static KernelThread s_finished;
     [ProcessorStatic] private static bool s_rescheduleRequested;
     [ProcessorStatic] private static int s_sliceLeft;
+
+    // What guards the scheduler's state, and the threads' (their states and queues): taken with
+    // interrupts disabled, since handlers wake threads. A thread switching away holds it, and
+    // the thread switched to releases it (from its own guard, or ThreadStart, if it's new).
+    private static readonly SpinLock s_lock = new("scheduler");
 
     // The ready threads, by priority.
     private static ThreadQueue[] s_ready;
@@ -108,7 +113,7 @@ internal static unsafe class Scheduler
     internal static void Start(KernelThread thread)
     {
         thread.SavedStackPointer = NewStack(thread.StackTop);
-        using (InterruptState.Disable())
+        using (Lock())
         {
             s_threads.Add(thread);
             MakeReady(thread);
@@ -134,12 +139,16 @@ internal static unsafe class Scheduler
         return stack;
     }
 
-    /// <summary>Where a new thread starts, on its own stack, with interrupts disabled: runs its method, then finishes it.</summary>
+    /// <summary>
+    /// Where a new thread starts, on its own stack, holding the scheduler's lock (with interrupts
+    /// disabled) that the thread switching to it took: releases it, runs its method, then finishes it.
+    /// </summary>
     [UnmanagedCallersOnly(EntryPoint = "csos_thread_entry")]
     private static void ThreadStart()
     {
         FreeFinished();
         var thread = s_current;
+        s_lock.Release();
         Cpu.EnableInterrupts();
         try
         {
@@ -160,10 +169,10 @@ internal static unsafe class Scheduler
             Cpu.Halt();
     }
 
-    /// <summary>The running thread is done: wakes what's joining it, and switches away for good.</summary>
+    /// <summary>The running thread is done: wakes what's joining it, and switches away for good (the thread switched to releases the lock).</summary>
     private static void Finish()
     {
-        Cpu.DisableInterrupts();
+        s_lock.EnterDisablingInterrupts();
         var thread = s_current;
         thread.State = ThreadState.Finished;
         while (thread.Joiners.Dequeue() is { } joiner)
@@ -176,11 +185,17 @@ internal static unsafe class Scheduler
     // ---- Blocking and waking ----
 
     /// <summary>
-    /// Disables interrupts for a thread about to block (until disposed, once it's woken), after
-    /// checking it may: not in an interrupt handler, nor anywhere else interrupts were disabled
-    /// (whatever disabled them counts on not being preempted).
+    /// Takes the scheduler's lock, with interrupts disabled, until the guard is disposed: for
+    /// what changes threads' states and queues (waking one, a wait object's state).
     /// </summary>
-    public static InterruptsDisabled EnterWait()
+    public static SpinLock.Scope Lock() => s_lock.LockDisablingInterrupts();
+
+    /// <summary>
+    /// Takes the scheduler's lock for a thread about to block (until disposed, once it's woken),
+    /// after checking it may: not in an interrupt handler, nor anywhere else interrupts or
+    /// preemption were disabled (whatever disabled them counts on not being preempted).
+    /// </summary>
+    public static SpinLock.Scope EnterWait()
     {
         if (s_current == null)
             throw new InvalidOperationException("there are no threads to block yet");
@@ -188,13 +203,13 @@ internal static unsafe class Scheduler
             Panic.Halt($"{s_current} blocked with interrupts disabled (in an interrupt handler?)");
         if (s_current.PreemptionDisabled > 0)
             Panic.Halt($"{s_current} blocked with preemption disabled (holding a spin lock?)");
-        return InterruptState.Disable();
+        return Lock();
     }
 
     /// <summary>
     /// Blocks the running thread, in the queue (if any), until it's woken, or the milliseconds
-    /// have passed (-1: forever): returns whether it was woken. Interrupts must be disabled, by
-    /// <see cref="EnterWait"/>.
+    /// have passed (-1: forever): returns whether it was woken. The scheduler's lock must be held,
+    /// from <see cref="EnterWait"/>.
     /// </summary>
     public static bool Block(ThreadQueue queue, int millisecondsTimeout)
     {
@@ -212,8 +227,9 @@ internal static unsafe class Scheduler
 
     /// <summary>
     /// Makes a blocked thread ready again (taking it out of whatever queue it's waiting in). With
-    /// interrupts disabled; it allocates nothing, so an interrupt handler may call it. A thread
-    /// calling it should call <see cref="PreemptIfRequested"/> once it enables interrupts again.
+    /// the scheduler's lock held (<see cref="Lock"/>); it allocates nothing, so an interrupt
+    /// handler may call it. A thread calling it should call <see cref="PreemptIfRequested"/> once
+    /// it's released the lock.
     /// </summary>
     public static void Wake(KernelThread thread)
     {
@@ -231,7 +247,7 @@ internal static unsafe class Scheduler
             return;
         if (s_current.PreemptionDisabled > 0)
             Panic.Halt($"{s_current} yielded with preemption disabled (holding a spin lock?)");
-        using var _ = InterruptState.Disable();
+        using var _ = Lock();
         Requeue();
         SwitchAway();
     }
@@ -246,7 +262,7 @@ internal static unsafe class Scheduler
     {
         if (!s_rescheduleRequested || !Cpu.InterruptsEnabled || !Preemption.IsEnabled)
             return;
-        using var _ = InterruptState.Disable();
+        using var _ = Lock();
         Preempt();
     }
 
@@ -260,9 +276,13 @@ internal static unsafe class Scheduler
     {
         // With preemption disabled, the request stands: Preemption's guard ending switches then.
         if (s_rescheduleRequested && s_current != null && s_current.PreemptionDisabled == 0)
+        {
+            using var _ = Lock();
             Preempt();
+        }
     }
 
+    /// <summary>Switches threads, if that's still wanted, with the lock held.</summary>
     private static void Preempt()
     {
         if (!s_rescheduleRequested)
@@ -278,6 +298,7 @@ internal static unsafe class Scheduler
     {
         if (s_current == null)
             return;
+        using var _ = Lock();
         ulong now = Clock.Ticks;
         while (s_sleepers != null && s_sleepers.WakeTick <= now)
         {
@@ -350,8 +371,9 @@ internal static unsafe class Scheduler
 
     /// <summary>
     /// Switches to the most urgent ready thread, or the idle thread if none is: the running one has
-    /// blocked, finished, or been put back in line. Returns once it's switched back to. With
-    /// interrupts disabled.
+    /// blocked, finished, or been put back in line. Returns once it's switched back to. With the
+    /// scheduler's lock held, which the thread switched to releases (and this one, when it's
+    /// switched back to, holds again: the thread switching to it took it).
     /// </summary>
     private static void SwitchAway()
     {

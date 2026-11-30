@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
-using Csos.Kernel.Interrupts;
 using Csos.Kernel.Threading;
 
 namespace Csos.Kernel.Tasks;
@@ -31,10 +30,12 @@ internal static class EventLoop
     private static Context s_context;
     private static KernelThread s_thread;
     private static List<InterruptSignal> s_signals;
-    // What's been posted, from any thread (with interrupts disabled), but never an interrupt handler.
+    // What's been posted, from any thread, but never an interrupt handler.
     private static List<(SendOrPostCallback Callback, object State)> s_posted;
     // Set when there's something to do: a signal raised, or something posted.
     private static ManualResetEvent s_work;
+    // What guards the lists of signals and of what's been posted (never taken in an interrupt handler).
+    private static SpinLock s_lock;
 
     /// <summary>Times the loop found nothing to do, and blocked.</summary>
     public static ulong Waits { get; private set; }
@@ -47,6 +48,7 @@ internal static class EventLoop
     {
         s_thread = KernelThread.Current;
         s_thread.Priority = ThreadPriority.High;
+        s_lock = new SpinLock("event loop");
         s_signals = new List<InterruptSignal>();
         s_posted = new List<(SendOrPostCallback, object)>();
         s_work = new ManualResetEvent(false);
@@ -73,7 +75,7 @@ internal static class EventLoop
 
     internal static void Add(InterruptSignal signal)
     {
-        using (InterruptState.Disable())
+        using (s_lock.Lock())
             s_signals.Add(signal);
     }
 
@@ -100,17 +102,25 @@ internal static class EventLoop
     private static bool RunSignals()
     {
         bool ran = false;
-        // By index: a callback may add signals.
-        for (int i = 0; i < s_signals.Count; i++)
-            ran |= s_signals[i].RunIfRaised();
-        return ran;
+        // By index, and without the lock while a callback runs: a callback may add signals.
+        for (int i = 0; ; i++)
+        {
+            InterruptSignal signal;
+            using (s_lock.Lock())
+            {
+                if (i >= s_signals.Count)
+                    return ran;
+                signal = s_signals[i];
+            }
+            ran |= signal.RunIfRaised();
+        }
     }
 
     /// <summary>Runs what had been posted when it started; what that posts waits for the next turn, after the signals.</summary>
     private static bool RunPosted()
     {
         List<(SendOrPostCallback, object)> batch;
-        using (InterruptState.Disable())
+        using (s_lock.Lock())
         {
             if (s_posted.Count == 0)
                 return false;
@@ -128,7 +138,7 @@ internal static class EventLoop
         {
             if (d == null)
                 throw new ArgumentNullException(nameof(d));
-            using (InterruptState.Disable())
+            using (s_lock.Lock())
                 s_posted.Add((d, state));
             Wake();
         }

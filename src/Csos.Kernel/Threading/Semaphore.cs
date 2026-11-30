@@ -1,5 +1,4 @@
 using System;
-using Csos.Kernel.Interrupts;
 
 namespace Csos.Kernel.Threading;
 
@@ -43,7 +42,7 @@ internal sealed class Semaphore
     {
         if (count < 1)
             throw new ArgumentOutOfRangeException(nameof(count));
-        using (InterruptState.Disable())
+        using (Scheduler.Lock())
         {
             for (; count > 0 && _waiters.Dequeue() is { } waiter; count--)
                 Scheduler.Wake(waiter);

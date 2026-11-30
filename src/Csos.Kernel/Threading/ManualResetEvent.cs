@@ -1,5 +1,3 @@
-using Csos.Kernel.Interrupts;
-
 namespace Csos.Kernel.Threading;
 
 /// <summary>
@@ -17,7 +15,7 @@ internal sealed class ManualResetEvent(bool initialState)
     /// <summary>Sets the flag, waking the threads waiting for it.</summary>
     public void Set()
     {
-        using (InterruptState.Disable())
+        using (Scheduler.Lock())
         {
             _set = true;
             while (_waiters.Dequeue() is { } waiter)
@@ -28,7 +26,7 @@ internal sealed class ManualResetEvent(bool initialState)
 
     public void Reset()
     {
-        using var _ = InterruptState.Disable();
+        using var _ = Scheduler.Lock();
         _set = false;
     }
 
