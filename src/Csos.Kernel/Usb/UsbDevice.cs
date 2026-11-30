@@ -190,5 +190,18 @@ internal sealed class UsbEndpoint : DeviceResource
     /// </summary>
     public Task<int> TransferAsync(DmaBuffer buffer, int length) => Device.Controller.TransferAsync(this, buffer, length);
 
+    /// <summary>
+    /// Clears the endpoint's halt (a stall), on the device (CLEAR_FEATURE ENDPOINT_HALT) and on
+    /// the host controller, whose state of it (the data toggle) starts over as the device's does.
+    /// Transfers on it fail meanwhile.
+    /// </summary>
+    public async Task ClearHaltAsync()
+    {
+        const ushort EndpointHalt = 0;
+        await Device.ControlOutAsync(new UsbSetupPacket(UsbSetupPacket.HostToDevice | UsbSetupPacket.Standard | UsbSetupPacket.ToEndpoint,
+            UsbSetupPacket.ClearFeature, EndpointHalt, Descriptor.Address, 0));
+        await Device.Controller.ResetEndpointAsync(this);
+    }
+
     public override string ToString() => Descriptor.ToString();
 }

@@ -39,6 +39,12 @@ internal abstract class UsbHostController
     /// <summary>Sets up the endpoints of the configuration's interfaces (their first alternate settings), before it's chosen with SET_CONFIGURATION.</summary>
     protected internal abstract Task ConfigureEndpointsAsync(UsbDevice device, UsbConfigurationDescriptor configuration);
 
+    /// <summary>
+    /// Starts the endpoint over on the controller's side, as the device's was by clearing its
+    /// halt: not halted, its data toggle at DATA0, nothing on it (what was fails).
+    /// </summary>
+    protected internal abstract Task ResetEndpointAsync(UsbEndpoint endpoint);
+
     /// <summary>A transfer on one of a configured device's endpoints: see <see cref="UsbEndpoint.TransferAsync"/>.</summary>
     protected internal abstract Task<int> TransferAsync(UsbEndpoint endpoint, DmaBuffer buffer, int length);
 }

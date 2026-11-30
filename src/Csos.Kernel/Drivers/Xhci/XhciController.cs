@@ -431,8 +431,8 @@ internal sealed unsafe partial class XhciController : UsbHostController, IDispos
         WriteEndpoint(slot, 1, 4, maxPacketSize0, 0, 0, 0, 8, keepDequeue: true);
     }
 
-    /// <summary>Prepares the input context to add the endpoints (each with a new transfer ring) to the slot.</summary>
-    private void PrepareConfigureEndpoints(XhciSlot slot, List<UsbEndpointDescriptor> endpoints, UsbSpeed speed)
+    /// <summary>Prepares the input context to add the endpoints (each with a new transfer ring) to the slot; dropping them first, if they're there already, which starts them over.</summary>
+    private void PrepareConfigureEndpoints(XhciSlot slot, List<UsbEndpointDescriptor> endpoints, UsbSpeed speed, bool drop = false)
     {
         ClearInputContext(slot);
         uint add = 1 << 0;
@@ -454,11 +454,14 @@ internal sealed unsafe partial class XhciController : UsbHostController, IDispos
                 periodic ? endpoint.MaxPacketSize : 1024);
         }
         InputControl(slot)[1] = add;
+        if (drop)
+            InputControl(slot)[0] = add & ~1u;
         // The slot as it is, but with as many context entries as the last endpoint's index.
         uint* input = InputSlot(slot), output = OutputSlot(slot);
         for (int i = 0; i < 4; i++)
             input[i] = output[i];
-        input[0] = (input[0] & ~(0x1Fu << 27)) | (uint)last << 27;
+        int entries = (int)((input[0] >> 27) & 0x1F);
+        input[0] = (input[0] & ~(0x1Fu << 27)) | (uint)(last > entries ? last : entries) << 27;
         input[3] = 0;
     }
 

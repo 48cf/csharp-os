@@ -277,6 +277,39 @@ internal sealed partial class XhciController
         return CommandAsync(XhciTrb.Of(XhciTrbType.ConfigureEndpoint, slot.InputContext.Physical, 0, (uint)slot.Id << 24), "configuring endpoints");
     }
 
+    /// <summary>
+    /// A halted endpoint is reset (which clears its toggle) and moved past what's on its ring;
+    /// one that isn't is stopped, then dropped and added again, with a new ring.
+    /// </summary>
+    protected internal override async Task ResetEndpointAsync(UsbEndpoint endpoint)
+    {
+        var slot = SlotOf(endpoint.Device);
+        int index = EndpointIndex(endpoint.Descriptor.Number, endpoint.Descriptor.IsIn);
+        var ring = slot.Rings[index] ?? throw new InvalidOperationException($"{endpoint} isn't configured");
+        uint target = (uint)slot.Id << 24 | (uint)index << 16;
+        var skipped = TakeTransfers(slot, ring);
+        try
+        {
+            uint state = EndpointState(slot, index);
+            if (state == EndpointHalted)
+            {
+                await CommandAsync(XhciTrb.Of(XhciTrbType.ResetEndpoint, 0, 0, target), "resetting an endpoint");
+                await CommandAsync(XhciTrb.Of(XhciTrbType.SetTrDequeuePointer, ring.EnqueuePhysical | (ring.CycleState ? 1UL : 0), 0, target), "moving an endpoint's dequeue pointer");
+                ring.Skipped();
+                return;
+            }
+            if (state == EndpointRunning)
+                await CommandAsync(XhciTrb.Of(XhciTrbType.StopEndpoint, 0, 0, target), "stopping an endpoint");
+            PrepareConfigureEndpoints(slot, [endpoint.Descriptor], endpoint.Device.Speed, drop: true);
+            await CommandAsync(XhciTrb.Of(XhciTrbType.ConfigureEndpoint, slot.InputContext.Physical, 0, (uint)slot.Id << 24), "reconfiguring an endpoint");
+        }
+        finally
+        {
+            foreach (var transfer in skipped)
+                transfer.Completion.TrySetException(new UsbException($"{endpoint} was reset"));
+        }
+    }
+
     private static XhciSlot SlotOf(UsbDevice device)
     {
         if (device.Disconnected)
