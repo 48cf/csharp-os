@@ -35,3 +35,23 @@ public static class Cpu
     [Intrinsic] public static extern void WriteCr3(ulong value);
     [Intrinsic] public static extern void WriteCr4(ulong value);
 }
+
+/// <summary>
+/// Saving and restoring a function's registers, for the unwinder. The registers are an array
+/// indexed by DWARF register number: rax 0, rdx 1, rcx 2, rbx 3, rsi 4, rdi 5, rbp 6, rsp 7, r8
+/// to r15 8 to 15, and 16 for the return address (where the code is).
+/// </summary>
+public static unsafe class Context
+{
+    /// <summary>
+    /// Saves the registers calls preserve (rbx, rbp, rsp, r12 to r15) and the address just after
+    /// this instruction, as 16: the calling function's state at this point.
+    /// </summary>
+    [Intrinsic] public static extern void Save(ulong* registers);
+
+    /// <summary>
+    /// Loads rax, rdx, the registers calls preserve and rsp from the array, then jumps to the
+    /// address at 16. Doesn't return.
+    /// </summary>
+    [Intrinsic] public static extern void Resume(ulong* registers);
+}

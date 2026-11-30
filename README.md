@@ -25,14 +25,16 @@ An operating system written in C#, compiled ahead of time to native code through
   - `Csos.Runtime`: what compiled code calls into: allocation, type checks, throwing exceptions
     and the personality routine that dispatches them, `memcpy` and friends; and `Csos.Hardware`,
     the CPU's instructions as intrinsics (port I/O, `hlt`, control registers)
-  - `Csos.Unwinder`: the `_Unwind_*` functions exceptions are thrown with, for the kernel (a stub
-    so far: it can't walk the stack yet)
+  - `Csos.Unwinder`: the `_Unwind_*` functions exceptions are thrown with, for the kernel: it walks
+    the stack with the unwind tables (`.eh_frame`) LLVM writes for every function
   - `Csos.Kernel`: the kernel: the Limine boot protocol (`Boot/`), drivers (`Drivers/`), memory (`Memory/`: the heap `new` allocates from)
 - `platform/x86_64/`: what isn't C#: the entry stub that turns on SSE (`entry.S`), the linker
   script and Limine's configuration
 - `tools/boot-test.sh`: boots an image in QEMU without a display and waits for a line on the serial port
 - `csosc.Tests/`: csosc's tests. Test programs are C# compiled in memory against Csos.CoreLib's
-  sources; the LLVM tests check csosc's output with LLVM's `opt` and run it with `lli`
+  sources; the LLVM tests check csosc's output with LLVM's `opt` and run it with `lli`. Exception
+  tests also build it into a static Linux executable with Csos.Unwinder, the way the kernel is
+  built, and run that
 
 ## Pipeline
 
@@ -50,8 +52,9 @@ frame that does. Calls inside a `try` block are invokes, whose landing pad does 
 catch clauses by type, filters, `finally` and fault blocks. Where .NET's instructions throw
 (using null, dividing by zero, indexing out of range, a failed cast, ...), compiled code checks
 and calls a throw helper. Under lli, the host's libgcc does the unwinding; in the kernel,
-`Csos.Unwinder` will, but it can't walk the stack yet, so every exception there is unhandled: the
-kernel prints its message and halts. Unlike .NET, a filter runs in the second phase, after the
+`Csos.Unwinder` does, with the unwind tables the linker script keeps (x86-64 only, so far). An
+exception nothing catches goes to `Exceptions.UnhandledExceptionHandler`: the kernel prints its
+message and halts. Unlike .NET, a filter runs in the second phase, after the
 `finally` blocks inside its `try` block (so those have run even if nothing catches the
 exception), and a static constructor that throws isn't remembered as failed (no
 `TypeInitializationException`).

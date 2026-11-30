@@ -115,22 +115,6 @@ public static unsafe class Exceptions
 /// </summary>
 internal unsafe struct Lsda
 {
-    // DW_EH_PE_*: how a value is encoded. The low four bits are its format...
-    private const byte AbsolutePointer = 0x00;
-    private const byte ULeb128 = 0x01;
-    private const byte UData2 = 0x02;
-    private const byte UData4 = 0x03;
-    private const byte UData8 = 0x04;
-    private const byte SLeb128 = 0x09;
-    private const byte SData2 = 0x0A;
-    private const byte SData4 = 0x0B;
-    private const byte SData8 = 0x0C;
-    // ... the next three what it's relative to ...
-    private const byte PCRelative = 0x10;
-    // ... and the top one whether it's the address of the value rather than the value.
-    private const byte Indirect = 0x80;
-    private const byte Omit = 0xFF;
-
     private readonly nuint _functionStart;
     private readonly nuint _landingPadBase;
     private readonly byte _typeEncoding;
@@ -144,16 +128,16 @@ internal unsafe struct Lsda
         _functionStart = functionStart;
         byte* p = lsda;
         byte landingPadBaseEncoding = *p++;
-        _landingPadBase = landingPadBaseEncoding == Omit ? functionStart : ReadEncoded(&p, landingPadBaseEncoding);
+        _landingPadBase = landingPadBaseEncoding == Dwarf.Omit ? functionStart : Dwarf.ReadEncoded(&p, landingPadBaseEncoding, 0);
         _typeEncoding = *p++;
         _typeTableEnd = null;
-        if (_typeEncoding != Omit)
+        if (_typeEncoding != Dwarf.Omit)
         {
-            nuint offset = ReadULeb128(&p);
+            nuint offset = Dwarf.ReadULeb128(&p);
             _typeTableEnd = p + offset;
         }
         _callSiteEncoding = *p++;
-        nuint length = ReadULeb128(&p);
+        nuint length = Dwarf.ReadULeb128(&p);
         _callSites = p;
         _actions = p + length;
     }
@@ -168,10 +152,10 @@ internal unsafe struct Lsda
         byte* p = _callSites;
         while (p < _actions)
         {
-            nuint start = _functionStart + ReadValue(&p, _callSiteEncoding);
-            nuint length = ReadValue(&p, _callSiteEncoding);
-            nuint pad = ReadValue(&p, _callSiteEncoding);
-            nuint first = ReadULeb128(&p);
+            nuint start = _functionStart + Dwarf.ReadValue(&p, _callSiteEncoding);
+            nuint length = Dwarf.ReadValue(&p, _callSiteEncoding);
+            nuint pad = Dwarf.ReadValue(&p, _callSiteEncoding);
+            nuint first = Dwarf.ReadULeb128(&p);
             // The entries are in order.
             if (ip < start)
                 break;
@@ -198,12 +182,14 @@ internal unsafe struct Lsda
         cleanup = action == null;
         while (action != null)
         {
-            nint filter = ReadSLeb128(&action);
+            nint filter = Dwarf.ReadSLeb128(&action);
             byte* nextField = action;
-            nint next = ReadSLeb128(&action);
+            nint next = Dwarf.ReadSLeb128(&action);
             if (filter > 0)
             {
-                TypeInfo* caught = CatchType(filter);
+                // The type table's (1-based) entry, counting back from its end.
+                byte* entry = _typeTableEnd - filter * Dwarf.Size(_typeEncoding);
+                TypeInfo* caught = (TypeInfo*)Dwarf.ReadEncoded(&entry, _typeEncoding, 0);
                 if (caught == null || Objects.IsAssignable(type, caught))
                 {
                     catches = true;
@@ -217,97 +203,5 @@ internal unsafe struct Lsda
             // A negative filter is a C++ exception specification, which csosc doesn't emit.
             action = next == 0 ? null : nextField + next;
         }
-    }
-
-    /// <summary>The type-table entry for a (positive, 1-based) type filter.</summary>
-    private TypeInfo* CatchType(nint filter)
-    {
-        byte* entry = _typeTableEnd - filter * Size(_typeEncoding);
-        return (TypeInfo*)ReadEncoded(&entry, _typeEncoding);
-    }
-
-    private static nint Size(byte encoding)
-    {
-        switch (encoding & 0x0F)
-        {
-            case UData2: case SData2: return 2;
-            case UData4: case SData4: return 4;
-            default: return 8; // AbsolutePointer, UData8, SData8
-        }
-    }
-
-    /// <summary>A pointer: zero stays zero (no pointer); otherwise relative to where it's stored, if so encoded, and loaded through, if indirect.</summary>
-    private static nuint ReadEncoded(byte** p, byte encoding)
-    {
-        byte* at = *p;
-        nuint value = ReadValue(p, encoding);
-        if (value == 0)
-            return 0;
-        if ((encoding & 0x70) == PCRelative)
-            value += (nuint)at;
-        else if ((encoding & 0x70) != 0)
-            Environment.FailFast("an LSDA pointer encoding csos doesn't know");
-        if ((encoding & Indirect) != 0)
-            value = *(nuint*)value;
-        return value;
-    }
-
-    /// <summary>A value in the encoding's format (its low four bits). Read a byte at a time: the table's values aren't aligned.</summary>
-    private static nuint ReadValue(byte** p, byte encoding)
-    {
-        switch (encoding & 0x0F)
-        {
-            case AbsolutePointer: return (nuint)ReadBytes(p, sizeof(nuint));
-            case ULeb128: return ReadULeb128(p);
-            case UData2: return (nuint)ReadBytes(p, 2);
-            case UData4: return (nuint)ReadBytes(p, 4);
-            case UData8: return (nuint)ReadBytes(p, 8);
-            case SLeb128: return (nuint)ReadSLeb128(p);
-            case SData2: return (nuint)(nint)(short)ReadBytes(p, 2);
-            case SData4: return (nuint)(nint)(int)ReadBytes(p, 4);
-            case SData8: return (nuint)ReadBytes(p, 8);
-            default:
-                Environment.FailFast("an LSDA value format csos doesn't know");
-                return 0;
-        }
-    }
-
-    private static ulong ReadBytes(byte** p, int count)
-    {
-        ulong value = 0;
-        for (int i = 0; i < count; i++)
-            value |= (ulong)(*p)[i] << (8 * i);
-        *p += count;
-        return value;
-    }
-
-    private static nuint ReadULeb128(byte** p)
-    {
-        nuint value = 0;
-        int shift = 0;
-        byte b;
-        do
-        {
-            b = *(*p)++;
-            value |= (nuint)(b & 0x7F) << shift;
-            shift += 7;
-        } while ((b & 0x80) != 0);
-        return value;
-    }
-
-    private static nint ReadSLeb128(byte** p)
-    {
-        nint value = 0;
-        int shift = 0;
-        byte b;
-        do
-        {
-            b = *(*p)++;
-            value |= (nint)(b & 0x7F) << shift;
-            shift += 7;
-        } while ((b & 0x80) != 0);
-        if (shift < 8 * sizeof(nint) && (b & 0x40) != 0)
-            value |= -((nint)1 << shift);
-        return value;
     }
 }

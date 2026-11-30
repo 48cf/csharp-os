@@ -42,3 +42,9 @@ public sealed class AttributeUsageAttribute : Attribute
 public sealed class ParamArrayAttribute : Attribute
 {
 }
+
+/// <summary>Marks an enum whose values are bit flags, combined with |.</summary>
+[AttributeUsage(AttributeTargets.Enum, Inherited = false)]
+public sealed class FlagsAttribute : Attribute
+{
+}

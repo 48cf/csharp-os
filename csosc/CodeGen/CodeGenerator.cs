@@ -401,6 +401,10 @@ internal sealed class CodeGenerator
         // Everything is in this one module, so only the exports need to be visible outside it.
         function.Linkage = exportedAs == null ? Linkage.Internal : Linkage.External;
         AddFunctionAttributes(function);
+        if (method.IsNoInlining)
+            function.Attributes.Add("noinline");
+        else if (method.IsAggressiveInlining)
+            function.Attributes.Add("alwaysinline");
         int first = 0;
         if (returnsThroughPointer)
         {

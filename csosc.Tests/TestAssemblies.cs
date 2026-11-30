@@ -6,7 +6,7 @@ namespace Csosc.Tests;
 
 /// <summary>
 /// Compiles C# test programs to IL, the way src/ is built: against Csos.CoreLib instead of the
-/// .NET framework. Csos.CoreLib and Csos.Runtime are compiled from their sources in src/.
+/// .NET framework. Csos.CoreLib, Csos.Runtime and Csos.Unwinder are compiled from their sources in src/.
 /// </summary>
 internal static class TestAssemblies
 {
@@ -14,17 +14,25 @@ internal static class TestAssemblies
     private static readonly string s_outputDirectory = CreateOutputDirectory();
     private static readonly Lazy<string> s_coreLib = new(() => CompileDirectory("Csos.CoreLib"));
     private static readonly Lazy<string> s_runtime = new(() => CompileDirectory("Csos.Runtime", CoreLib));
+    private static readonly Lazy<string> s_unwinder = new(() => CompileDirectory("Csos.Unwinder", CoreLib, Runtime));
 
     public static string CoreLib => s_coreLib.Value;
     public static string Runtime => s_runtime.Value;
+    public static string Unwinder => s_unwinder.Value;
+
+    /// <summary>A new, empty directory under build/test-assemblies/, for a test's files.</summary>
+    public static string NewDirectory()
+    {
+        string directory = Path.Combine(s_outputDirectory, Guid.NewGuid().ToString("n"));
+        Directory.CreateDirectory(directory);
+        return directory;
+    }
 
     /// <summary>Compiles source, which can use Csos.CoreLib and the given assemblies, to a .dll; returns its path.</summary>
     public static string Compile(string assemblyName, string source, params string[] references)
     {
         // Each test's assemblies get their own directory, so tests can reuse assembly names.
-        string directory = Path.Combine(s_outputDirectory, Guid.NewGuid().ToString("n"));
-        Directory.CreateDirectory(directory);
-        return Compile(directory, assemblyName, [CSharpSyntaxTree.ParseText(source, ParseOptions)], [CoreLib, .. references]);
+        return Compile(NewDirectory(), assemblyName, [CSharpSyntaxTree.ParseText(source, ParseOptions)], [CoreLib, .. references]);
     }
 
     private static CSharpParseOptions ParseOptions => new(LanguageVersion.Latest);

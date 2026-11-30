@@ -28,6 +28,7 @@ internal static unsafe class Program
         if (!KernelHeap.Initialize())
             Halt();
         CheckHeap();
+        CheckExceptions();
 
         var framebuffers = Limine.Framebuffers;
         if (framebuffers != null && framebuffers->FramebufferCount > 0)
@@ -95,6 +96,47 @@ internal static unsafe class Program
     {
         public T Value { get; } = value;
         public Node<T> Next { get; } = next;
+    }
+
+    /// <summary>Throws some exceptions and catches them, to check that they unwind.</summary>
+    private static void CheckExceptions()
+    {
+        int caught = 0;
+        int finallyRuns = 0;
+        try
+        {
+            try { ThrowFrom(3); }
+            finally { finallyRuns++; }
+        }
+        catch (InvalidOperationException) { caught++; }
+
+        try { Serial.WriteDecimal((ulong)(100 / s_zero)); }
+        catch (DivideByZeroException) { caught++; }
+
+        try { Serial.WriteDecimal((ulong)s_noArray.Length); }
+        catch (NullReferenceException) { caught++; }
+
+        Serial.Write("csos: exceptions: caught ");
+        Serial.WriteDecimal((ulong)caught);
+        Serial.Write(", finally blocks run: ");
+        Serial.WriteDecimal((ulong)finallyRuns);
+        Serial.WriteLine("");
+        if (caught != 3 || finallyRuns != 1)
+        {
+            Serial.WriteLine("csos: exceptions: wrong, expected 3 caught and 1 finally block run");
+            Halt();
+        }
+    }
+
+    private static int s_zero;
+    private static int[] s_noArray;
+
+    /// <summary>Throws from depth frames down.</summary>
+    private static void ThrowFrom(int depth)
+    {
+        if (depth == 0)
+            throw new InvalidOperationException("thrown on purpose");
+        ThrowFrom(depth - 1);
     }
 
     /// <summary>Fills the screen with a gradient.</summary>

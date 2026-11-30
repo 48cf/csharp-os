@@ -7,6 +7,10 @@
     .global _start
     .type _start, @function
 _start:
+    .cfi_startproc
+    // The stack starts here: no return address, so unwinding stops at this frame.
+    .cfi_undefined rip
+
     // CR0: clear EM (no x87 emulation), set MP (monitor coprocessor).
     mov %cr0, %rax
     and $~(1 << 2), %rax
@@ -26,4 +30,5 @@ _start:
 1:  cli
     hlt
     jmp 1b
+    .cfi_endproc
     .size _start, . - _start

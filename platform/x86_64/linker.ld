@@ -27,6 +27,17 @@ SECTIONS
         *(.gcc_except_table .gcc_except_table.*)
     } :rodata
 
+    /* The unwind tables exceptions unwind with, and the linker's sorted index of them
+       (ld.lld --eh-frame-hdr), where Csos.Unwinder looks functions up. */
+    .eh_frame_hdr : {
+        __eh_frame_hdr_start = .;
+        *(.eh_frame_hdr)
+    } :rodata
+
+    .eh_frame : {
+        KEEP(*(.eh_frame))
+    } :rodata
+
     . = ALIGN(CONSTANT(MAXPAGESIZE));
 
     .data : {
@@ -39,7 +50,6 @@ SECTIONS
     } :data
 
     /DISCARD/ : {
-        *(.eh_frame*)
         *(.note .note.*)
         *(.comment)
     }

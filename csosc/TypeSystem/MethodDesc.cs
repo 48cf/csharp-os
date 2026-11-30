@@ -97,6 +97,12 @@ internal sealed class MethodDesc
     /// <summary>[Intrinsic]: csosc implements the method itself, rather than compiling its IL.</summary>
     public bool IsIntrinsic => _isIntrinsic ??= GetCustomAttribute("System.Runtime.CompilerServices", "IntrinsicAttribute") != null;
 
+    /// <summary>[MethodImpl(MethodImplOptions.NoInlining)]: it stays a function of its own.</summary>
+    public bool IsNoInlining => (_definition.ImplAttributes & MethodImplAttributes.NoInlining) != 0;
+
+    /// <summary>[MethodImpl(MethodImplOptions.AggressiveInlining)]</summary>
+    public bool IsAggressiveInlining => (_definition.ImplAttributes & MethodImplAttributes.AggressiveInlining) != 0;
+
     /// <summary>False for abstract methods and for ones implemented outside IL (internalcall, pinvoke).</summary>
     public bool HasBody => _definition.RelativeVirtualAddress != 0;
 

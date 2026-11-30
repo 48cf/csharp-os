@@ -68,6 +68,19 @@ internal static class Intrinsics
         "Csos.Hardware.X64.Cpu.WriteCr0" => X64("mov $0, %cr0", "r,~{memory}"),
         "Csos.Hardware.X64.Cpu.WriteCr3" => X64("mov $0, %cr3", "r,~{memory}"),
         "Csos.Hardware.X64.Cpu.WriteCr4" => X64("mov $0, %cr4", "r,~{memory}"),
+        // The offsets are DWARF register numbers times 8 (rbx 3, rbp 6, rsp 7, r12 12, ..., the
+        // return address 16). Resume loads rsp last but one, and jumps through rcx: once rsp
+        // moves up, an interrupt could overwrite the array, which is below it.
+        "Csos.Hardware.X64.Context.Save" => X64(
+            "movq %rbx, 24($0)\n\tmovq %rbp, 48($0)\n\tmovq %rsp, 56($0)\n\t" +
+            "movq %r12, 96($0)\n\tmovq %r13, 104($0)\n\tmovq %r14, 112($0)\n\tmovq %r15, 120($0)\n\t" +
+            "leaq 1f(%rip), %rax\n\tmovq %rax, 128($0)\n1:",
+            "r,~{rax},~{memory}"),
+        "Csos.Hardware.X64.Context.Resume" => X64(
+            "movq 0($0), %rax\n\tmovq 8($0), %rdx\n\tmovq 24($0), %rbx\n\tmovq 48($0), %rbp\n\t" +
+            "movq 96($0), %r12\n\tmovq 104($0), %r13\n\tmovq 112($0), %r14\n\tmovq 120($0), %r15\n\t" +
+            "movq 128($0), %rcx\n\tmovq 56($0), %rsp\n\tjmpq *%rcx",
+            "{rdi},~{memory}"),
         _ => null,
     };
 

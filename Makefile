@@ -40,7 +40,7 @@ kernel: all
 	$(CSOSC) compile --target $(TARGET) -o build/kernel.ll $(ASSEMBLIES)
 	clang --target=$(TARGET) -O2 -mcmodel=kernel -c build/kernel.ll -o build/kernel.o
 	clang --target=$(TARGET) -c platform/x86_64/entry.S -o build/entry.o
-	ld.lld -m elf_x86_64 -nostdlib -static -z max-page-size=0x1000 -T platform/x86_64/linker.ld \
+	ld.lld -m elf_x86_64 -nostdlib -static -z max-page-size=0x1000 --eh-frame-hdr -T platform/x86_64/linker.ld \
 		build/entry.o build/kernel.o -o build/kernel.elf
 
 $(LIMINE)/limine:

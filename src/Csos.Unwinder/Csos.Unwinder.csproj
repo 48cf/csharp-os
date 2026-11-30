@@ -1,6 +1,8 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <!-- The unwinder: the Itanium C++ ABI's _Unwind_* functions, which Csos.Runtime throws
-       exceptions with, for the kernel (under lli, the host's libgcc provides them). -->
+       exceptions with, for the kernel (under lli, the host's libgcc provides them). It reads the
+       unwind tables LLVM writes, through the symbol __eh_frame_hdr_start, which the linker
+       script defines. -->
   <ItemGroup>
     <ProjectReference Include="../Csos.CoreLib/Csos.CoreLib.csproj" />
     <ProjectReference Include="../Csos.Runtime/Csos.Runtime.csproj" />
