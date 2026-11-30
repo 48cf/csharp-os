@@ -51,10 +51,13 @@ internal sealed class CodeGenerator
         var generator = new CodeGenerator(context, target, analysis.Types, analysis.Preinitializer);
         var reachability = analysis.Reachability;
         var symbols = analysis.Exports.ToDictionary(e => e.Method, e => e.Symbol);
-        // Declare every function first, so calls can refer to functions not compiled yet.
-        foreach (var reached in reachability.Methods)
+        // Declare every function first, so calls can refer to functions not compiled yet. Imports
+        // go last: one may be a function an export defines.
+        foreach (var reached in reachability.Methods.Where(r => r.Method.ImportedSymbol == null))
             generator.Declare(reached.Method, symbols.GetValueOrDefault(reached.Method));
-        foreach (var reached in reachability.Methods)
+        foreach (var reached in reachability.Methods.Where(r => r.Method.ImportedSymbol != null))
+            generator.DeclareImport(reached.Method);
+        foreach (var reached in reachability.Methods.Where(r => r.Method.HasBody))
             new MethodCompiler(generator, reached.Method, generator._functions[reached.Method]).Compile();
         return generator.Module;
     }
@@ -286,6 +289,21 @@ internal sealed class CodeGenerator
         return (lengthOffset, layout.Size);
     }
 
+    /// <summary>
+    /// Where an exception's UnwindException is in it: System.Exception's first fields, right
+    /// after the object header, where Csos.Runtime expects them.
+    /// </summary>
+    public int ExceptionHeaderOffset()
+    {
+        var exceptionType = Context.GetWellKnownType("System", "Exception");
+        var fields = Types.GetLayout(exceptionType).Fields;
+        int offset = fields.FirstOrDefault(f => f.Key.Name == "_exceptionClass").Value?.Offset
+            ?? throw new CompilationException("System.Exception has no _exceptionClass field, which csosc needs");
+        if (offset != Types.ObjectHeaderSize)
+            throw new CompilationException($"System.Exception's _exceptionClass must come right after the header, at offset {Types.ObjectHeaderSize}, where Csos.Runtime expects it");
+        return offset;
+    }
+
     /// <summary>A string literal: a constant System.String object.</summary>
     public GlobalVariable GetStringLiteral(string value)
     {
@@ -327,13 +345,16 @@ internal sealed class CodeGenerator
     /// The LLVM function type of the method (whether or not it has a body): a struct return
     /// becomes a hidden first pointer argument, struct arguments pointers.
     /// </summary>
-    public FunctionType SignatureOf(MethodDesc method)
+    public FunctionType SignatureOf(MethodDesc method) => SignatureOf(method.ArgumentTypes, method.Signature.ReturnType);
+
+    /// <summary>The LLVM function type of a function taking and returning values of the types (`this` included in the arguments).</summary>
+    public FunctionType SignatureOf(IReadOnlyList<TypeDesc> argumentTypes, TypeDesc returnType)
     {
-        var parameters = method.ArgumentTypes.Select(Types.Parameter);
-        bool returnsThroughPointer = ReturnsThroughPointer(method);
+        var parameters = argumentTypes.Select(Types.Parameter);
+        bool returnsThroughPointer = Types.IsStruct(returnType);
         if (returnsThroughPointer)
             parameters = parameters.Prepend(LLVMType.Ptr);
-        return new FunctionType(returnsThroughPointer ? LLVMType.Void : Types.Storage(method.Signature.ReturnType), [.. parameters]);
+        return new FunctionType(returnsThroughPointer ? LLVMType.Void : Types.Storage(returnType), [.. parameters]);
     }
 
     /// <summary>A constant of the LLVM type with the given (little-endian) bytes.</summary>
@@ -355,7 +376,7 @@ internal sealed class CodeGenerator
     private void Declare(MethodDesc method, string? exportedAs)
     {
         if (!method.HasBody)
-            throw new NotSupportedException($"methods without an IL body ({method})");
+            throw new NotSupportedException($"methods without an IL body ({method}), other than [DllImport] and [Intrinsic] ones");
 
         var argumentTypes = method.ArgumentTypes;
         var returnType = method.Signature.ReturnType;
@@ -395,6 +416,32 @@ internal sealed class CodeGenerator
         _functions[method] = function;
     }
 
+    /// <summary>
+    /// An extern [DllImport] method: a declaration of the function it names, or, if a method
+    /// compiled here is exported under that symbol, that method's function.
+    /// </summary>
+    private void DeclareImport(MethodDesc method)
+    {
+        string symbol = method.ImportedSymbol!;
+        var argumentTypes = method.ArgumentTypes;
+        if (ReturnsThroughPointer(method) || argumentTypes.Any(Types.IsStruct))
+            throw new NotSupportedException($"structs as parameters or the return value of [DllImport] methods ({method})");
+        var type = SignatureOf(method);
+        switch (Module.GetGlobal(symbol))
+        {
+            case Function existing when existing.FunctionType.Equals(type) && (existing.IsDeclaration || existing.Linkage == Linkage.External):
+                _functions[method] = existing;
+                return;
+            case { } other:
+                throw new CompilationException($"{method} imports {LLVMNames.Format('@', symbol)}, but that's {(other is Function f ? $"a {f.FunctionType}" : "a variable")} here");
+        }
+        var function = Module.AddFunction(symbol, type);
+        AddExtension(function.ReturnAttributes, method.Signature.ReturnType);
+        for (int i = 0; i < argumentTypes.Length; i++)
+            AddExtension(function.Arguments[i].Attributes, argumentTypes[i]);
+        _functions[method] = function;
+    }
+
     /// <summary>Type.Method&lt;type arguments&gt;(parameter types): List&lt;int&gt;.Add(int), Array.Empty&lt;string&gt;().</summary>
     private static string FunctionName(MethodDesc method)
     {
@@ -405,7 +452,8 @@ internal sealed class CodeGenerator
     /// <summary>
     /// Attributes every compiled function gets:
     /// <list type="bullet">
-    /// <item>nounwind: nothing throws yet (TODO: drop it once exceptions unwind).</item>
+    /// <item>uwtable: unwind tables, so exceptions can unwind through the function's frames
+    /// (asynchronous ones, exact at every instruction, for exceptions from the CPU later).</item>
     /// <item>"no-builtins": LLVM mustn't turn loops into calls to memcpy and the like, which
     /// Csos.Runtime implements with loops (as clang's -ffreestanding does).</item>
     /// <item>noredzone, in an x86-64 kernel: interrupts arrive on the kernel's own stack, so
@@ -414,7 +462,7 @@ internal sealed class CodeGenerator
     /// </summary>
     private void AddFunctionAttributes(Function function)
     {
-        function.Attributes.Add("nounwind");
+        function.Attributes.Add("uwtable");
         function.Attributes.Add("\"no-builtins\"");
         if (Target.IsFreestanding && Target.Architecture == Architecture.X86_64)
             function.Attributes.Add("noredzone");

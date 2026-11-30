@@ -7,14 +7,17 @@ public static unsafe class Arrays
     private const int LengthOffset = 8;
 
     /// <summary>
-    /// A new array of the type with zeroed elements, or null when the heap is full. The caller
-    /// checked that length isn't negative.
+    /// A new array of the type with zeroed elements. The caller checked that length isn't
+    /// negative. Throws OutOfMemoryException when the heap is full.
     /// </summary>
     public static void* New(TypeInfo* type, nuint length)
     {
+        // An array's length is an int; and with that, its size can't overflow.
+        if (length > int.MaxValue)
+            ThrowHelpers.ThrowOutOfMemoryException();
         void* array = Heap.Alloc(type->BaseSize + length * type->ComponentSize);
         if (array == null)
-            return null;
+            ThrowHelpers.ThrowOutOfMemoryException();
         *(TypeInfo**)array = type;
         *(int*)((byte*)array + LengthOffset) = (int)length;
         return array;

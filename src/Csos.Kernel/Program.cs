@@ -1,3 +1,4 @@
+using System;
 using System.Runtime.InteropServices;
 using Csos.Hardware.X64;
 using Csos.Kernel.Boot;
@@ -15,6 +16,7 @@ internal static unsafe class Program
     {
         Serial.Initialize();
         Serial.WriteLine("csos: hello from C#");
+        Exceptions.UnhandledExceptionHandler = &OnUnhandledException;
 
         if (!Limine.BaseRevisionSupported)
         {
@@ -121,6 +123,14 @@ internal static unsafe class Program
                 row[x] = (red << framebuffer->RedMaskShift) | (green << framebuffer->GreenMaskShift) | (blue << framebuffer->BlueMaskShift);
             }
         }
+    }
+
+    /// <summary>What happens to an exception nothing catches: it's reported, and the kernel stops.</summary>
+    private static void OnUnhandledException(Exception exception)
+    {
+        Serial.Write("csos: unhandled exception: ");
+        Serial.WriteLine(exception.Message);
+        Halt();
     }
 
     private static void Halt()

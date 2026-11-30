@@ -197,10 +197,11 @@ internal sealed class GetElementPtrInstruction : Instruction
     public bool InBounds { get; }
 }
 
-internal sealed class CallInstruction : Instruction
+/// <summary>What call and invoke have in common: the callee, its type and the arguments.</summary>
+internal abstract class CallBase : Instruction
 {
-    public CallInstruction(FunctionType functionType, Value callee, ImmutableArray<Value> arguments,
-        CallingConvention callingConvention = CallingConvention.C) : base(functionType.ReturnType)
+    protected CallBase(FunctionType functionType, Value callee, ImmutableArray<Value> arguments, CallingConvention callingConvention)
+        : base(functionType.ReturnType)
     {
         Require(callee.Type is PointerType, $"call through a {callee.Type}");
         var parameters = functionType.ParameterTypes;
@@ -215,12 +216,103 @@ internal sealed class CallInstruction : Instruction
     }
 
     public FunctionType FunctionType { get; }
-    /// <summary>A Function, a function pointer, or InlineAsm.</summary>
+    /// <summary>A Function, a function pointer, or (for call) InlineAsm.</summary>
     public Value Callee { get; }
     public ImmutableArray<Value> Arguments { get; }
     public CallingConvention CallingConvention { get; }
     /// <summary>Call site attributes, in IR spelling: nounwind, noreturn, ...</summary>
     public List<string> Attributes { get; } = [];
+}
+
+internal sealed class CallInstruction(FunctionType functionType, Value callee, ImmutableArray<Value> arguments,
+    CallingConvention callingConvention = CallingConvention.C) : CallBase(functionType, callee, arguments, callingConvention);
+
+/// <summary>
+/// A call that continues at Normal when the callee returns, and at Unwind (a block starting with
+/// a landingpad) when an exception unwinds out of it.
+/// </summary>
+internal sealed class InvokeInstruction : CallBase
+{
+    public InvokeInstruction(FunctionType functionType, Value callee, ImmutableArray<Value> arguments, BasicBlock normal, BasicBlock unwind,
+        CallingConvention callingConvention = CallingConvention.C) : base(functionType, callee, arguments, callingConvention)
+    {
+        Require(callee is not InlineAsm, "invoke of inline assembly");
+        Normal = normal;
+        Unwind = unwind;
+    }
+
+    public BasicBlock Normal { get; }
+    public BasicBlock Unwind { get; }
+    public override bool IsTerminator => true;
+}
+
+/// <summary>
+/// The first instruction of a block an invoke unwinds to: gives the exception and a selector,
+/// which the personality function sets. Its clauses tell the personality whether this frame
+/// will catch the exception: a catch clause names a type it catches (null for any), and with
+/// cleanup it has code to run even if it doesn't catch.
+/// </summary>
+internal sealed class LandingPadInstruction(LLVMType type, bool isCleanup) : Instruction(type)
+{
+    private readonly List<Constant> _catches = [];
+
+    public bool IsCleanup { get; } = isCleanup;
+    public IReadOnlyList<Constant> Catches => _catches;
+
+    public void AddCatch(Constant typeInfo)
+    {
+        Require(typeInfo.Type is PointerType, $"a landingpad catch clause of a {typeInfo.Type}");
+        _catches.Add(typeInfo);
+    }
+}
+
+/// <summary>Goes on unwinding with the exception a landingpad gave (a value of the landingpad's type).</summary>
+internal sealed class ResumeInstruction(Value value) : Instruction(LLVMType.Void)
+{
+    public Value ResumedValue { get; } = value;
+    public override bool IsTerminator => true;
+}
+
+/// <summary>An element of a struct value.</summary>
+internal sealed class ExtractValueInstruction : Instruction
+{
+    public ExtractValueInstruction(Value aggregate, int index) : base(ElementType(aggregate.Type, index))
+    {
+        Aggregate = aggregate;
+        Index = index;
+    }
+
+    public Value Aggregate { get; }
+    public int Index { get; }
+
+    internal static LLVMType ElementType(LLVMType type, int index)
+    {
+        var elements = type switch
+        {
+            StructType s => s.Elements,
+            NamedStructType { Elements: { } e } => e,
+            _ => throw new ArgumentException($"extractvalue or insertvalue on a {type}"),
+        };
+        Require(index >= 0 && index < elements.Length, $"element {index} of a {type}");
+        return elements[index];
+    }
+}
+
+/// <summary>A struct value with one element replaced.</summary>
+internal sealed class InsertValueInstruction : Instruction
+{
+    public InsertValueInstruction(Value aggregate, Value element, int index) : base(aggregate.Type)
+    {
+        var elementType = ExtractValueInstruction.ElementType(aggregate.Type, index);
+        Require(element.Type.Equals(elementType), $"inserting a {element.Type} as element {index} of a {aggregate.Type}");
+        Aggregate = aggregate;
+        Element = element;
+        Index = index;
+    }
+
+    public Value Aggregate { get; }
+    public Value Element { get; }
+    public int Index { get; }
 }
 
 internal sealed class SelectInstruction : Instruction

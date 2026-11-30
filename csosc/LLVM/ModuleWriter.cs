@@ -97,6 +97,8 @@ internal sealed class ModuleWriter
             sb.Append($" section \"{Escape(function.Section)}\"");
         if (function.Alignment != null)
             sb.Append($" align {function.Alignment}");
+        if (function.Personality != null)
+            sb.Append($" personality ptr {Ref(function.Personality)}");
 
         if (!define)
         {
@@ -168,7 +170,13 @@ internal sealed class ModuleWriter
             StoreInstruction s => $"store {(s.IsVolatile ? "volatile " : "")}{Typed(s.StoredValue)}, {Typed(s.Address)}{Align(s.Alignment)}",
             GetElementPtrInstruction g =>
                 $"getelementptr {(g.InBounds ? "inbounds " : "")}{g.SourceElementType}, {Typed(g.Address)}, {string.Join(", ", g.Indices.Select(Typed))}",
-            CallInstruction c => Call(c),
+            CallInstruction c => $"call {Call(c)}",
+            InvokeInstruction i => $"invoke {Call(i)}\n          to {Typed(i.Normal)} unwind {Typed(i.Unwind)}",
+            LandingPadInstruction l => $"landingpad {l.Type}{(l.IsCleanup ? " cleanup" : "")}" +
+                string.Concat(l.Catches.Select(c => $"\n          catch {Typed(c)}")),
+            ResumeInstruction r => $"resume {Typed(r.ResumedValue)}",
+            ExtractValueInstruction e => $"extractvalue {Typed(e.Aggregate)}, {e.Index}",
+            InsertValueInstruction i => $"insertvalue {Typed(i.Aggregate)}, {Typed(i.Element)}, {i.Index}",
             SelectInstruction s => $"select {Typed(s.Condition)}, {Typed(s.IfTrue)}, {Typed(s.IfFalse)}",
             PhiInstruction p => $"phi {p.Type} {string.Join(", ", p.Incoming.Select(i => $"[ {Ref(i.Value)}, {Ref(i.Block)} ]"))}",
             ReturnInstruction { ReturnValue: { } value } => $"ret {Typed(value)}",
@@ -182,7 +190,8 @@ internal sealed class ModuleWriter
         };
     }
 
-    private string Call(CallInstruction call)
+    /// <summary>What follows call or invoke: the callee and arguments, then call site attributes.</summary>
+    private string Call(CallBase call)
     {
         string callee = call.Callee is InlineAsm asm
             ? $"asm {(asm.HasSideEffects ? "sideeffect " : "")}\"{Escape(asm.Asm)}\", \"{Escape(asm.Constraints)}\""
@@ -190,7 +199,7 @@ internal sealed class ModuleWriter
         // A varargs callee needs its whole function type spelled out; any other just its return type.
         string type = call.FunctionType.IsVarArg ? call.FunctionType.ToString() : call.FunctionType.ReturnType.ToString();
         string attributes = string.Concat(call.Attributes.Select(a => " " + a));
-        return $"call {CallingConventionPrefix(call.CallingConvention)}{type} {callee}({string.Join(", ", call.Arguments.Select(Typed))}){attributes}";
+        return $"{CallingConventionPrefix(call.CallingConvention)}{type} {callee}({string.Join(", ", call.Arguments.Select(Typed))}){attributes}";
     }
 
     private string Typed(Value value) => $"{value.Type} {Ref(value)}";

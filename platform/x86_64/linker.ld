@@ -24,6 +24,7 @@ SECTIONS
 
     .rodata : {
         *(.rodata .rodata.*)
+        *(.gcc_except_table .gcc_except_table.*)
     } :rodata
 
     . = ALIGN(CONSTANT(MAXPAGESIZE));

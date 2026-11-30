@@ -1,10 +1,22 @@
 namespace System;
 
 /// <summary>The base of all exceptions.</summary>
-/// <remarks>csosc doesn't unwind yet: throwing traps, so nothing is ever caught.</remarks>
 public class Exception
 {
+    // While the exception is thrown, the unwinder's bookkeeping: the Itanium C++ ABI's
+    // _Unwind_Exception, which Csos.Runtime fills in and hands to _Unwind_RaiseException. csosc
+    // and the runtime expect these four fields first, right after the object header, so a
+    // pointer to them and a pointer to the exception are a fixed distance apart; and since they
+    // live in the exception, throwing never allocates.
+#pragma warning disable CS0169, CS0649 // only Csos.Runtime uses these, through pointers
+    private ulong _exceptionClass;
+    private nint _exceptionCleanup;
+    private nuint _unwindPrivate1;
+    private nuint _unwindPrivate2;
+#pragma warning restore CS0169, CS0649
+
     private readonly string _message;
+    private readonly Exception _innerException;
 
     public Exception()
     {
@@ -15,5 +27,18 @@ public class Exception
         _message = message;
     }
 
-    public virtual string Message => _message;
+    public Exception(string message, Exception innerException)
+    {
+        _message = message;
+        _innerException = innerException;
+    }
+
+    /// <summary>
+    /// The message the exception was created with. (.NET's default names the exception's type,
+    /// which csos can't yet look up at run time.)
+    /// </summary>
+    public virtual string Message => _message ?? "An exception was thrown.";
+
+    /// <summary>The exception this one was thrown because of, if any.</summary>
+    public Exception InnerException => _innerException;
 }

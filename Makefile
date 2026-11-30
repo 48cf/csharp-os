@@ -22,6 +22,7 @@ TARGET := x86_64-unknown-none-elf
 ASSEMBLIES := \
 	$(BIN)/Csos.Kernel/debug/Csos.Kernel.dll \
 	$(BIN)/Csos.Runtime/debug/Csos.Runtime.dll \
+	$(BIN)/Csos.Unwinder/debug/Csos.Unwinder.dll \
 	$(BIN)/Csos.CoreLib/debug/Csos.CoreLib.dll
 
 LIMINE := build/limine

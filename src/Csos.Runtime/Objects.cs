@@ -4,14 +4,15 @@ namespace Csos.Runtime;
 public static unsafe class Objects
 {
     /// <summary>
-    /// A new, zeroed object of the type (its header pointing to the type), or null when the heap
-    /// is full.
+    /// A new, zeroed object of the type (its header pointing to the type). Throws
+    /// OutOfMemoryException when the heap is full.
     /// </summary>
     public static void* New(TypeInfo* type)
     {
         void* instance = Heap.Alloc(type->BaseSize);
-        if (instance != null)
-            *(TypeInfo**)instance = type;
+        if (instance == null)
+            ThrowHelpers.ThrowOutOfMemoryException();
+        *(TypeInfo**)instance = type;
         return instance;
     }
 

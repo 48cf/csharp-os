@@ -1,0 +1,8 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- The unwinder: the Itanium C++ ABI's _Unwind_* functions, which Csos.Runtime throws
+       exceptions with, for the kernel (under lli, the host's libgcc provides them). -->
+  <ItemGroup>
+    <ProjectReference Include="../Csos.CoreLib/Csos.CoreLib.csproj" />
+    <ProjectReference Include="../Csos.Runtime/Csos.Runtime.csproj" />
+  </ItemGroup>
+</Project>

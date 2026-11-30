@@ -100,6 +100,21 @@ internal sealed class MethodDesc
     /// <summary>False for abstract methods and for ones implemented outside IL (internalcall, pinvoke).</summary>
     public bool HasBody => _definition.RelativeVirtualAddress != 0;
 
+    /// <summary>
+    /// For an extern method with [DllImport]: the symbol of the function it stands for (its
+    /// EntryPoint, else its name). Null for any other method.
+    /// </summary>
+    public string? ImportedSymbol
+    {
+        get
+        {
+            if ((Attributes & MethodAttributes.PinvokeImpl) == 0)
+                return null;
+            var import = _definition.GetImport();
+            return import.Name.IsNil ? Name : Module.Metadata.GetString(import.Name);
+        }
+    }
+
     public MethodBodyBlock GetBody() =>
         HasBody ? Module.GetMethodBody(_definition.RelativeVirtualAddress) : throw new InvalidOperationException($"{this} has no body");
 

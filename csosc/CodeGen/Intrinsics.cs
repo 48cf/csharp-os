@@ -89,6 +89,17 @@ internal sealed partial class MethodCompiler
             CallVolatile(target);
             return;
         }
+        if (target.OwningType.ToString() == "System.Environment" && target.Name == "FailFast")
+        {
+            Pop(); // the message: nowhere to show it yet
+            _builder.Call(_generator.GetIntrinsic("llvm.trap", new FunctionType(LLVMType.Void, [])), []);
+            return;
+        }
+        if (target.OwningType.ToString() == "System.Runtime.CompilerServices.Unsafe" && target.Name == "AsPointer")
+        {
+            Push(Address(Pop()), StackKind.Ref);
+            return;
+        }
         if (Intrinsics.IsCreateInstance(target))
         {
             var (created, constructor) = Intrinsics.CreatedInstance(target, _method);

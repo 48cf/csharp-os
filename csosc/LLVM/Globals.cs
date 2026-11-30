@@ -73,6 +73,8 @@ internal sealed class Function : GlobalValue
     public List<string> Attributes { get; } = [];
     /// <summary>Return value attributes: noalias, zeroext, ...</summary>
     public List<string> ReturnAttributes { get; } = [];
+    /// <summary>The function the unwinder asks, for each frame of this function, what its landing pads do with an exception.</summary>
+    public Function? Personality { get; set; }
 
     public BasicBlock AppendBlock(string? name = null)
     {
@@ -82,7 +84,7 @@ internal sealed class Function : GlobalValue
     }
 }
 
-/// <summary>A straight run of instructions ending in one terminator (ret, br, switch, unreachable).</summary>
+/// <summary>A straight run of instructions ending in one terminator (ret, br, switch, invoke, resume, unreachable).</summary>
 internal sealed class BasicBlock : LocalValue
 {
     private readonly List<Instruction> _instructions = [];

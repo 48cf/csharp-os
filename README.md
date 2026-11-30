@@ -22,8 +22,11 @@ An operating system written in C#, compiled ahead of time to native code through
 - `src/`: everything that runs on csos. It's compiled to IL against `Csos.CoreLib` instead of the
   .NET framework (`src/Directory.Build.props`):
   - `Csos.CoreLib`: the core library (`System.Object`, primitive types, `String`, `Array`, attributes)
-  - `Csos.Runtime`: what compiled code calls into: allocation, type checks, `memcpy` and friends;
-    and `Csos.Hardware`, the CPU's instructions as intrinsics (port I/O, `hlt`, control registers)
+  - `Csos.Runtime`: what compiled code calls into: allocation, type checks, throwing exceptions
+    and the personality routine that dispatches them, `memcpy` and friends; and `Csos.Hardware`,
+    the CPU's instructions as intrinsics (port I/O, `hlt`, control registers)
+  - `Csos.Unwinder`: the `_Unwind_*` functions exceptions are thrown with, for the kernel (a stub
+    so far: it can't walk the stack yet)
   - `Csos.Kernel`: the kernel: the Limine boot protocol (`Boot/`), drivers (`Drivers/`), memory (`Memory/`: the heap `new` allocates from)
 - `platform/x86_64/`: what isn't C#: the entry stub that turns on SSE (`entry.S`), the linker
   script and Limine's configuration
@@ -37,10 +40,21 @@ An operating system written in C#, compiled ahead of time to native code through
 
 csosc handles integers, floats, pointers, structs (with `[StructLayout]` and `[FieldOffset]`),
 static fields and static constructors, objects, virtual and interface calls, casts, boxing,
-arrays, string literals, generics, `try`/`finally`, locals, branches and switches so far.
-Exceptions are next; csosc reports what it doesn't support yet. Where .NET would throw (division
-by zero, an invalid cast, an index out of range, `throw` itself), compiled code traps for now, so
-`catch` blocks never run; `finally` blocks run on the way out of their `try` blocks.
+arrays, string literals, generics, exceptions, locals, branches and switches so far; it reports
+what it doesn't support yet.
+
+Exceptions unwind the way C++'s do with LLVM, as the Itanium C++ ABI says. Throwing calls
+`_Unwind_RaiseException`, which walks the stack twice: first asking each frame's personality
+routine (`Csos.Runtime.Exceptions`) whether it catches the exception, then unwinding to the
+frame that does. Calls inside a `try` block are invokes, whose landing pad does .NET's dispatch:
+catch clauses by type, filters, `finally` and fault blocks. Where .NET's instructions throw
+(using null, dividing by zero, indexing out of range, a failed cast, ...), compiled code checks
+and calls a throw helper. Under lli, the host's libgcc does the unwinding; in the kernel,
+`Csos.Unwinder` will, but it can't walk the stack yet, so every exception there is unhandled: the
+kernel prints its message and halts. Unlike .NET, a filter runs in the second phase, after the
+`finally` blocks inside its `try` block (so those have run even if nothing catches the
+exception), and a static constructor that throws isn't remembered as failed (no
+`TypeInitializationException`).
 
 Generic code gets compiled once per instantiation it's used with: `List<int>` and `List<Thread>`
 each get their own methods, layout, statics and `TypeInfo`, so calls through a `T` are direct
@@ -54,7 +68,9 @@ in `Csos.Runtime.Objects` and `Csos.Runtime.Arrays`, which csosc calls by name.
 
 Native code (boot code, interrupt stubs, C) enters the program through `[UnmanagedCallersOnly]`
 methods. Each is exported under its `EntryPoint`, or, without one, under `Namespace.Type.Method`
-(nested types joined by dots too). Two methods exported under the same name are an error.
+(nested types joined by dots too). Two methods exported under the same name are an error. The
+other way, an `extern` method with `[DllImport("*")]` is a function defined outside C#, for the
+linker to find: in C under lli, in assembly, or exported by another csos assembly.
 
 ## Building
 

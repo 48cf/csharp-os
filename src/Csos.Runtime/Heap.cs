@@ -25,6 +25,7 @@ public static unsafe class Heap
         _start = start;
         _next = start;
         _end = start + size;
+        ThrowHelpers.PreallocateOutOfMemoryException();
     }
 
     /// <summary>Returns size bytes of zeroed, 16-byte aligned memory, or null when the heap is full.</summary>

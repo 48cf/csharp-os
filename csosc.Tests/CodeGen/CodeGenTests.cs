@@ -180,15 +180,15 @@ public class CodeGenTests
         """);
 
     [Fact]
-    public void DivisionByZeroTraps() => AssertTraps("""
-        static int Run() => Divide(1, Zero());
+    public void DivisionByZeroThrows() => AssertThrows("System.DivideByZeroException", """
+        static int Test() => Divide(1, Zero());
         static int Divide(int a, int b) => a / b;
         static int Zero() => 0;
         """);
 
     [Fact]
-    public void DividingMinValueByMinusOneTraps() => AssertTraps("""
-        static int Run() => Divide(int.MinValue, MinusOne());
+    public void DividingMinValueByMinusOneThrows() => AssertThrows("System.OverflowException", """
+        static int Test() => Divide(int.MinValue, MinusOne());
         static int Divide(int a, int b) => a / b;
         static int MinusOne() => -1;
         """);
@@ -246,15 +246,331 @@ public class CodeGenTests
         """);
 
     [Fact]
-    public void ThrowTraps() => AssertTraps("""
-        class Problem : System.Object { }
+    public void ExceptionsUnwindToTheirCatchClause() => AssertReturns((1 + 20 + 300 + 4000) % 256, """
+        class AppException : System.Exception
+        {
+            public readonly int Code;
+            public AppException(int code) { Code = code; }
+        }
+        class SpecificException : AppException { public SpecificException() : base(4000) { } }
+
         static int Run()
         {
-            try { Fail(); return 1; }
-            catch { return 2; }                     // nothing is caught yet: throwing traps
+            int result = 0;
+            try { result += Deep(3, 0); }                           // nothing thrown: no handler runs
+            catch (AppException) { result += 1000000; }
+            try { result += Deep(3, 20); }
+            catch (System.InvalidOperationException) { result += 1000000; }
+            catch (AppException e) { result += e.Code; }            // through four frames, the first clause that matches
+            try { Deep(0, 300); }
+            catch (System.Exception e) { result += ((AppException)e).Code; }   // by a base class
+            try { throw new SpecificException(); }
+            catch (SpecificException e) { result += e.Code; }       // in the same frame
+            catch (AppException) { result += 1000000; }
+            return result % 256;
         }
-        static void Fail() => throw null;
+
+        static int Deep(int depth, int code)
+        {
+            if (depth > 0)
+                return Deep(depth - 1, code) + 1;
+            if (code != 0)
+                throw new AppException(code);
+            return -2;
+        }
         """);
+
+    [Fact]
+    public void FinallyBlocksRunWhileUnwinding() => AssertReturns(1234 % 256, """
+        static int s_log;
+
+        static int Run()
+        {
+            try { Outer(); }
+            catch (System.Exception) { Log(4); }
+            return s_log % 256;
+        }
+
+        static void Outer()
+        {
+            try { Inner(); }
+            finally { Log(3); }                     // in a frame that doesn't catch
+        }
+
+        static void Inner()
+        {
+            try
+            {
+                try { throw new System.Exception(); }
+                finally { Log(1); }
+            }
+            catch (System.InvalidOperationException) { Log(9); }   // doesn't match: on outwards
+            finally { Log(2); }
+        }
+
+        static void Log(int step) => s_log = s_log * 10 + step;
+        """);
+
+    [Fact]
+    public void ExceptionsInHandlersAndFinallyBlocks() => AssertReturns((1 + 20 + 300) % 256, """
+        class First : System.Exception { }
+        class Second : System.Exception { }
+
+        static int Run()
+        {
+            int result = 0;
+            try
+            {
+                try { throw new First(); }
+                catch (First) { throw new Second(); }      // escapes its own try block's clauses
+                catch (Second) { result += 1000; }
+            }
+            catch (Second) { result += 1; }
+
+            try
+            {
+                try { throw new First(); }
+                finally { throw new Second(); }            // replaces the First
+            }
+            catch (First) { result += 1000; }
+            catch (Second) { result += 20; }
+
+            try
+            {
+                try { throw new First(); }
+                catch (First)
+                {
+                    try { throw new Second(); }            // caught inside the handler
+                    catch (Second) { result += 100; }
+                    throw;                                 // still the First
+                }
+            }
+            catch (First) { result += 200; }
+            return result % 256;
+        }
+        """);
+
+    [Fact]
+    public void RethrowKeepsTheException() => AssertReturns(7 + 7 + 1, """
+        class Coded : System.Exception
+        {
+            public readonly int Code;
+            public Coded(int code) { Code = code; }
+        }
+
+        static int Run()
+        {
+            int result = 0;
+            System.Exception caught = null;
+            try
+            {
+                try { throw new Coded(7); }
+                catch (System.Exception e) { caught = e; result += ((Coded)e).Code; throw; }
+            }
+            catch (Coded e) { result += e.Code + (e == caught ? 1 : 0); }
+            return result;
+        }
+        """);
+
+    [Fact]
+    public void Filters() => AssertReturns((10 + 200 + 3000 + 40000 + 7) % 256, """
+        class Coded : System.Exception
+        {
+            public readonly int Code;
+            public Coded(int code) { Code = code; }
+        }
+
+        static int s_filterRuns;
+
+        static int Run()
+        {
+            int result = 0;
+            result += Classify(1);                  // the first filter says yes
+            result += Classify(2);                  // the first says no, the second yes
+            result += Classify(3);                  // neither: the plain catch clause
+            try { Classify(4); }                    // none in Classify: thrown on to here
+            catch (Coded e) when (e.Code == 4) { result += 40000; }
+            return (result + s_filterRuns) % 256;   // 1 + 2 + 2 + 2 calls to Check
+        }
+
+        static int Classify(int code)
+        {
+            int ten = 10;
+            try { throw new Coded(code); }
+            catch (Coded e) when (Check(e.Code == 1)) { return ten; }         // a filter using a local
+            catch (Coded e) when (Check(e.Code == 2)) { return 200; }
+            catch (Coded e) when (e.Code != 4) { return 3000; }
+        }
+
+        static bool Check(bool condition)
+        {
+            s_filterRuns++;
+            return condition;
+        }
+        """);
+
+    [Fact]
+    public void AFilterThatThrowsSaysNo() => AssertReturns(2, """
+        static int Run()
+        {
+            try { throw new System.Exception(); }
+            catch (System.Exception) when (Fails()) { return 1; }
+            catch (System.Exception) { return 2; }
+        }
+
+        static bool Fails() => throw new System.InvalidOperationException();
+        """);
+
+    [Fact]
+    public void FaultBlocksRunOnlyForExceptions() => AssertReturns(1 + 2 + 10 + 1 + 100 + 10, """
+        static int s_log;
+
+        // C# compiles an iterator's finally into its MoveNext's fault block (and its Dispose).
+        static System.Collections.Generic.IEnumerable<int> Numbers(bool fail)
+        {
+            try
+            {
+                yield return 1;
+                yield return fail ? Fail() : 2;
+            }
+            finally { s_log += 10; }
+        }
+
+        static int Fail() => throw new System.InvalidOperationException();
+
+        static int Run()
+        {
+            int sum = 0;
+            foreach (int n in Numbers(false))
+                sum += n;
+            try
+            {
+                foreach (int n in Numbers(true))
+                    sum += n;
+            }
+            catch (System.InvalidOperationException) { sum += 100; }
+            return sum + s_log;
+        }
+        """);
+
+    [Fact]
+    public void ThrowingManyTimes() => AssertReturns(1000 % 256, """
+        static int Run()
+        {
+            var reused = new System.Exception();
+            int caught = 0;
+            for (int i = 0; i < 1000; i++)
+            {
+                try { if (i % 2 == 0) throw reused; else throw new System.Exception(); }
+                catch (System.Exception) { caught++; }
+            }
+            return caught % 256;
+        }
+        """);
+
+    [Fact]
+    public void CatchAll() => AssertReturns(3, """
+        static int Run()
+        {
+            int result = 0;
+            try { throw new System.InvalidOperationException(); }
+            catch { result += 1; }
+            try { Fail(); }
+            catch { result += 2; }
+            return result;
+        }
+        static void Fail() => throw new System.NotSupportedException();
+        """);
+
+    [Fact]
+    public void NullReferencesThrow() => AssertReturns(1 + 2 + 4 + 8 + 16 + 32 + 64, """
+        class Box { public int Value; public virtual int Get() => Value; public int Plain() => 5; }
+        interface IThing { int Do(); }
+
+        static int Run()
+        {
+            Box box = Null<Box>();
+            int result = 0;
+            try { result += box.Value; } catch (System.NullReferenceException) { result += 1; }
+            try { box.Value = 1; } catch (System.NullReferenceException) { result += 2; }
+            try { result += box.Get(); } catch (System.NullReferenceException) { result += 4; }
+            try { result += box.Plain(); } catch (System.NullReferenceException) { result += 8; }   // callvirt checks, even when it calls directly
+            try { result += Null<int[]>().Length; } catch (System.NullReferenceException) { result += 16; }
+            try { result += Null<IThing>().Do(); } catch (System.NullReferenceException) { result += 32; }
+            try { result += (int)Null<object>(); } catch (System.NullReferenceException) { result += 64; }
+            return result;
+        }
+
+        static T Null<T>() where T : class => null;
+        """);
+
+    [Fact]
+    public void ThrowingNullThrowsNullReferenceException() => AssertThrows("System.NullReferenceException", """
+        static int Test() => throw Null();
+        static System.Exception Null() => null;
+        """);
+
+    [Fact]
+    public void RunningOutOfMemoryThrows() => AssertReturns(1, """
+        class Big { public long A, B, C, D, E, F, G, H; }
+
+        static int Run()
+        {
+            int count = 0;
+            try
+            {
+                while (true)
+                {
+                    new Big();
+                    count++;
+                }
+            }
+            catch (System.OutOfMemoryException e) { return count > 100 && e.Message.Length > 0 ? 1 : 2; }
+        }
+        """);
+
+    [Fact]
+    public void UnhandledExceptionsStopTheProgram() => AssertTraps("""
+        static int Run()
+        {
+            try { Fail(); }
+            catch (System.InvalidOperationException) { return 1; }
+            finally { }
+            return 2;
+        }
+        static void Fail() => throw new System.NotSupportedException();
+        """);
+
+    [Fact]
+    public void TheUnhandledExceptionHandlerGetsTheException() => AssertReturns(42, """
+        [DllImport("*", EntryPoint = "exit")]
+        static extern void Exit(int status);
+
+        static int Run()
+        {
+            Csos.Runtime.Exceptions.UnhandledExceptionHandler = &OnUnhandled;
+            throw new System.NotSupportedException("boom");
+        }
+
+        static void OnUnhandled(System.Exception e) => Exit(e.Message.Length == 4 && e is System.NotSupportedException ? 42 : 1);
+        """);
+
+    [Fact]
+    public void OnlyFunctionsWithTryBlocksGetLandingPads()
+    {
+        string ir = CompileToIR("""
+            static int Run()
+            {
+                try { return Plain(); }
+                catch (System.Exception) { return 2; }
+            }
+            static int Plain() => 1;
+            """);
+        Assert.Matches(@"define internal i32 @""Program.Run\(\)""\(\) uwtable ""no-builtins"" personality ptr @""Csos.Runtime.Exceptions.Personality", ir);
+        Assert.Matches(@"define internal i32 @""Program.Plain\(\)""\(\) uwtable ""no-builtins"" \{", ir);
+        Assert.Contains(@"catch ptr @""System.Exception.<TypeInfo>""", ir);
+        Assert.Equal(1, LLVMTools.Interpret(ir));
+    }
 
     [Fact]
     public void StaticFields() => AssertReturns(7, """
@@ -409,14 +725,15 @@ public class CodeGenTests
     }
 
     [Fact]
-    public void StaticConstructorsThatWouldThrowRunAtRunTime() => AssertTraps("""
+    public void StaticConstructorsThatWouldThrowRunAtRunTime() => AssertThrows("System.DivideByZeroException", """
         static class Bad
         {
             public static int Value = One() / Zero();
             static int One() => 1;
             static int Zero() => 0;
         }
-        static int Run() => Bad.Value;
+        // (.NET would wrap it in a TypeInitializationException.)
+        static int Test() => Bad.Value;
         """);
 
     [Fact]
@@ -500,7 +817,7 @@ public class CodeGenTests
 
     [Fact]
     public void TheRuntimeHeapAllocates() => AssertReturns(16 + 1 + 1 + 1, """
-        [StructLayout(LayoutKind.Sequential, Size = 64)]
+        [StructLayout(LayoutKind.Sequential, Size = 256)]
         struct Memory { private long _first; }
 
         static Memory s_memory;
@@ -509,13 +826,14 @@ public class CodeGenTests
         {
             fixed (Memory* memory = &s_memory)
             {
-                Csos.Runtime.Heap.Init((byte*)memory, 64);
+                Csos.Runtime.Heap.Init((byte*)memory, 256);
+                nuint reserved = Csos.Runtime.Heap.Used;        // the OutOfMemoryException, made up front
                 byte* a = (byte*)Csos.Runtime.Heap.Alloc(10);
                 byte* b = (byte*)Csos.Runtime.Heap.Alloc(1);
                 *b = 0xFF;
-                byte* c = (byte*)Csos.Runtime.Heap.Alloc(32);   // 16 + 16 + 32: exactly full
+                byte* c = (byte*)Csos.Runtime.Heap.Alloc(256 - reserved - 32);   // exactly full
                 byte* d = (byte*)Csos.Runtime.Heap.Alloc(1);    // nothing left
-                return (int)(b - a) + (a == (byte*)memory ? 1 : 0) + (c[0] == 0 ? 1 : 0) + (d == null ? 1 : 0);
+                return (int)(b - a) + (a == (byte*)memory + reserved ? 1 : 0) + (c[0] == 0 ? 1 : 0) + (d == null ? 1 : 0);
             }
         }
         """);
@@ -597,11 +915,11 @@ public class CodeGenTests
         """);
 
     [Fact]
-    public void InvalidCastsTrap() => AssertTraps("""
+    public void InvalidCastsThrow() => AssertThrows("System.InvalidCastException", """
         class Animal { }
         class Dog : Animal { }
         class Cat : Animal { }
-        static int Run()
+        static int Test()
         {
             object pet = new Dog();
             return ((Cat)pet) == null ? 1 : 2;
@@ -626,8 +944,8 @@ public class CodeGenTests
         """);
 
     [Fact]
-    public void UnboxingTheWrongTypeTraps() => AssertTraps("""
-        static int Run()
+    public void UnboxingTheWrongTypeThrows() => AssertThrows("System.InvalidCastException", """
+        static int Test()
         {
             object number = 42;
             return (int)(long)number;
@@ -649,8 +967,9 @@ public class CodeGenTests
                 return count;
             }
             """);
-        // "hello" is used twice but becomes one constant object; "héllo" is the other.
-        Assert.Equal(2, System.Text.RegularExpressions.Regex.Matches(ir, @"^@""<string>\.\d+"" = ", System.Text.RegularExpressions.RegexOptions.Multiline).Count);
+        // "hello" is used twice but becomes one constant object (its characters, after the length, are h, e, ...).
+        Assert.Single(System.Text.RegularExpressions.Regex.Matches(ir, @"i32 5, \[6 x i16\] \[i16 104, i16 101,"));
+        Assert.Single(System.Text.RegularExpressions.Regex.Matches(ir, @"i32 5, \[6 x i16\] \[i16 104, i16 233,"));
         Assert.Equal(5 + 'e' + 1, LLVMTools.Interpret(ir));
     }
 
@@ -711,8 +1030,8 @@ public class CodeGenTests
         """);
 
     [Fact]
-    public void StoringTheWrongTypeIntoACovariantArrayTraps() => AssertTraps("""
-        static int Run()
+    public void StoringTheWrongTypeIntoACovariantArrayThrows() => AssertThrows("System.ArrayTypeMismatchException", """
+        static int Test()
         {
             object[] objects = new string[2];
             objects[1] = new object();
@@ -721,20 +1040,20 @@ public class CodeGenTests
         """);
 
     [Fact]
-    public void IndexingOutOfRangeTraps() => AssertTraps("""
-        static int Run() => Get(new int[10], 10);
+    public void IndexingOutOfRangeThrows() => AssertThrows("System.IndexOutOfRangeException", """
+        static int Test() => Get(new int[10], 10);
         static int Get(int[] array, int index) => array[index];
         """);
 
     [Fact]
-    public void NegativeIndicesTrap() => AssertTraps("""
-        static int Run() => Get(new int[10], -1);
+    public void NegativeIndicesThrow() => AssertThrows("System.IndexOutOfRangeException", """
+        static int Test() => Get(new int[10], -1);
         static int Get(int[] array, int index) => array[index];
         """);
 
     [Fact]
-    public void NegativeArrayLengthsTrap() => AssertTraps("""
-        static int Run() => new int[MinusOne()].Length;
+    public void NegativeArrayLengthsThrow() => AssertThrows("System.OverflowException", """
+        static int Test() => new int[MinusOne()].Length;
         static int MinusOne() => -1;
         """);
 
@@ -803,10 +1122,10 @@ public class CodeGenTests
         """);
 
     [Fact]
-    public void InvalidInterfaceCastsTrap() => AssertTraps("""
+    public void InvalidInterfaceCastsThrow() => AssertThrows("System.InvalidCastException", """
         interface INamed { int Name(); }
         class Rock { }
-        static int Run() => ((INamed)(object)new Rock()).Name();
+        static int Test() => ((INamed)(object)new Rock()).Name();
         """);
 
     [Fact]
@@ -1245,7 +1564,7 @@ public class CodeGenTests
     public void KernelFunctionsHaveNoRedZone()
     {
         string ir = CompileToIRFor("x86_64-unknown-none-elf", "static int Run() => 1;");
-        Assert.Matches(@"define internal i32 @""Program.Run\(\)""\(\) nounwind ""no-builtins"" noredzone", ir);
+        Assert.Matches(@"define internal i32 @""Program.Run\(\)""\(\) uwtable ""no-builtins"" noredzone", ir);
     }
 
     [Fact]
@@ -1264,6 +1583,17 @@ public class CodeGenTests
         Assert.Equal(expected, LLVMTools.Interpret(CompileToIR(program, references)));
 
     private static void AssertTraps(string program) => LLVMTools.InterpretExpectingTrap(CompileToIR(program));
+
+    /// <summary>Runs the program's Test(), which must throw an exception of the type (or one derived from it).</summary>
+    private static void AssertThrows(string exceptionType, string program) => AssertReturns(42, program + $$"""
+
+        static int Run()
+        {
+            try { Test(); }
+            catch ({{exceptionType}}) { return 42; }
+            return 1;
+        }
+        """);
 
     /// <summary>Compiles the program for the host, so lli can run it, and has LLVM verify the IR.</summary>
     private static string CompileToIR(string program, params string[] references) => CompileToIRFor(HostTriple, program, references);

@@ -41,6 +41,21 @@ internal sealed class IRBuilder
         CallingConvention callingConvention = CallingConvention.C, string? name = null) =>
         Insert(new CallInstruction(type, callee, arguments, callingConvention), name);
 
+    public InvokeInstruction Invoke(FunctionType type, Value callee, ImmutableArray<Value> arguments, BasicBlock normal, BasicBlock unwind,
+        CallingConvention callingConvention = CallingConvention.C, string? name = null) =>
+        Insert(new InvokeInstruction(type, callee, arguments, normal, unwind, callingConvention), name);
+
+    public LandingPadInstruction LandingPad(LLVMType type, bool isCleanup, string? name = null) =>
+        Insert(new LandingPadInstruction(type, isCleanup), name);
+
+    public ResumeInstruction Resume(Value value) => Insert(new ResumeInstruction(value), null);
+
+    public ExtractValueInstruction ExtractValue(Value aggregate, int index, string? name = null) =>
+        Insert(new ExtractValueInstruction(aggregate, index), name);
+
+    public InsertValueInstruction InsertValue(Value aggregate, Value element, int index, string? name = null) =>
+        Insert(new InsertValueInstruction(aggregate, element, index), name);
+
     public SelectInstruction Select(Value condition, Value ifTrue, Value ifFalse, string? name = null) =>
         Insert(new SelectInstruction(condition, ifTrue, ifFalse), name);
 

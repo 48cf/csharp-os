@@ -1,6 +1,7 @@
 using System.Numerics;
 using System.Reflection.Emit;
 using System.Reflection.Metadata.Ecma335;
+using Csosc.Compilation;
 using Csosc.IL;
 using Csosc.LLVM;
 using FieldDesc = Csosc.TypeSystem.FieldDesc;
@@ -24,9 +25,10 @@ namespace Csosc.CodeGen;
 /// A struct on the stack is a pointer to a temporary copy of it, and struct arguments are
 /// passed as pointers to such copies; LLVM's SROA pass takes small ones apart into registers.
 ///
-/// Where .NET would throw (division by zero, int.MinValue / -1, throw itself), the code traps
-/// for now. So nothing is ever caught, and catch blocks are never entered; finally blocks run
-/// when leave exits their try block, after which endfinally goes on to where leave was going.
+/// Where .NET throws (null references, division by zero, array bounds, ...), the code checks
+/// and calls a throw helper; exceptions unwind as the Itanium C++ ABI says, through landing pads
+/// (see MethodCompiler.Exceptions.cs). Finally blocks are compiled once: leave and exception
+/// dispatch enter them with where to go on to afterwards, and endfinally switches on that.
 /// </remarks>
 internal sealed partial class MethodCompiler
 {
@@ -50,7 +52,6 @@ internal sealed partial class MethodCompiler
     private Value[] _argumentSlots = [];
     private AllocaInstruction[] _localSlots = [];
     private BasicBlock? _trap;
-    private List<FinallyRegion> _finallyRegions = [];
     // Set by the volatile. and unaligned. prefixes, for the load or store that follows.
     private bool _volatile;
     private bool _unaligned;
@@ -69,24 +70,6 @@ internal sealed partial class MethodCompiler
     /// <summary>A value on the evaluation stack. Type is the struct's, for a ValueType.</summary>
     private readonly record struct StackValue(Value Value, StackKind Kind, TypeDesc? Type = null);
 
-    /// <summary>
-    /// A try block with a finally handler. Each way out of the try block (a leave to somewhere,
-    /// through this and maybe other finally blocks) is a continuation; leave stores its number in
-    /// Next, and the handler's endfinally switches on it.
-    /// </summary>
-    private sealed class FinallyRegion(int tryStart, int tryEnd, int handlerStart, int handlerEnd, AllocaInstruction next)
-    {
-        public int TryStart { get; } = tryStart;
-        public int TryEnd { get; } = tryEnd;
-        public int HandlerStart { get; } = handlerStart;
-        public int HandlerEnd { get; } = handlerEnd;
-        public AllocaInstruction Next { get; } = next;
-        public List<BasicBlock> Continuations { get; } = [];
-        public List<SwitchInstruction> EndFinallys { get; } = [];
-        public bool TryContains(int offset) => offset >= TryStart && offset < TryEnd;
-        public bool HandlerContains(int offset) => offset >= HandlerStart && offset < HandlerEnd;
-    }
-
     /// <summary>A basic block of IL, and the types on the stack when control enters it.</summary>
     private sealed class ILBlock(int offset, BasicBlock block)
     {
@@ -98,11 +81,6 @@ internal sealed partial class MethodCompiler
     public void Compile()
     {
         var body = _method.GetBody();
-        // Innermost first, as metadata orders them.
-        _finallyRegions = [.. body.ExceptionRegions
-            .Where(r => r.Kind == System.Reflection.Metadata.ExceptionRegionKind.Finally)
-            .Select((r, i) => new FinallyRegion(r.TryOffset, r.TryOffset + r.TryLength, r.HandlerOffset, r.HandlerOffset + r.HandlerLength,
-                EntryAlloca(LLVMType.I32, $"finally{i}.next")))];
 
         _argumentTypes = [.. _method.ArgumentTypes];
         _localTypes = [.. _method.GetLocalTypes()];
@@ -145,12 +123,13 @@ internal sealed partial class MethodCompiler
         for (int i = 0; i < _il.Count; i++)
             _indexByOffset[_il[i].Offset] = i;
         FindBlockStarts();
+        ReadExceptionRegions(body);
+        _thisIsNonNull = ThisIsNonNull();
 
         var first = Block(0);
         first.EntryStack = [];
         _worklist.Enqueue(first);
-        while (_worklist.TryDequeue(out var block))
-            Translate(block);
+        TranslateAll();
 
         // The entry block gets allocas until everything is translated, so it's terminated last.
         _entry.Append(new BranchInstruction(first.Block));
@@ -246,12 +225,23 @@ internal sealed partial class MethodCompiler
         }
         else if (!block.EntryStack.SequenceEqual(state))
         {
-            throw new NotSupportedException($"IL_{offset:x4} in {_method} is reached with different types on the stack");
+            // Unmanaged pointers and native ints are interchangeable in IL (C# writes a null
+            // pointer as 0 converted to native int): converted to what the block expects.
+            if (state.Count != block.EntryStack.Count || !state.Zip(block.EntryStack).All(p => p.First == p.Second || IsPointerOrNativeInt(p.First.Kind) && IsPointerOrNativeInt(p.Second.Kind)))
+                throw new NotSupportedException($"IL_{offset:x4} in {_method} is reached with different types on the stack");
+            for (int depth = 0; depth < _stack.Count; depth++)
+            {
+                var (kind, type, _) = block.EntryStack[depth];
+                if (_stack[depth].Kind != kind)
+                    _stack[depth] = new StackValue(Coerce(_stack[depth], type), kind);
+            }
         }
         for (int depth = 0; depth < _stack.Count; depth++)
             _builder.Store(_stack[depth].Value, SpillSlot(depth, _stack[depth].Value.Type));
         return block.Block;
     }
+
+    private static bool IsPointerOrNativeInt(StackKind kind) => kind is StackKind.Ref or StackKind.NativeInt;
 
     private AllocaInstruction SpillSlot(int depth, LLVMType type)
     {
@@ -265,6 +255,7 @@ internal sealed partial class MethodCompiler
     {
         var op = instruction.OpCode;
         object? operand = instruction.Operand;
+        EnterInstruction(instruction.Offset);
         switch (op.Name)
         {
             case "nop":
@@ -461,7 +452,6 @@ internal sealed partial class MethodCompiler
             // Calls
             case "call" or "callvirt":
             {
-                // TODO: callvirt also checks `this` for null, which needs exceptions to report.
                 var target = ResolveMethod(operand);
                 if (_constrained is { } constrained)
                 {
@@ -474,9 +464,15 @@ internal sealed partial class MethodCompiler
                     CallIntrinsic(target);
                     break;
                 }
+                // callvirt checks `this` for null even when it calls directly: C# relies on that.
+                if (op.Name == "callvirt" && !target.IsStatic && !target.OwningType.IsValueType)
+                    NullCheck(This(target));
                 Call(target, null, dispatch: op.Name == "callvirt" && IsOverridable(target));
                 break;
             }
+            case "calli":
+                CallIndirect(_method.Module.ResolveStandaloneMethodSignature(MetadataTokens.EntityHandle((int)operand!), _method.GenericContext));
+                break;
             case "ldstr":
             {
                 var handle = (System.Reflection.Metadata.UserStringHandle)MetadataTokens.Handle((int)operand!);
@@ -492,10 +488,10 @@ internal sealed partial class MethodCompiler
                 var result = IsInstanceOf(instance.Value, type);
                 if (op.Name == "castclass")
                 {
-                    // InvalidCastException: not null, yet not of the type.
+                    // Not null, yet not of the type.
                     var isNotNull = _builder.ICmp(IntPredicate.Ne, instance.Value, new ConstantNull(LLVMType.Ptr));
                     var failed = _builder.ICmp(IntPredicate.Eq, result, new ConstantNull(LLVMType.Ptr));
-                    TrapIf(_builder.Binary(BinaryOp.And, isNotNull, failed));
+                    ThrowIf(_builder.Binary(BinaryOp.And, isNotNull, failed), ThrowKind.InvalidCast);
                     Push(instance.Value, StackKind.Ref);
                 }
                 else
@@ -529,13 +525,14 @@ internal sealed partial class MethodCompiler
                     var reference = CastTarget(type, op.Name);
                     var result = IsInstanceOf(instance.Value, reference);
                     var isNotNull = _builder.ICmp(IntPredicate.Ne, instance.Value, new ConstantNull(LLVMType.Ptr));
-                    TrapIf(_builder.Binary(BinaryOp.And, isNotNull, _builder.ICmp(IntPredicate.Eq, result, new ConstantNull(LLVMType.Ptr))));
+                    ThrowIf(_builder.Binary(BinaryOp.And, isNotNull, _builder.ICmp(IntPredicate.Eq, result, new ConstantNull(LLVMType.Ptr))), ThrowKind.InvalidCast);
                     Push(instance.Value, StackKind.Ref);
                     break;
                 }
-                // NullReferenceException or InvalidCastException: the object must be a boxed value of exactly this type.
+                // The object must be a boxed value of exactly this type.
+                NullCheck(instance);
                 var checkedInstance = IsInstanceOf(instance.Value, valueType);
-                TrapIf(_builder.ICmp(IntPredicate.Eq, checkedInstance, new ConstantNull(LLVMType.Ptr)));
+                ThrowIf(_builder.ICmp(IntPredicate.Eq, checkedInstance, new ConstantNull(LLVMType.Ptr)), ThrowKind.InvalidCast);
                 var address = BoxedValue(checkedInstance);
                 if (op.Name == "unbox")
                     Push(address, StackKind.Ref);
@@ -642,17 +639,16 @@ internal sealed partial class MethodCompiler
                 var elementType = ResolveType(operand);
                 var arrayType = _generator.Context.GetArrayType(elementType, 1, isSzArray: true);
                 var length = Coerce(new StackValue(IntegerValue(Pop()), StackKind.NativeInt), _types.NativeInt);
-                // OverflowException
-                TrapIf(_builder.ICmp(IntPredicate.Slt, length, ConstantInt.Get(_types.NativeInt, 0)));
+                ThrowIf(_builder.ICmp(IntPredicate.Slt, length, ConstantInt.Get(_types.NativeInt, 0)), ThrowKind.Overflow);
+                // Throws OutOfMemoryException rather than return null.
                 var newArray = _generator.GetFunction(_generator.Runtime.NewArray($"newarr {elementType} in {_method}"));
-                var array = _builder.Call(newArray, [_generator.GetTypeInfo(arrayType), length]);
-                // OutOfMemoryException
-                TrapIf(_builder.ICmp(IntPredicate.Eq, array, new ConstantNull(LLVMType.Ptr)));
+                var array = EmitCall(newArray, [_generator.GetTypeInfo(arrayType), length]);
+                _nonNull.Add(array);
                 Push(array, StackKind.Ref);
                 break;
             }
             case "ldlen":
-                Push(_builder.Cast(CastOp.ZExt, ArrayLength(Pop().Value), _types.NativeInt), StackKind.NativeInt);
+                Push(_builder.Cast(CastOp.ZExt, ArrayLength(Pop()), _types.NativeInt), StackKind.NativeInt);
                 break;
             case "ldelem.i1" or "ldelem.u1" or "ldelem.i2" or "ldelem.u2" or "ldelem.i4" or "ldelem.u4" or "ldelem.i8"
                 or "ldelem.i" or "ldelem.r4" or "ldelem.r8" or "ldelem.ref":
@@ -672,40 +668,16 @@ internal sealed partial class MethodCompiler
                 // TODO: .NET checks the array's exact type here for arrays of references (unless readonly.).
                 var elementType = ResolveType(operand);
                 var index = Pop();
-                Push(ElementAddress(Pop().Value, index, elementType), StackKind.Ref);
+                Push(ElementAddress(Pop(), index, elementType), StackKind.Ref);
                 break;
             }
 
             case "sizeof":
                 Push(ConstantInt.Get(LLVMType.I32, _types.SizeOf(ResolveType(operand))), StackKind.Int32);
                 break;
-            // Exceptions: thrown ones trap for now, so only leave runs finally blocks.
-            case "throw" or "rethrow":
-                _builder.Br(TrapBlock());
-                return true;
-            case "leave" or "leave.s":
-            {
-                int target = (int)operand!;
-                _stack.Clear(); // leave empties the evaluation stack
-                var exited = _finallyRegions.Where(r => r.TryContains(instruction.Offset) && !r.TryContains(target)).ToList();
-                _builder.Br(LeaveThrough(exited, 0, target));
-                return true;
-            }
-            case "endfinally":
-            {
-                var region = _finallyRegions.FirstOrDefault(r => r.HandlerContains(instruction.Offset))
-                    ?? throw new NotSupportedException($"endfinally outside a finally block (a fault block's, in {_method})");
-                var unreachable = _function.AppendBlock();
-                var current = _builder.Block!;
-                _builder.PositionAtEnd(unreachable);
-                _builder.Unreachable();
-                _builder.PositionAtEnd(current);
-                var endFinally = _builder.Switch(_builder.Load(LLVMType.I32, region.Next), unreachable);
-                for (int i = 0; i < region.Continuations.Count; i++)
-                    endFinally.AddCase(ConstantInt.Get(LLVMType.I32, i), region.Continuations[i]);
-                region.EndFinallys.Add(endFinally);
-                return true;
-            }
+            // Exceptions
+            case "throw" or "rethrow" or "leave" or "leave.s" or "endfinally" or "endfilter":
+                return TranslateExceptionInstruction(op.Name, instruction.Offset, operand);
             default:
                 throw new NotSupportedException($"the {op.Name} instruction (in {_method})");
         }
@@ -728,7 +700,13 @@ internal sealed partial class MethodCompiler
     private FieldDesc ResolveField(object? token) => _method.Module.ResolveField(MetadataTokens.EntityHandle((int)token!), _method.GenericContext);
     private TypeDesc ResolveType(object? token) => _method.Module.ResolveType(MetadataTokens.EntityHandle((int)token!), _method.GenericContext);
 
-    private void LoadArgument(int index) => _stack.Add(LoadValue(_argumentSlots[index], _argumentTypes[index]));
+    private void LoadArgument(int index)
+    {
+        var value = LoadValue(_argumentSlots[index], _argumentTypes[index]);
+        if (index == 0 && _thisIsNonNull)
+            _nonNull.Add(value.Value);
+        _stack.Add(value);
+    }
 
     private void LoadLocal(int index) => _stack.Add(LoadValue(_localSlots[index], _localTypes[index]));
 
@@ -797,6 +775,8 @@ internal sealed partial class MethodCompiler
     {
         if (field.IsStatic)
             throw new NotSupportedException($"ldfld and stfld of static field {field} (in {_method})");
+        if (!field.OwningType.IsValueType)
+            NullCheck(instance);
         Value address = instance.Kind == StackKind.ValueType ? instance.Value : Address(instance);
         int offset = FieldLayoutOf(field).Offset;
         return offset == 0 ? address : _builder.GetElementPtr(LLVMType.I8, address, [ConstantInt.Get(_types.NativeInt, offset)]);
@@ -810,7 +790,7 @@ internal sealed partial class MethodCompiler
         var type = field.OwningType;
         bool inOwnStaticConstructor = _method.IsStaticConstructor && _method.OwningType == type;
         if (!inOwnStaticConstructor && _generator.GetStaticConstructorCheck(type) is { } check)
-            _builder.Call(check, []);
+            EmitCall(check, []);
         return _generator.GetStaticField(field);
     }
 
@@ -913,7 +893,7 @@ internal sealed partial class MethodCompiler
         Push(_builder.Binary(integerOp, a, b), resultKind);
     }
 
-    /// <summary>div, rem and their unsigned forms, trapping where .NET would throw.</summary>
+    /// <summary>div, rem and their unsigned forms, throwing where .NET does.</summary>
     private void Division(BinaryOp integerOp, BinaryOp? floatOp)
     {
         var right = Pop();
@@ -927,16 +907,15 @@ internal sealed partial class MethodCompiler
 
         var (a, b, kind) = Unify(left, right);
         var type = (IntegerType)a.Type;
-        // DivideByZeroException
         if (b is not ConstantInt { Value.IsZero: false })
-            TrapIf(_builder.ICmp(IntPredicate.Eq, b, ConstantInt.Get(type, 0)));
-        // OverflowException: MinValue / -1 doesn't fit (and rem would overflow computing it)
+            ThrowIf(_builder.ICmp(IntPredicate.Eq, b, ConstantInt.Get(type, 0)), ThrowKind.DivideByZero);
+        // MinValue / -1 doesn't fit (and rem would overflow computing it).
         bool signed = integerOp is BinaryOp.SDiv or BinaryOp.SRem;
         if (signed && !(b is ConstantInt divisor && divisor.Value != -1))
         {
             var isMin = _builder.ICmp(IntPredicate.Eq, a, ConstantInt.Get(type, BigInteger.MinusOne << (type.Bits - 1)));
             var isMinusOne = _builder.ICmp(IntPredicate.Eq, b, ConstantInt.Get(type, -1));
-            TrapIf(_builder.Binary(BinaryOp.And, isMin, isMinusOne));
+            ThrowIf(_builder.Binary(BinaryOp.And, isMin, isMinusOne), ThrowKind.Overflow);
         }
         Push(_builder.Binary(integerOp, a, b), kind);
     }
@@ -1055,29 +1034,61 @@ internal sealed partial class MethodCompiler
     /// </summary>
     private void Call(MethodDesc target, Value? self, bool dispatch)
     {
-        var argumentTypes = target.ArgumentTypes;
-        var arguments = new Value[argumentTypes.Length];
+        var arguments = PopArguments(target.ArgumentTypes, self);
+        Value callee = !dispatch ? _generator.GetFunction(target)
+            : target.OwningType.IsInterface ? InterfaceMethod(arguments[0], target)
+            : VirtualMethod(arguments[0], target);
+        CallAndPush(_generator.SignatureOf(target), callee, arguments, target.Signature.ReturnType);
+    }
+
+    /// <summary>The stack value `this` will be for a call to the instance method, with its arguments on the stack above it.</summary>
+    private StackValue This(MethodDesc target)
+    {
+        int self = _stack.Count - 1 - target.Signature.ParameterTypes.Length;
+        if (self < 0)
+            throw new BadImageFormatException($"{_method} calls {target} with too few values on the stack");
+        return _stack[self];
+    }
+
+    /// <summary>Pops arguments of the types, the last one first; self, if given, is the first instead of a value from the stack.</summary>
+    private Value[] PopArguments(IReadOnlyList<TypeDesc> argumentTypes, Value? self)
+    {
+        var arguments = new Value[argumentTypes.Count];
         int first = self != null ? 1 : 0;
         for (int i = arguments.Length - 1; i >= first; i--)
             arguments[i] = Argument(Pop(), argumentTypes[i]);
         if (self != null)
             arguments[0] = self;
+        return arguments;
+    }
 
-        var type = _generator.SignatureOf(target);
-        Value callee = !dispatch ? _generator.GetFunction(target)
-            : target.OwningType.IsInterface ? InterfaceMethod(arguments[0], target)
-            : VirtualMethod(arguments[0], target);
-        var returnType = target.Signature.ReturnType;
-        if (_generator.ReturnsThroughPointer(target))
+    /// <summary>Calls the callee and pushes what it returns: a struct through a temporary it writes to (the hidden first argument).</summary>
+    private void CallAndPush(FunctionType type, Value callee, Value[] arguments, TypeDesc returnType)
+    {
+        if (_types.IsStruct(returnType))
         {
             var result = Temporary(returnType);
-            _builder.Call(type, callee, [result, .. arguments]);
+            EmitCall(type, callee, [result, .. arguments]);
             _stack.Add(new StackValue(result, StackKind.ValueType, returnType));
             return;
         }
-        var call = _builder.Call(type, callee, [.. arguments]);
+        var call = EmitCall(type, callee, [.. arguments]);
         if (call.Type is not VoidType)
             _stack.Add(ToStack(call, returnType));
+    }
+
+    /// <summary>calli: calls the function pointer on the stack, with the arguments below it.</summary>
+    private void CallIndirect(System.Reflection.Metadata.MethodSignature<TypeDesc> signature)
+    {
+        if (signature.Header.IsInstance)
+            throw new NotSupportedException($"calli with `this` (in {_method})");
+        bool unmanaged = signature.Header.CallingConvention is not (System.Reflection.Metadata.SignatureCallingConvention.Default
+            or System.Reflection.Metadata.SignatureCallingConvention.VarArgs);
+        if (unmanaged && (_types.IsStruct(signature.ReturnType) || signature.ParameterTypes.Any(_types.IsStruct)))
+            throw new NotSupportedException($"structs as parameters or the return value of unmanaged function pointers (in {_method})");
+        var function = Address(Pop());
+        var arguments = PopArguments(signature.ParameterTypes, null);
+        CallAndPush(_generator.SignatureOf(signature.ParameterTypes, signature.ReturnType), function, arguments, signature.ReturnType);
     }
 
     /// <summary>Whether a call to the method could end up in an override instead.</summary>
@@ -1093,9 +1104,8 @@ internal sealed partial class MethodCompiler
     {
         if (instruction == "call")
             throw new NotSupportedException($"static virtual interface methods ({target}, in {_method})");
+        This(target);
         int self = _stack.Count - 1 - target.Signature.ParameterTypes.Length;
-        if (self < 0)
-            throw new BadImageFormatException($"{_method} calls {target} with too few values on the stack");
         var pointer = Address(_stack[self]);
         if (type is MetadataType { IsValueType: true } valueType)
         {
@@ -1111,6 +1121,7 @@ internal sealed partial class MethodCompiler
         else
         {
             _stack[self] = new StackValue(_builder.Load(LLVMType.Ptr, pointer), StackKind.Ref);
+            NullCheck(_stack[self]);
         }
         Call(target, null, dispatch: IsOverridable(target));
     }
@@ -1172,13 +1183,12 @@ internal sealed partial class MethodCompiler
         return temporary;
     }
 
-    /// <summary>A new object of the type (its header set, its fields zero), trapping if the heap is full.</summary>
+    /// <summary>A new object of the type (its header set, its fields zero). The runtime throws OutOfMemoryException if the heap is full.</summary>
     private Value NewObject(MetadataType type)
     {
         var newObject = _generator.GetFunction(_generator.Runtime.NewObject($"creating a {type} in {_method}"));
-        var instance = _builder.Call(newObject, [_generator.GetTypeInfo(type)]);
-        // OutOfMemoryException
-        TrapIf(_builder.ICmp(IntPredicate.Eq, instance, new ConstantNull(LLVMType.Ptr)));
+        var instance = EmitCall(newObject, [_generator.GetTypeInfo(type)]);
+        _nonNull.Add(instance);
         return instance;
     }
 
@@ -1216,17 +1226,21 @@ internal sealed partial class MethodCompiler
         _ => System.Reflection.Metadata.PrimitiveTypeCode.Object,
     });
 
-    private Value ArrayLength(Value array) =>
-        _builder.Load(LLVMType.I32, _builder.GetElementPtr(LLVMType.I8, array, [ConstantInt.Get(_types.NativeInt, _generator.ArrayLayout().LengthOffset)]));
+    /// <summary>The array's length, after checking it isn't null.</summary>
+    private Value ArrayLength(StackValue array)
+    {
+        NullCheck(array);
+        return _builder.Load(LLVMType.I32, _builder.GetElementPtr(LLVMType.I8, array.Value, [ConstantInt.Get(_types.NativeInt, _generator.ArrayLayout().LengthOffset)]));
+    }
 
-    /// <summary>An element's address, trapping if the index is out of range (IndexOutOfRangeException).</summary>
-    private Value ElementAddress(Value array, StackValue index, TypeDesc elementType)
+    /// <summary>An element's address, throwing if the array is null or the index out of range.</summary>
+    private Value ElementAddress(StackValue array, StackValue index, TypeDesc elementType)
     {
         var i = Coerce(new StackValue(IntegerValue(index), IntegerKind(index)), _types.NativeInt);
         var length = _builder.Cast(CastOp.ZExt, ArrayLength(array), _types.NativeInt);
         // Unsigned, so a negative index is out of range too.
-        TrapIf(_builder.ICmp(IntPredicate.Uge, i, length));
-        var elements = _builder.GetElementPtr(LLVMType.I8, array, [ConstantInt.Get(_types.NativeInt, _generator.ArrayLayout().ElementsOffset)]);
+        ThrowIf(_builder.ICmp(IntPredicate.Uge, i, length), ThrowKind.IndexOutOfRange);
+        var elements = _builder.GetElementPtr(LLVMType.I8, array.Value, [ConstantInt.Get(_types.NativeInt, _generator.ArrayLayout().ElementsOffset)]);
         var offset = _builder.Binary(BinaryOp.Mul, i, ConstantInt.Get(_types.NativeInt, _types.SizeOf(elementType)),
             ArithmeticFlags.NoUnsignedWrap | ArithmeticFlags.NoSignedWrap);
         return _builder.GetElementPtr(LLVMType.I8, elements, [offset]);
@@ -1236,21 +1250,21 @@ internal sealed partial class MethodCompiler
     {
         var index = Pop();
         var array = Pop();
-        _stack.Add(LoadValue(ElementAddress(array.Value, index, elementType), elementType));
+        _stack.Add(LoadValue(ElementAddress(array, index, elementType), elementType));
     }
 
     private void StoreElement(TypeDesc elementType)
     {
         var value = Pop();
         var index = Pop();
-        var array = Pop().Value;
+        var array = Pop();
         var address = ElementAddress(array, index, elementType);
         bool isObjectReference = elementType is MetadataType { IsValueType: false } or Csosc.TypeSystem.ArrayType;
         if (isObjectReference && value.Value is not ConstantNull)
         {
-            // ArrayTypeMismatchException: with covariance, an object[] can really be a string[].
+            // With covariance, an object[] can really be a string[].
             var canStore = _generator.GetFunction(_generator.Runtime.CanStore($"stelem in {_method}"));
-            TrapIf(_builder.ICmp(IntPredicate.Eq, _builder.Call(canStore, [array, value.Value]), ConstantInt.Get(LLVMType.I8, 0)));
+            ThrowIf(_builder.ICmp(IntPredicate.Eq, _builder.Call(canStore, [array.Value, value.Value]), ConstantInt.Get(LLVMType.I8, 0)), ThrowKind.ArrayTypeMismatch);
         }
         StoreValue(value, address, elementType);
     }
@@ -1302,38 +1316,7 @@ internal sealed partial class MethodCompiler
         _builder.Store(Coerce(value, type), address, TakeAlignment(), TakeVolatile());
     }
 
-    /// <summary>
-    /// Where leave goes to reach target: through each exited finally block (innermost first),
-    /// then the target. Each finally block is entered with Next set to the continuation that
-    /// goes on from it.
-    /// </summary>
-    private BasicBlock LeaveThrough(List<FinallyRegion> exited, int index, int target)
-    {
-        if (index == exited.Count)
-            return Successor(target);
-
-        var region = exited[index];
-        var continuation = LeaveThrough(exited, index + 1, target);
-        int number = region.Continuations.IndexOf(continuation);
-        if (number < 0)
-        {
-            number = region.Continuations.Count;
-            region.Continuations.Add(continuation);
-            foreach (var endFinally in region.EndFinallys)
-                endFinally.AddCase(ConstantInt.Get(LLVMType.I32, number), continuation);
-        }
-
-        var current = _builder.Block;
-        var enter = _function.AppendBlock();
-        _builder.PositionAtEnd(enter);
-        _builder.Store(ConstantInt.Get(LLVMType.I32, number), region.Next);
-        _builder.Br(Successor(region.HandlerStart));
-        if (current != null)
-            _builder.PositionAtEnd(current);
-        return enter;
-    }
-
-    /// <summary>Continues in a new block when the condition is false; traps when it's true.</summary>
+    /// <summary>Continues in a new block when the condition is false; traps when it's true (where verifiable code can't get to).</summary>
     private void TrapIf(Value condition)
     {
         var continuation = _function.AppendBlock();

@@ -194,6 +194,52 @@ public class ModuleWriterTests
         LLVMTools.Verify(ModuleWriter.Write(module));
     }
 
+    [Fact]
+    public void WritesExceptionHandling()
+    {
+        var module = new Module();
+        var ptr = LLVMType.Ptr;
+        var landingPadType = new StructType([ptr, I32]);
+        var personality = module.AddFunction("personality", new FunctionType(I32, [], isVarArg: true));
+        var mayThrow = module.AddFunction("may_throw", new FunctionType(I32, [I32]));
+        var typeInfo = module.AddGlobalVariable("type_info", LLVMType.I8);
+        var f = module.AddFunction("f", new FunctionType(I32, []));
+        f.Personality = personality;
+        var entry = f.AppendBlock("entry");
+        var ok = f.AppendBlock("ok");
+        var pad = f.AppendBlock("pad");
+        var b = new IRBuilder();
+
+        b.PositionAtEnd(entry);
+        var result = b.Invoke(mayThrow.FunctionType, mayThrow, [ConstantInt.Get(I32, 1)], ok, pad, name: "result");
+        b.PositionAtEnd(ok);
+        b.Ret(result);
+        b.PositionAtEnd(pad);
+        var landingPad = b.LandingPad(landingPadType, isCleanup: true, "lp");
+        landingPad.AddCatch(typeInfo);
+        landingPad.AddCatch(new ConstantNull(ptr));
+        var exception = b.ExtractValue(landingPad, 0, "exception");
+        b.Resume(b.InsertValue(new Poison(landingPadType), exception, 0, "again"));
+
+        string ir = ModuleWriter.Write(module).ReplaceLineEndings("\n");
+        Assert.Contains("define i32 @f() personality ptr @personality {", ir);
+        Assert.Contains("""
+              %result = invoke i32 @may_throw(i32 1)
+                      to label %ok unwind label %pad
+            """, ir);
+        Assert.Contains("""
+              %lp = landingpad { ptr, i32 } cleanup
+                      catch ptr @type_info
+                      catch ptr null
+              %exception = extractvalue { ptr, i32 } %lp, 0
+              %again = insertvalue { ptr, i32 } poison, ptr %exception, 0
+              resume { ptr, i32 } %again
+            """, ir);
+        LLVMTools.Verify(ir);
+        Assert.Throws<ArgumentException>(() => new ExtractValueInstruction(landingPad, 2));
+        Assert.Throws<ArgumentException>(() => new InsertValueInstruction(landingPad, ConstantInt.Get(I32, 0), 0));
+    }
+
     /// <summary>Builds an iterative factorial, then has lli run it.</summary>
     [Fact]
     public void WritesIRThatRuns()

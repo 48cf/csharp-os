@@ -158,6 +158,15 @@ internal sealed class ModuleDesc : IDisposable
         }
     }
 
+    /// <summary>A standalone method signature token (calli's), with generic parameters substituted from the context.</summary>
+    public MethodSignature<TypeDesc> ResolveStandaloneMethodSignature(EntityHandle handle, GenericContext context = default)
+    {
+        if (handle.Kind != HandleKind.StandaloneSignature)
+            throw new BadImageFormatException($"{Path}: a {handle.Kind} token where a signature was expected");
+        var signature = Metadata.GetStandaloneSignature((StandaloneSignatureHandle)handle).DecodeMethodSignature(SignatureProvider, null);
+        return context.IsEmpty ? signature : Context.Instantiate(signature, context);
+    }
+
     /// <summary>A field token: a definition here, or a reference to one elsewhere (maybe of an instantiated type).</summary>
     public FieldDesc ResolveField(EntityHandle handle, GenericContext context = default)
     {

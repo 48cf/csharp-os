@@ -169,8 +169,21 @@ internal sealed class ReachabilityScanner
         foreach (var region in body.ExceptionRegions)
         {
             pending.Push(indexByOffset[region.HandlerOffset]);
-            if (region.Kind == System.Reflection.Metadata.ExceptionRegionKind.Filter)
+            // The landing pads' personality routine, and what their dispatch calls: the catch
+            // clauses' types are checked against, and an exception a filter rejects is thrown on.
+            Reach(_runtime.Personality($"exception handling in {method}"), method);
+            if (region.Kind == ExceptionRegionKind.Catch)
+            {
+                var catchType = method.Module.ResolveType(region.CatchType, method.GenericContext);
+                _types.Add(catchType);
+                if (catchType != method.Module.Context.GetWellKnownType("System", "Object"))
+                    Reach(_runtime.IsInstanceOf($"catching {catchType} in {method}"), method);
+            }
+            else if (region.Kind == ExceptionRegionKind.Filter)
+            {
                 pending.Push(indexByOffset[region.FilterOffset]);
+                Reach(_runtime.Throw($"the filter in {method}"), method);
+            }
         }
         var visited = new HashSet<int>();
         while (pending.TryPop(out int index))
@@ -219,11 +232,40 @@ internal sealed class ReachabilityScanner
         var context = method.GenericContext;
         var op = instruction.OpCode;
         if (op == OpCodes.Stelem_Ref)
+        {
             Reach(_runtime.CanStore($"stelem.ref in {method}"), method);
+            Throws(ThrowKind.ArrayTypeMismatch, op, method);
+        }
+        switch (op.Name!)
+        {
+            case "throw" or "rethrow":
+                Reach(_runtime.Throw($"{op.Name} in {method}"), method);
+                break;
+            case "div" or "rem":
+                Throws(ThrowKind.DivideByZero, op, method);
+                Throws(ThrowKind.Overflow, op, method);
+                break;
+            case "div.un" or "rem.un":
+                Throws(ThrowKind.DivideByZero, op, method);
+                break;
+            case "newarr":
+                Throws(ThrowKind.Overflow, op, method);
+                break;
+            case "ldlen":
+                Throws(ThrowKind.NullReference, op, method);
+                break;
+            case { } name when name.StartsWith("ldelem", StringComparison.Ordinal) || name.StartsWith("stelem", StringComparison.Ordinal):
+                Throws(ThrowKind.NullReference, op, method);
+                Throws(ThrowKind.IndexOutOfRange, op, method);
+                break;
+        }
         switch (op.OperandType)
         {
             case OperandType.InlineMethod:
                 var target = module.ResolveMethod(Token(instruction), context);
+                // callvirt checks `this` for null (C# relies on it for every call on an object).
+                if (op == OpCodes.Callvirt && !target.IsStatic && !target.OwningType.IsValueType)
+                    Throws(ThrowKind.NullReference, op, method);
                 if (op == OpCodes.Newobj && !target.OwningType.IsValueType)
                 {
                     Construct(target.OwningType, method);
@@ -253,6 +295,8 @@ internal sealed class ReachabilityScanner
                 _fields.Add(field);
                 if (field.IsStatic)
                     UseStatics(field.OwningType, method);
+                else if (!field.OwningType.IsValueType)
+                    Throws(ThrowKind.NullReference, op, method);
                 break;
 
             case OperandType.InlineType:
@@ -267,11 +311,21 @@ internal sealed class ReachabilityScanner
                 else if (op == OpCodes.Stelem && type is not MetadataType { IsValueType: true })
                 {
                     Reach(_runtime.CanStore($"stelem {type} in {method}"), method);
+                    Throws(ThrowKind.ArrayTypeMismatch, op, method);
                 }
                 else if (op == OpCodes.Box && type is MetadataType { IsValueType: true } boxed)
+                {
                     Construct(boxed, method);
+                }
                 else if (op == OpCodes.Isinst || op == OpCodes.Castclass || op == OpCodes.Unbox_Any || op == OpCodes.Unbox)
+                {
                     Reach(_runtime.IsInstanceOf($"{op.Name} {type} in {method}"), method);
+                    if (op != OpCodes.Isinst)
+                        Throws(ThrowKind.InvalidCast, op, method);
+                    // Unboxing null to a value type.
+                    if ((op == OpCodes.Unbox || op == OpCodes.Unbox_Any) && type is MetadataType { IsValueType: true })
+                        Throws(ThrowKind.NullReference, op, method);
+                }
                 break;
 
             case OperandType.InlineString: // ldstr: a string object exists
@@ -290,6 +344,10 @@ internal sealed class ReachabilityScanner
                 break;
         }
     }
+
+    /// <summary>The instruction can throw one of the exceptions compiled code checks for: its throw helper is reachable.</summary>
+    private void Throws(ThrowKind kind, OpCode op, MethodDesc method) =>
+        Reach(_runtime.ThrowHelper(kind, $"{op.Name} in {method}"), method);
 
     /// <summary>call, callvirt, ldftn or ldvirtftn of the method, or newobj with it as the constructor.</summary>
     private void CallMethod(MethodDesc target, OpCode op, MethodDesc method)

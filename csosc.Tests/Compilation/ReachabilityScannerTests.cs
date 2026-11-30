@@ -96,9 +96,12 @@ public class ReachabilityScannerTests
         Assert.Equal(
             ["int Program.Main()", "void* Csos.Runtime.Objects.New(Csos.Runtime.TypeInfo*)", "void Point..ctor(int)", "int Point.GetX()",
              "void* Csos.Runtime.Heap.Alloc(nuint)", "void object..ctor()"],
-            // Csos.Runtime's memcpy and friends are exported, so roots of their own.
-            reachability.Methods.Where(m => m.Method.OwningType.ToString() != "Csos.Runtime.Memory").Select(m => m.Method.ToString()));
-        Assert.Equal(["Point"], reachability.ConstructedTypes.Select(t => t.ToString()));
+            // Leaving out Csos.Runtime's memcpy and friends, exported so roots of their own, and
+            // the exceptions New and the callvirt to GetX can throw.
+            reachability.Methods.Where(m => m.Method.OwningType.ToString() is "Program" or "Point" or "object" or "Csos.Runtime.Objects" or "Csos.Runtime.Heap")
+                .Select(m => m.Method.ToString()));
+        Assert.Contains(reachability.Methods, m => m.Method.ToString() == "void Csos.Runtime.ThrowHelpers.ThrowNullReferenceException()");
+        Assert.Equal(["Point"], reachability.ConstructedTypes.Where(t => t.Namespace == "").Select(t => t.ToString()));
         Assert.Contains(reachability.Fields, f => f.Name == "_x");
     }
 
@@ -225,7 +228,7 @@ public class ReachabilityScannerTests
         Assert.Contains("void Box<int>..ctor(int)", methods);
         Assert.Contains("int Box<int>.Get()", methods);
         Assert.DoesNotContain(methods, m => m.Contains("Unused") || m.Contains("<T>") || m.Contains("!"));
-        Assert.Equal(["Box<int>"], reachability.ConstructedTypes.Select(t => t.ToString()));
+        Assert.Equal(["Box<int>"], reachability.ConstructedTypes.Where(t => t.Namespace == "").Select(t => t.ToString()));
         Assert.Contains(reachability.Fields, f => f.ToString() == "int Box<int>._value");
     }
 
