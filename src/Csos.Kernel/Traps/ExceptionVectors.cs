@@ -1,3 +1,4 @@
+using Csos.Kernel.Interrupts;
 using System;
 using System.Runtime.InteropServices;
 using Csos.Hardware;
@@ -129,7 +130,7 @@ internal static unsafe class ExceptionVectors
 
     private static void Handle(ExceptionFrame* frame)
     {
-        using var noAllocation = Heap.ForbidAllocation();
+        using var noAllocation = InterruptState.EnterHandler();
         if ((frame->KindAndStack & ExceptionFrame.OnExceptionStack) != 0)
         {
             Log.Write("csos: panic: an exception in an exception handler\n");

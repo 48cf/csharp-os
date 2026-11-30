@@ -1,3 +1,4 @@
+using Csos.Kernel.Interrupts;
 using System.Runtime.InteropServices;
 using Csos.Hardware;
 using Csos.Hardware.RiscV;
@@ -95,12 +96,12 @@ internal static unsafe class TrapVectors
             return;
         if (frame->Stack == TrapFrame.StackInterrupt && InterruptController != null)
         {
-            using (Heap.ForbidAllocation())
+            using (InterruptState.EnterHandler())
                 InterruptController.HandleInterrupt((int)(frame->Scause & 0x3F));
             Scheduler.OnInterruptEnd();
             return;
         }
-        using var noAllocation = Heap.ForbidAllocation();
+        using var noAllocation = InterruptState.EnterHandler();
         if (frame->Stack == TrapFrame.StackNested)
             Log.Write("csos: panic: a trap in a trap handler\n");
         Fault(frame);

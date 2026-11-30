@@ -1,3 +1,4 @@
+using Csos.Kernel.Interrupts;
 using Csos.Kernel.Threading;
 using Csos.Runtime;
 
@@ -19,6 +20,7 @@ internal static unsafe class KernelHeap
         // it's held, so a collection runs uninterrupted), and what it takes as it grows.
         s_lock = new SpinLock("heap");
         Heap.SetLock(&Lock, &Unlock);
+        InterruptState.Initialize();
         PhysicalMemory.EnableLocking();
         Paging.EnableLocking();
         Log.EnableLocking();

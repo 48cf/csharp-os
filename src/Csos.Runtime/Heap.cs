@@ -87,7 +87,7 @@ public static unsafe class Heap
     private static ulong* AllocatedBits(SmallSpan* span) => (ulong*)(span + 1);
     private static ulong* MarkBits(SmallSpan* span) => (ulong*)(span + 1) + BitmapWords;
 
-    private static int _allocationForbidden;
+    private static delegate*<bool> _mayAllocate;
 
     private static delegate*<bool> _lock;
     private static delegate*<bool, void> _unlock;
@@ -113,21 +113,11 @@ public static unsafe class Heap
     }
 
     /// <summary>
-    /// Until the guard is disposed, allocating fails fast: for interrupt handlers, which may
-    /// interrupt an allocation (and the heap isn't reentrant).
-    /// <c>using (Heap.ForbidAllocation()) { ... }</c>.
+    /// Has allocating ask mayAllocate first, failing fast if it says no: the kernel says no in an
+    /// interrupt handler, which may have interrupted an allocation (the heap isn't reentrant), on
+    /// whichever processor allocates.
     /// </summary>
-    public static AllocationForbidden ForbidAllocation()
-    {
-        _allocationForbidden++;
-        return default;
-    }
-
-    /// <summary>From Heap.ForbidAllocation: disposing it allows allocating again.</summary>
-    public readonly ref struct AllocationForbidden
-    {
-        public void Dispose() => _allocationForbidden--;
-    }
+    public static void SetAllocationCheck(delegate*<bool> mayAllocate) => _mayAllocate = mayAllocate;
 
     /// <summary>How many bytes of address space the heap has.</summary>
     public static nuint Size => (nuint)(_end - _start);
@@ -190,7 +180,7 @@ public static unsafe class Heap
     /// </summary>
     public static void* Alloc(nuint size)
     {
-        if (_allocationForbidden > 0)
+        if (_mayAllocate != null && !_mayAllocate())
             Environment.FailFast("allocating where nothing may allocate (in an interrupt handler?)");
         bool locked = Lock();
         void* memory = AllocLocked(size);

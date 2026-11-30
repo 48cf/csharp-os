@@ -101,7 +101,7 @@ internal static unsafe class Idt
 
     private static void Handle(InterruptFrame* frame)
     {
-        using var noAllocation = Heap.ForbidAllocation();
+        using var noAllocation = InterruptState.EnterHandler();
         int vector = (int)frame->Vector;
         var handler = s_handlers[vector];
         if (IrqVectors.PinFor(vector) is { } pin)
