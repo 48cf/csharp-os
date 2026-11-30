@@ -3,11 +3,14 @@
 // (Csos.Kernel.Interrupts.ExceptionVectors.Dispatch) with it, and returns to it (with whatever
 // Dispatch changed in it: ELR, to step over a brk, say).
 //
-// The kernel runs on SP_EL0 (entry.S), so taking an exception switches to SP_EL1: a stack of its
-// own, which is good even when the kernel's stack isn't (it overflowed into its guard page). The
-// table's "current EL with SP0" entries are the usual ones; its "current EL with SPx" entries are
-// for an exception taken while already on the exception stack (a fault in a handler). Exceptions
-// from lower ELs or AArch32 don't happen: csos has no user mode.
+// The kernel runs on SP_EL0 (entry.S), so taking an exception switches to SP_EL1. A synchronous
+// exception or an SError stays there: on a stack of its own, which is good even when the kernel's
+// stack isn't (it overflowed into its guard page). An IRQ or FIQ goes back to SP_EL0, and its
+// frame goes on the interrupted thread's own stack, as on x86-64: its handler may switch threads
+// at the end (preempting this one), and the frame stays on the thread's stack until it's resumed.
+// The table's "current EL with SP0" entries are the usual ones; its "current EL with SPx" entries
+// are for an exception taken while already on the exception stack (a fault in a handler).
+// Exceptions from lower ELs or AArch32 don't happen: csos has no user mode.
 //
 // Under VHE (Limine enters at EL2 when it can), the _EL1 registers named here are the EL2 ones.
 
@@ -43,6 +46,17 @@
     b exception_common
 .endm
 
+// An entry for an IRQ or FIQ from SP_EL0: back to SP_EL0, which is its frame's stack.
+.macro interrupt_entry kind
+    .balign 0x80
+    msr spsel, #0
+    sub sp, sp, #FRAME_SIZE
+    stp x0, x1, [sp, #0]
+    mov x0, #\kind
+    add x1, sp, #FRAME_SIZE
+    b exception_common
+.endm
+
 // An entry for exceptions that can't happen (from a lower EL): stop.
 .macro unexpected
     .balign 0x80
@@ -56,8 +70,8 @@
 csos_exception_vectors:
     // Current EL, SP_EL0: the kernel's usual state.
     entry EXCEPTION_SYNC, 0
-    entry EXCEPTION_IRQ, 0
-    entry EXCEPTION_FIQ, 0
+    interrupt_entry EXCEPTION_IRQ
+    interrupt_entry EXCEPTION_FIQ
     entry EXCEPTION_SERROR, 0
     // Current EL, SPx: taken on the exception stack.
     entry EXCEPTION_SYNC, 1
@@ -186,7 +200,8 @@ exception_common:
     ldp q30, q31, [sp, #(FRAME_GENERAL + 480)]
 
     // ELR and SPSR as Dispatch left them. (The stack pointer isn't restored: Dispatch can't
-    // move the interrupted code's stack.)
+    // move the interrupted code's stack. Popping the frame off whichever stack it's on, SP_EL1's
+    // or SP_EL0's, leaves that stack as it was; eret returns to SP_EL0, as SPSR says.)
     ldp x2, x3, [sp, #256]
     msr elr_el1, x2
     msr spsr_el1, x3

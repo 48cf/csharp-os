@@ -30,9 +30,16 @@ internal unsafe struct TrapFrame
     public ulong Scause;
     /// <summary>The faulting address (for page faults and misaligned accesses), or the instruction (for an illegal one).</summary>
     public ulong Stval;
-    /// <summary>Whether the trap was taken on the trap stack already (while handling another).</summary>
-    public ulong Nested;
+    /// <summary>Where the frame is: one of the Stack* constants.</summary>
+    public ulong Stack;
     private ulong _padding;
+
+    /// <summary>An exception, taken from a thread's stack onto the trap stack.</summary>
+    public const ulong StackException = 0;
+    /// <summary>A trap taken while handling an exception, on the trap stack already.</summary>
+    public const ulong StackNested = 1;
+    /// <summary>An interrupt, whose frame is on the interrupted thread's stack.</summary>
+    public const ulong StackInterrupt = 2;
 
     public static ulong* Registers(TrapFrame* frame) => (ulong*)&frame->X;
 }
@@ -82,12 +89,12 @@ internal static unsafe class TrapVectors
         if (!Arch.IsRiscV64)
             return;
         using var noAllocation = Heap.ForbidAllocation();
-        if ((frame->Scause & InterruptBit) != 0 && frame->Nested == 0 && InterruptController != null)
+        if (frame->Stack == TrapFrame.StackInterrupt && InterruptController != null)
         {
             InterruptController.HandleInterrupt((int)(frame->Scause & 0x3F));
             return;
         }
-        if (frame->Nested != 0)
+        if (frame->Stack == TrapFrame.StackNested)
             Log.Write("csos: panic: a trap in a trap handler\n");
         Fault(frame);
     }

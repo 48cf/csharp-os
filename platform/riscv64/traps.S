@@ -3,19 +3,28 @@
 // (Csos.Kernel.Interrupts.TrapVectors.Dispatch) with it, and returns to it (with whatever
 // Dispatch changed in it: sepc, to step over an ebreak, say).
 //
-// Traps run on a stack of their own: sscratch holds its top, and entry swaps it with sp. While a
-// trap is being handled, sscratch is 0, so a trap in a handler (a fault: interrupts stay off)
-// stays on the trap stack, below the first one's frame. The kernel has no user mode, so every
-// trap is from S-mode.
+// Exceptions run on a stack of their own: sscratch holds its top, and entry swaps it with sp.
+// While an exception is being handled, sscratch is 0, so a trap in a handler (a fault: interrupts
+// stay off) stays on the trap stack, below the first one's frame. Interrupts go back to the
+// interrupted thread's own stack, as on x86-64, leaving sscratch the trap stack's top: an
+// interrupt's handler may switch threads at the end (preempting this one), and the frame stays on
+// the thread's stack until it's resumed. The kernel has no user mode, so every trap is from S-mode.
 
 // The frame, from its lowest address (Csos.Kernel.Interrupts.TrapFrame):
 //   x0 to x31        the interrupted code's registers (x0's slot is unused; x2's is its sp)
 //   sepc, sstatus    where it was, and its status
 //   scause, stval    why the trap was taken (bit 63: an interrupt), and the faulting address or instruction
-//   nested, padding  whether it was taken on the trap stack already
+//   stack, padding   where the frame is: STACK_* (what was taken on the trap stack, and how)
 //   f0 to f31, fcsr  its FP state, which compiled C# uses too (not in the C# struct)
 #define FRAME_GENERAL 304
 #define FRAME_SIZE (FRAME_GENERAL + 32 * 8 + 16)
+
+// An exception, taken from the thread's stack onto the trap stack.
+#define STACK_EXCEPTION 0
+// A trap taken while handling an exception, on the trap stack already.
+#define STACK_NESTED 1
+// An interrupt, whose frame is on the interrupted thread's stack.
+#define STACK_INTERRUPT 2
 
     .section .text
     .balign 4
@@ -33,15 +42,33 @@ csos_trap_entry:
     sd t0, 40(sp)
     addi t0, sp, FRAME_SIZE
     sd t0, 16(sp)
-    li t0, 1
+    li t0, STACK_NESTED
     j 2f
-1:  // From the kernel's own stack: sscratch has its sp. Traps from now on stay on this stack.
+1:  // From a thread's stack: sscratch has its sp, and sp is the trap stack's top. The word below
+    // the top keeps t0 while scause says which this is.
+    sd t0, -8(sp)
+    csrr t0, scause
+    bltz t0, 4f
+    // An exception. Traps from now on stay on the trap stack.
+    ld t0, -8(sp)
     addi sp, sp, -FRAME_SIZE
     sd t0, 40(sp)
     csrr t0, sscratch
     sd t0, 16(sp)
     csrw sscratch, zero
-    li t0, 0
+    li t0, STACK_EXCEPTION
+    j 2f
+4:  // An interrupt (scause's bit 63): back to the thread's stack, for the frame.
+    csrrw sp, sscratch, sp
+    addi sp, sp, -FRAME_SIZE
+    sd t1, 48(sp)
+    csrr t1, sscratch
+    ld t0, -8(t1)
+    sd t0, 40(sp)
+    ld t1, 48(sp)
+    addi t0, sp, FRAME_SIZE
+    sd t0, 16(sp)
+    li t0, STACK_INTERRUPT
 2:  sd t0, 288(sp)
     sd ra, 8(sp)
     sd gp, 24(sp)
@@ -193,9 +220,9 @@ csos_trap_entry:
     fld f31, (FRAME_GENERAL + 248)(sp)
 
     // sepc and sstatus as Dispatch left them (sstatus's SPIE and SPP say what sret returns to).
-    // Leaving a trap from the kernel's stack, sscratch is the trap stack's top again. (The stack
-    // pointer isn't restored from the frame but last: Dispatch can't move the interrupted code's
-    // stack.)
+    // Leaving an exception taken from a thread's stack, sscratch is the trap stack's top again
+    // (an interrupt left it so). (The stack pointer isn't restored from the frame but last:
+    // Dispatch can't move the interrupted code's stack.)
     ld t0, 256(sp)
     csrw sepc, t0
     ld t0, 264(sp)
