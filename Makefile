@@ -24,10 +24,11 @@ DOTNET ?= dotnet
 # Both machines get a PCI Express root port with a device behind it, so there's a bridge to
 # enumerate through (virtio-rng, modern only there, without MSI-X: its interrupt is INTx, routed
 # through the bridge), and a virtio disk on the root bus (transitional, with MSI-X), whose image
-# is build/disk.img (a snapshot: writes don't change it); and an xHCI controller.
+# is build/disk.img (a snapshot: writes don't change it); and an xHCI controller, with a USB
+# keyboard and mouse.
 DEVICES := -device pcie-root-port,id=rp0,chassis=1 -device virtio-rng-pci,bus=rp0,vectors=0 \
 	-drive file=build/disk.img,if=none,id=disk0,format=raw,snapshot=on -device virtio-blk-pci,drive=disk0 \
-	-device qemu-xhci,id=xhci
+	-device qemu-xhci,id=xhci -device usb-kbd,bus=xhci.0 -device usb-mouse,bus=xhci.0
 
 ifeq ($(ARCH),x86_64)
 QEMU ?= qemu-system-x86_64
