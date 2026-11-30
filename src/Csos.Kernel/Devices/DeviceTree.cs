@@ -60,6 +60,25 @@ internal static class DeviceTree
         }
     }
 
+    /// <summary>
+    /// Takes the device, and everything under it, out of the tree: it's gone (unplugged). Each
+    /// is told (OnRemoved), those under it first; their drivers find out as they stop answering.
+    /// </summary>
+    public static void Remove(Device device)
+    {
+        if (device.Parent == null)
+            throw new InvalidOperationException($"{device.Name} isn't in the device tree");
+        device.Parent.RemoveChild(device);
+        NotifyRemoved(device);
+    }
+
+    private static void NotifyRemoved(Device device)
+    {
+        foreach (var child in device.Children)
+            NotifyRemoved(child);
+        device.OnRemoved();
+    }
+
     /// <summary>Writes the tree to the serial port: each device, its driver, and its resources.</summary>
     public static void Print()
     {

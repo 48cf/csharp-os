@@ -81,6 +81,17 @@ internal abstract class Device
         _children.Add(child);
     }
 
+    /// <summary>It's been taken out of the device tree, with what it's under: it's gone. For what keeps lists of devices of its kind.</summary>
+    protected internal virtual void OnRemoved()
+    {
+    }
+
+    internal void RemoveChild(Device child)
+    {
+        _children.Remove(child);
+        child.Parent = null;
+    }
+
     public override string ToString() => Path;
 }
 

@@ -18,4 +18,11 @@ internal static class InputDevices
         DeviceTree.Add(parent, device);
         Log.WriteLine($"csos: {device.Name}: {device.Description}, on {parent.Path}");
     }
+
+    /// <summary>The device is gone (it's left the device tree): it reports no more.</summary>
+    internal static void Remove(InputDevice device)
+    {
+        if (s_all.Remove(device))
+            Log.WriteLine($"csos: {device.Name}: removed");
+    }
 }

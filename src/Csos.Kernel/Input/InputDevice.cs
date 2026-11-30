@@ -53,6 +53,8 @@ internal abstract class InputDevice : Device
 
     internal void SetName(string name) => _name = name;
 
+    protected internal override void OnRemoved() => InputDevices.Remove(this);
+
     /// <summary>The key went down (or repeated) or up. Safe in an interrupt handler.</summary>
     protected void ReportKey(Key key, bool pressed) =>
         Report(new Event { Kind = EventKind.Key, Key = key, Pressed = pressed });

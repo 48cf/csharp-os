@@ -71,6 +71,8 @@ internal abstract class BlockDevice : Device
 
     internal void SetName(string name) => _name = name;
 
+    protected internal override void OnRemoved() => BlockDevices.Remove(this);
+
     private void CheckRange(ulong firstBlock, byte[] buffer)
     {
         if (buffer == null)

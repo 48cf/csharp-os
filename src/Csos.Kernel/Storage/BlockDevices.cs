@@ -43,6 +43,13 @@ internal static class BlockDevices
         Add(partition.Disk, partition);
     }
 
+    /// <summary>The device is gone (it's left the device tree).</summary>
+    internal static void Remove(BlockDevice device)
+    {
+        if (s_all.Remove(device))
+            Log.WriteLine($"csos: {device.Name}: removed");
+    }
+
     private static void Add(Device parent, BlockDevice device)
     {
         s_all.Add(device);
