@@ -14,6 +14,9 @@ namespace Csos.Kernel.Network;
 internal abstract class NetworkInterface : Device
 {
     private string _name = "";
+    private IPv4Configuration _ipv4;
+
+    protected NetworkInterface() => Arp = new Arp(this);
 
     /// <summary>Its name, which NetworkInterfaces gives it: "net0".</summary>
     public override string Name => _name;
@@ -22,6 +25,20 @@ internal abstract class NetworkInterface : Device
 
     /// <summary>The most bytes a frame carries after its Ethernet header.</summary>
     public virtual int Mtu => 1500;
+
+    /// <summary>Its IPv4 address, subnet and gateway; null until it's configured (by DHCP, say).</summary>
+    public IPv4Configuration IPv4
+    {
+        get => _ipv4;
+        set
+        {
+            _ipv4 = value;
+            Log.WriteLine(value == null ? $"csos: {Name}: no IPv4 address" : $"csos: {Name}: IPv4 {value}");
+        }
+    }
+
+    /// <summary>The MAC addresses of the hosts on its link.</summary>
+    internal Arp Arp { get; }
 
     /// <summary>Whether it's connected to anything, as far as it knows.</summary>
     public virtual bool LinkUp => true;
@@ -32,7 +49,8 @@ internal abstract class NetworkInterface : Device
     /// <summary>Frames received that nothing here could take: an EtherType nothing speaks, a malformed header.</summary>
     public ulong FramesUnhandled { get; private set; }
 
-    public override string Description => $"Ethernet {MacAddress}, MTU {Mtu}{(LinkUp ? "" : ", link down")}";
+    public override string Description =>
+        $"Ethernet {MacAddress}, MTU {Mtu}{(LinkUp ? "" : ", link down")}{(IPv4 != null ? $", IPv4 {IPv4}" : "")}";
 
     /// <summary>
     /// Sends the frame: the Ethernet header and its payload, without the frame check sequence

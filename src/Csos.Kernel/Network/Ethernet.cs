@@ -47,6 +47,12 @@ internal static class Ethernet
         frame.RemoveFront(HeaderLength);
         switch (type)
         {
+            case EtherType.Arp:
+                netif.Arp.Receive(frame);
+                break;
+            case EtherType.IPv4:
+                IPv4.Receive(netif, frame);
+                break;
             default:
                 netif.CountUnhandled();
                 break;
