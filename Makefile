@@ -35,6 +35,8 @@ KVM := $(shell [ -w /dev/kvm ] && echo -enable-kvm -cpu host)
 CLANGFLAGS := -mcmodel=kernel
 LDEMULATION := elf_x86_64
 EFI_LOADER := BOOTX64.EFI
+# $(call boot-media,image): QEMU's flags to boot from the image (as tools/boot-test.sh does).
+boot-media = -cdrom $(1)
 else ifeq ($(ARCH),aarch64)
 QEMU ?= qemu-system-aarch64
 # QEMU's arm virt machine, booted by UEFI (AAVMF, EDK2 for arm), which passes Limine QEMU's device
@@ -47,6 +49,7 @@ KVM :=
 CLANGFLAGS :=
 LDEMULATION := aarch64elf
 EFI_LOADER := BOOTAA64.EFI
+boot-media = -drive file=$(1),if=none,id=boot,format=raw,readonly=on -device virtio-blk-pci,drive=boot,bootindex=0
 else
 $(error ARCH=$(ARCH): csos is built for x86_64 and aarch64)
 endif
@@ -116,9 +119,6 @@ build/disk.img:
 
 run: iso
 	$(QEMU) $(QEMUFLAGS) $(KVM) $(call boot-media,$(ISO)) -serial stdio
-
-# $(call boot-media,image): QEMU's flags to boot from the image (on arm, the boot-test.sh way too).
-boot-media = $(if $(filter aarch64,$(ARCH)),-drive file=$(1),if=none,id=boot,format=raw,readonly=on -device virtio-blk-pci,drive=boot,bootindex=0,-cdrom $(1))
 
 # QEMU's microvm: no PCI, virtio devices on memory-mapped registers (version 2, not legacy),
 # booted by its SeaBIOS from the image as a read-only virtio disk; with the test disk too.
