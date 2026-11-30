@@ -15,6 +15,8 @@ public readonly struct FdtReservation(ulong address, ulong size) : IEquatable<Fd
     public bool Equals(FdtReservation other) => Address == other.Address && Size == other.Size;
     public override bool Equals(object obj) => obj is FdtReservation other && Equals(other);
     public override int GetHashCode() => Address.GetHashCode() ^ Size.GetHashCode();
+    public static bool operator ==(FdtReservation left, FdtReservation right) => left.Equals(right);
+    public static bool operator !=(FdtReservation left, FdtReservation right) => !left.Equals(right);
     public override string ToString() => $"0x{Address:x}, 0x{Size:x} bytes";
 }
 

@@ -3,5 +3,9 @@
     <!-- Every project builds into build/ (build/bin/NAME/debug/, build/obj/NAME/...) instead of its own bin/ and obj/. -->
     <ArtifactsPath>$(MSBuildThisFileDirectory)build</ArtifactsPath>
     <LangVersion>latest</LangVersion>
+    <!-- The .NET code analyzers, in builds and in editors: their recommended rules, less those
+         .editorconfig turns off. -->
+    <EnableNETAnalyzers>true</EnableNETAnalyzers>
+    <AnalysisLevel>latest-recommended</AnalysisLevel>
   </PropertyGroup>
 </Project>

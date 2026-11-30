@@ -28,7 +28,7 @@ public static unsafe class Exceptions
     /// What's done with an exception nothing catches: it's passed to this function, if set,
     /// which mustn't return. Otherwise, or if it returns, the program stops (Environment.FailFast).
     /// </summary>
-    public static delegate*<Exception, void> UnhandledExceptionHandler;
+    public static delegate*<Exception, void> UnhandledExceptionHandler { get; set; }
 
     /// <summary>The exception class (the language's tag) of csos's exceptions: "CSOS\0C#\0", as C++'s is "GNUCC++\0".</summary>
     public const ulong ExceptionClass = 0x43534F53_00432300;

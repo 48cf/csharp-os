@@ -228,7 +228,7 @@ public class ReachabilityScannerTests
         Assert.Contains("long Program.Identity<long>(long)", methods);
         Assert.Contains("void Box<int>..ctor(int)", methods);
         Assert.Contains("int Box<int>.Get()", methods);
-        Assert.DoesNotContain(methods, m => m.Contains("Unused") || m.Contains("<T>") || m.Contains("!"));
+        Assert.DoesNotContain(methods, m => m.Contains("Unused") || m.Contains("<T>") || m.Contains('!'));
         Assert.Equal(["Box<int>"], reachability.ConstructedTypes.Where(t => t.Namespace == "").Select(t => t.ToString()));
         Assert.Contains(reachability.Fields, f => f.ToString() == "int Box<int>._value");
     }

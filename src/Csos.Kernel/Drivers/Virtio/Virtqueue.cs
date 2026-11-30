@@ -24,7 +24,7 @@ internal readonly struct VirtqueueBuffer(ulong physical, uint length, bool devic
 /// the queue is polled on the timer while there's something outstanding.) A submission that
 /// doesn't fit waits for descriptors to come back. Only the event loop may use it.
 /// </summary>
-internal sealed unsafe partial class Virtqueue
+internal sealed unsafe partial class Virtqueue : IDisposable
 {
     [StructLayout(LayoutKind.Sequential)]
     private struct Descriptor
@@ -80,6 +80,9 @@ internal sealed unsafe partial class Virtqueue
 
     /// <summary>Whether the queue's interrupt comes; otherwise it's polled.</summary>
     public bool HasInterrupt { get; }
+
+    /// <summary>Frees its rings: only once the device has been reset, so it no longer uses them.</summary>
+    public void Dispose() => _rings.Dispose();
 
     /// <summary>
     /// Gives the device the chain of buffers (the ones it reads before the ones it writes);

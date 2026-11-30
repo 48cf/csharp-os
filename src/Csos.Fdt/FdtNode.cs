@@ -53,6 +53,8 @@ public readonly struct FdtRegister(ulong address, ulong size) : IEquatable<FdtRe
     public bool Equals(FdtRegister other) => Address == other.Address && Size == other.Size;
     public override bool Equals(object obj) => obj is FdtRegister other && Equals(other);
     public override int GetHashCode() => Address.GetHashCode() ^ Size.GetHashCode();
+    public static bool operator ==(FdtRegister left, FdtRegister right) => left.Equals(right);
+    public static bool operator !=(FdtRegister left, FdtRegister right) => !left.Equals(right);
     public override string ToString() => $"0x{Address:x}, 0x{Size:x} bytes";
 }
 

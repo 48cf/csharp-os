@@ -44,13 +44,12 @@ internal sealed class FakeHost : IAcpiHost
     public readonly List<string> Accesses = new();
     public readonly List<string> Logs = new();
     public readonly List<(string Path, ulong Value)> Notifications = new();
-    public byte DefaultByte = 0;
     public ulong Time;
 
     public ulong ReadMemory(ulong address, int width)
     {
         Accesses.Add($"read mem 0x{address:x} {width}");
-        return ReadBytes(i => Memory.GetValueOrDefault(address + (ulong)i, DefaultByte), width);
+        return ReadBytes(i => Memory.GetValueOrDefault(address + (ulong)i), width);
     }
 
     public void WriteMemory(ulong address, int width, ulong value)
@@ -63,7 +62,7 @@ internal sealed class FakeHost : IAcpiHost
     public ulong ReadIo(ushort port, int width)
     {
         Accesses.Add($"read io 0x{port:x} {width}");
-        return ReadBytes(i => Io.GetValueOrDefault((ushort)(port + i), DefaultByte), width);
+        return ReadBytes(i => Io.GetValueOrDefault((ushort)(port + i)), width);
     }
 
     public void WriteIo(ushort port, int width, ulong value)
@@ -76,7 +75,7 @@ internal sealed class FakeHost : IAcpiHost
     public ulong ReadPciConfig(PciLocation function, ushort offset, int width)
     {
         Accesses.Add($"read pci {function} 0x{offset:x} {width}");
-        return ReadBytes(i => PciConfig.GetValueOrDefault((function, (ushort)(offset + i)), DefaultByte), width);
+        return ReadBytes(i => PciConfig.GetValueOrDefault((function, (ushort)(offset + i))), width);
     }
 
     public void WritePciConfig(PciLocation function, ushort offset, int width, ulong value)

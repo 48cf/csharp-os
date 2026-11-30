@@ -1,4 +1,5 @@
 using System;
+using System.Runtime.InteropServices;
 
 namespace Csos.Runtime;
 
@@ -72,13 +73,13 @@ public static unsafe class Heap
         public SmallSpan* Next;
     }
 
-    /// <summary>The header of a large object, at the start of its first span; the object follows.</summary>
+    /// <summary>The header of a large object, at the start of its first span; the object follows (32 bytes in, aligned as cells are).</summary>
+    [StructLayout(LayoutKind.Sequential, Size = 32)]
     private struct LargeObject
     {
         public nuint SpanCount;
         public nuint Size;
         public nuint Marked;
-        public nuint Unused;
     }
 
     private const int BitmapWords = 16; // enough for 16 KiB of 16-byte cells

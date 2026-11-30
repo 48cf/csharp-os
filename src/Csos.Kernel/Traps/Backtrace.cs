@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using Csos.Runtime;
 
 namespace Csos.Kernel.Traps;
 
@@ -6,7 +7,7 @@ namespace Csos.Kernel.Traps;
 internal static unsafe class Backtrace
 {
     [DllImport("*", EntryPoint = "_Unwind_Backtrace")]
-    private static extern int UnwindBacktrace(delegate* unmanaged<void*, void*, int> trace, void* argument);
+    private static extern UnwindReasonCode UnwindBacktrace(delegate* unmanaged<void*, void*, int> trace, void* argument);
 
     [DllImport("*", EntryPoint = "_Unwind_GetIP")]
     private static extern ulong GetIP(void* context);
@@ -15,7 +16,11 @@ internal static unsafe class Backtrace
     {
         int frames = 0;
         Log.Write("csos: backtrace:");
-        UnwindBacktrace(&Frame, &frames);
+        var reason = UnwindBacktrace(&Frame, &frames);
+        if (reason == UnwindReasonCode.NormalStop)
+            Log.Write(" ...");
+        else if (reason != UnwindReasonCode.EndOfStack)
+            Log.Write(" (the unwinder can't walk this stack)");
         Log.Write('\n');
     }
 

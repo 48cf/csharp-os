@@ -1,0 +1,5 @@
+{
+    // Analyze every file, not just open ones, so the Problems panel has all of the analyzers' warnings.
+    "dotnet.backgroundAnalysis.analyzerDiagnosticsScope": "fullSolution",
+    "dotnet.backgroundAnalysis.compilerDiagnosticsScope": "fullSolution"
+}
