@@ -16,9 +16,11 @@ namespace Csos.Runtime;
 /// marked objects are traced again until nothing new is marked.
 /// </para>
 /// <para>
-/// Collections happen when allocating, after the heap has grown by as much as was alive after
-/// the last collection (or a minimum), and when it's full. There's one thread, so nothing else
-/// runs meanwhile; and there are no finalizers yet.
+/// With threads, every thread's stack is a root: the kernel's scheduler, given as the stack
+/// scanner, says where each one is (ScanStack). Collections happen when allocating, after the
+/// heap has grown by as much as was alive after the last collection (or a minimum), and when
+/// it's full, with the heap's lock held (Heap.SetLock), so nothing else runs meanwhile; and there
+/// are no finalizers yet.
 /// </para>
 /// </remarks>
 public static unsafe class GC
@@ -48,33 +50,42 @@ public static unsafe class GC
     {
     }
 
-    internal static bool CanCollect => _stackTop != null && !_collecting;
+    internal static bool CanCollect => (_stackTop != null || _scanStacks != null) && !_collecting;
 
-    private static delegate*<bool> _suspend;
-    private static delegate*<bool, void> _resume;
+    private static delegate*<byte*, void> _scanStacks;
 
     /// <summary>
-    /// Has the collector call suspend before collecting and resume(what suspend returned)
-    /// after: the kernel stops interrupts meanwhile, so no handler sees the heap half-collected.
+    /// Has the collector call scanStacks(sp) rather than scan from sp up to the stack's top: sp is
+    /// where the collecting thread's stack is, and scanStacks calls ScanStack for it, from sp up,
+    /// and for every other stack that may hold references (the scheduler's threads', each from
+    /// where it stopped).
     /// </summary>
-    public static void SetCollectionHooks(delegate*<bool> suspend, delegate*<bool, void> resume)
+    public static void SetStackScanner(delegate*<byte*, void> scanStacks) => _scanStacks = scanStacks;
+
+    /// <summary>
+    /// For the stack scanner, while it's called: marks what the words in [low, high) point to, as
+    /// a stack's are (conservatively).
+    /// </summary>
+    public static void ScanStack(void* low, void* high)
     {
-        _suspend = suspend;
-        _resume = resume;
+        if (!_collecting)
+            return;
+        for (byte* p = (byte*)((nuint)low & ~(nuint)(sizeof(void*) - 1)); p + sizeof(void*) <= (byte*)high; p += sizeof(void*))
+            MarkReference(*(void**)p);
     }
 
     /// <summary>Frees every object nothing refers to any more.</summary>
     public static void Collect()
     {
-        if (!CanCollect)
-            return;
-        bool suspended = _suspend != null && _suspend();
-        _collecting = true;
-        MarkWithRegistersSaved();
-        Heap.Sweep();
-        _collecting = false;
-        if (_resume != null)
-            _resume(suspended);
+        bool locked = Heap.Lock();
+        if (CanCollect)
+        {
+            _collecting = true;
+            MarkWithRegistersSaved();
+            Heap.Sweep();
+            _collecting = false;
+        }
+        Heap.Unlock(locked);
     }
 
     /// <summary>Saves the registers in this frame, then marks: so the stack scan, from a frame below this one, sees them.</summary>
@@ -93,8 +104,10 @@ public static unsafe class GC
         // Everything from here up is the stacks of the callers, which may hold references.
         nuint here = 0;
         byte* bottom = (byte*)&here;
-        for (byte* p = (byte*)((nuint)bottom & ~(nuint)(sizeof(void*) - 1)); p + sizeof(void*) <= _stackTop; p += sizeof(void*))
-            MarkReference(*(void**)p);
+        if (_scanStacks != null)
+            _scanStacks(bottom);
+        else
+            ScanStack(bottom, _stackTop);
 
         for (void** root = GetStaticRoots(); *root != null; root++)
             MarkReference(*(void**)*root);

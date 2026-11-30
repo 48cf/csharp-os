@@ -17,10 +17,10 @@ internal readonly ref struct InterruptsDisabled
 internal static class InterruptState
 {
     /// <summary>
-    /// Has the collector disable interrupts while it runs: no interrupt handler may see the heap
-    /// mid-collection.
+    /// Makes disabling interrupts the heap's lock: no interrupt handler, nor another thread, may
+    /// see the heap mid-allocation or mid-collection.
     /// </summary>
-    public static unsafe void Initialize() => GC.SetCollectionHooks(&DisableReturningState, &Restore);
+    public static unsafe void Initialize() => Heap.SetLock(&DisableReturningState, &Restore);
 
     /// <summary>
     /// Disables interrupts until the guard is disposed, then enables them again if they were

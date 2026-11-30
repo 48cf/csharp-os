@@ -89,6 +89,29 @@ public static unsafe class Heap
 
     private static int _allocationForbidden;
 
+    private static delegate*<bool> _lock;
+    private static delegate*<bool, void> _unlock;
+
+    /// <summary>
+    /// Gives the heap its lock: lock() before allocating or collecting, and unlock(what lock
+    /// returned) after, so nothing else touches the heap meanwhile (with threads, the kernel stops
+    /// interrupts, so no thread switch or handler sees the heap half-changed). Without one, there
+    /// must be one thread.
+    /// </summary>
+    public static void SetLock(delegate*<bool> lockHeap, delegate*<bool, void> unlockHeap)
+    {
+        _lock = lockHeap;
+        _unlock = unlockHeap;
+    }
+
+    internal static bool Lock() => _lock != null && _lock();
+
+    internal static void Unlock(bool locked)
+    {
+        if (_unlock != null)
+            _unlock(locked);
+    }
+
     /// <summary>
     /// Until the guard is disposed, allocating fails fast: for interrupt handlers, which may
     /// interrupt an allocation (and the heap isn't reentrant).
@@ -170,6 +193,14 @@ public static unsafe class Heap
     {
         if (_allocationForbidden > 0)
             Environment.FailFast("allocating where nothing may allocate (in an interrupt handler?)");
+        bool locked = Lock();
+        void* memory = AllocLocked(size);
+        Unlock(locked);
+        return memory;
+    }
+
+    private static void* AllocLocked(nuint size)
+    {
         size = size == 0 ? 16 : AlignUp(size, 16);
         if (_allocatedSinceCollection + size > _collectionThreshold)
             GC.Collect();
