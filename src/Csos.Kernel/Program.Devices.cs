@@ -5,6 +5,7 @@ using Csos.Kernel.Devices;
 using Csos.Kernel.Drivers;
 using Csos.Kernel.Pci;
 using Csos.Kernel.Tasks;
+using Csos.Kernel.Virtio;
 
 namespace Csos.Kernel;
 
@@ -20,6 +21,8 @@ internal static partial class Program
         DeviceTree.Initialize();
         CheckDeviceTree();
         DeviceTree.Register(new Ps2KeyboardDriver());
+        DeviceTree.Register(new VirtioEntropyDriver());
+        DeviceTree.Register(new VirtioBlockDriver());
         Aml.Initialize();
         if (Aml.Interpreter != null)
             AcpiEnumerator.Enumerate(Aml.Interpreter);
@@ -29,11 +32,49 @@ internal static partial class Program
             Panic.Halt("pci: the MCFG lists configuration space, but no function is there");
         EventLoop.Run(DeviceTree.WhenStarted());
         DeviceTree.Print();
+        foreach (var disk in VirtioBlockDriver.Disks)
+            EventLoop.Run(CheckDiskAsync(disk));
         if (!Keyboard.Started)
         {
             bool started = Keyboard.StartLegacy();
             Serial.WriteLine($"csos: keyboard: none in the device tree; {(started ? "using the usual PS/2 ports" : "no PS/2 controller at the usual ports either")}");
         }
+    }
+
+    /// <summary>
+    /// Reads the disk's first sector (make's test disk starts with a line saying what it is),
+    /// writes the next two and reads them back, unless it's read-only: QEMU's drive is a
+    /// snapshot, so the image doesn't change.
+    /// </summary>
+    private static async Task CheckDiskAsync(VirtioBlockDevice disk)
+    {
+        byte[] first = await disk.ReadAsync(0, 1);
+        int length = 0;
+        while (length < 64 && first[length] >= 0x20 && first[length] < 0x7F)
+            length++;
+        var chars = new char[length];
+        for (int i = 0; i < length; i++)
+            chars[i] = (char)first[i];
+        if (disk.ReadOnly)
+        {
+            Serial.WriteLine($"csos: virtio-blk: {disk.Device.Transport.Device.Name}: sector 0 says \"{new string(chars)}\"; it's read-only, so nothing's written");
+            return;
+        }
+        var pattern = new byte[VirtioBlockDevice.SectorSize * 2];
+        for (int i = 0; i < pattern.Length; i++)
+            pattern[i] = (byte)(i * 7 + 3);
+        await disk.WriteAsync(1, pattern);
+        await disk.FlushAsync();
+        byte[] back = await disk.ReadAsync(1, 2);
+        int differing = 0;
+        for (int i = 0; i < pattern.Length; i++)
+        {
+            if (back[i] != pattern[i])
+                differing++;
+        }
+        Serial.WriteLine($"csos: virtio-blk: {disk.Device.Transport.Device.Name}: sector 0 says \"{new string(chars)}\"; sectors 1-2 read back {(differing == 0 ? "as written" : $"with {differing} bytes wrong")}");
+        if (differing != 0)
+            Panic.Halt("virtio-blk: what was written didn't read back");
     }
 
     /// <summary>A device no hardware is behind, to check what the tree does with drivers.</summary>

@@ -50,7 +50,9 @@ An operating system written in C#, compiled ahead of time to native code through
     (`Pci/`: enumerating functions through ECAM), interrupts (`Interrupts/`: the GDT and TSS, the IDT and dispatching to
     handlers, the local and I/O APICs, and the 8259 PICs where there are no APICs), drivers
     for the timer and the PS/2 keyboard, and the event loop async code runs on (`Tasks/`).
-    `Acpi/` also puts the namespace's devices in the device tree
+    `Acpi/` also puts the namespace's devices in the device tree; `Pci/` has message-signaled
+    interrupts too; `Virtio/` is virtio's transports (PCI, MMIO), virtqueues, and the drivers
+    for its entropy and block devices
 - `platform/x86_64/`: what isn't C#: the entry stub that turns on SSE, switches to the kernel's
   own stack and tells `Main` where the kernel's sections are (`entry.S`), the interrupt stubs
   (`interrupts.S`), the linker script and Limine's configuration
@@ -170,7 +172,8 @@ device's, so several can share a line; then the pin sends the controller its end
 A line that keeps interrupting with nobody handling it (100 times in a row) is masked, until
 someone new subscribes or a handler calls `subscription.Kick()`. The controllers only implement
 programming, masking and acknowledging a line. The kernel's clock is the local APIC's timer, at
-100 Hz, its rate measured against the PIT's at boot. The kernel maps ACPI tables and device registers into the direct map as it needs them
+100 Hz, its rate measured against the PIT's at boot (if the PIT's interrupt doesn't come on
+the GSI the MADT says, pin 2 is tried: QEMU's microvm wires it there without saying). The kernel maps ACPI tables and device registers into the direct map as it needs them
 (`KernelAddressSpace.MapPhysical`; registers uncached). Only one processor runs, so far: the
 others the MADT lists aren't started.
 
@@ -195,8 +198,30 @@ host bridge claims (or every region, without ACPI) gets a host bridge of its own
 keyboard driver binds to the `PNP0303` device, and takes its ports and IRQ from it (without
 one, it tries the usual ones). `make run` and `make boot-test` give QEMU a PCI Express root port
 with a virtio device behind it, so there's a bridge to go through. Not yet: PCI interrupt
-routing (`_PRT`, and the link devices it names), MSI, and assigning resources the firmware
-didn't.
+routing (`_PRT`, and the link devices it names), and assigning resources the firmware didn't.
+
+A PCI function can interrupt with messages instead of a line (`MessageSignaledInterrupts`):
+MSI-X (an entry per message in a table in one of its BARs, each with its own mask) or MSI (one
+message, in its capability). Each message is an `IrqPin` with a vector of its own, which drivers
+configure and subscribe to like any other; messages go to the local APIC, so there are none
+with the 8259s. Memory a device reads and writes is a `DmaBuffer`: physically contiguous frames
+outside the garbage-collected heap, freed by `Dispose`.
+
+Virtio devices (`Virtio/`) are reached through a `VirtioTransport`: over PCI (virtio 1.x's
+capabilities, pointing into the function's BARs; an MSI-X vector per queue) or over
+memory-mapped registers (virtio-mmio version 2, devices the ACPI namespace describes as
+`LNRO0005`, with one interrupt for all their queues). `VirtioDevice` does what's the same for
+every device: resetting it, agreeing on features (VERSION_1 always: legacy devices aren't
+supported), and setting up its queues. A `Virtqueue` is a split virtqueue: `SubmitAsync` takes
+a chain of buffers (the ones the device reads, then the ones it writes) and completes, on the
+event loop, with how many bytes the device wrote, once it's put the chain in the used ring;
+without an interrupt (with the 8259s), the queue is polled every tick. A `VirtioDriver` names
+its device type, the features it wants and how many queues; the drivers are virtio-rng
+(`VirtioEntropySource.ReadAsync`) and virtio-blk (`VirtioBlockDevice`: reading and writing
+sectors, flushing). QEMU's machines get a virtio-blk disk, `build/disk.img` (a snapshot, so
+writes don't change it), which the kernel reads and writes at boot; `make boot-test` also boots
+QEMU's microvm, where there's no PCI and the virtio devices are memory-mapped. Not yet: packed
+virtqueues, indirect descriptors, event index notification suppression, and virtio-net.
 
 ACPI describes most of the machine in AML, bytecode in the DSDT and SSDTs: devices, their
 resources and how to drive their power and configuration, often as methods that read
@@ -240,12 +265,14 @@ linker to find: in C under lli, in assembly, or exported by another csos assembl
 ## Building
 
 Needs the .NET 10 SDK, LLVM (clang, ld.lld, and `opt` and `lli` for the tests), ACPICA's tools
-(`iasl` for the tests, `acpixtract` for `make acpi-dump`), and xorriso and QEMU to boot. The first `make iso` downloads Limine's binary release into `build/limine`.
+(`iasl` for the tests, `acpixtract` for `make acpi-dump`), and xorriso and QEMU to boot (with its
+SeaBIOS for microvm, `bios-microvm.bin`, for `make boot-test`). The first `make iso` downloads
+Limine's binary release into `build/limine`.
 
     make        # build csosc and the IL under build/bin/
     make kernel # compile and link the kernel: build/kernel.ll, build/kernel.elf
     make run    # boot it in QEMU (the serial port on stdio; what you type in its window comes out there)
-    make boot-test  # boot it without a display, and check it gets to "csos: boot ok" (with APICs, and without)
+    make boot-test  # boot it without a display, and check it gets to "csos: boot ok" (with APICs, without, and on microvm)
                     # (QEMUFLAGS overrides QEMU's machine and devices for both)
     make fault-test # boot it to fault on purpose (a page fault, a stack overflow), and check it stops with a backtrace
     make dump   # print the kernel's, runtime's and core library's IL

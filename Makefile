@@ -2,7 +2,7 @@
 # make kernel     ... and compile and link the kernel: build/kernel.ll, build/kernel.elf
 # make iso        ... and make a bootable image with Limine: build/csos.iso
 # make run        ... and boot it in QEMU, with the serial port on stdio
-# make boot-test  ... and boot it without a display, checking that it gets to "csos: boot ok" (with APICs, and without)
+# make boot-test  ... and boot it without a display, checking that it gets to "csos: boot ok" (with APICs, without, and on microvm)
 # make fault-test ... and boot it to fault on purpose, checking that it stops with a backtrace
 # make dump       ... print what csosc reads from the kernel, runtime and core library
 # make roots      ... list the [UnmanagedCallersOnly] methods csosc starts compiling from
@@ -15,8 +15,11 @@
 
 DOTNET ?= dotnet
 QEMU ?= qemu-system-x86_64
-# A PCI Express root port with a device behind it, so there's a bridge to enumerate through.
-QEMUFLAGS ?= -M q35 -m 256M -device pcie-root-port,id=rp0,chassis=1 -device virtio-rng-pci,bus=rp0
+# A PCI Express root port with a device behind it, so there's a bridge to enumerate through
+# (virtio-rng, modern only there), and a virtio disk on the root bus (transitional), whose
+# image is build/disk.img (a snapshot: writes don't change it).
+QEMUFLAGS ?= -M q35 -m 256M -device pcie-root-port,id=rp0,chassis=1 -device virtio-rng-pci,bus=rp0 \
+	-drive file=build/disk.img,if=none,id=disk0,format=raw,snapshot=on -device virtio-blk-pci,drive=disk0
 export QEMUFLAGS
 KVM := $(shell [ -w /dev/kvm ] && echo -enable-kvm -cpu host)
 
@@ -68,17 +71,33 @@ define make-iso
 	$(LIMINE)/limine bios-install $(1)
 endef
 
-iso: kernel $(LIMINE)/limine
+iso: kernel $(LIMINE)/limine build/disk.img
 	$(call make-iso,$(ISO),)
+
+# The test disk: 1 MiB, starting with a line that says what it is.
+build/disk.img:
+	mkdir -p build
+	printf 'csos test disk\n' > $@
+	truncate -s 1M $@
 
 run: iso
 	$(QEMU) $(QEMUFLAGS) $(KVM) -cdrom $(ISO) -serial stdio
 
-# Boots it twice: as it is, and with noapic on the command line (the 8259 PICs, and the PIT as the clock).
+# QEMU's microvm: no PCI, virtio devices on memory-mapped registers (version 2, not legacy),
+# booted by its SeaBIOS from the image as a read-only virtio disk; with the test disk too.
+MICROVM_BIOS ?= $(firstword $(wildcard /usr/share/qemu/bios-microvm.bin /usr/share/seabios/bios-microvm.bin))
+MICROVMFLAGS := -M microvm,acpi=on,pit=on,pic=on,rtc=on -m 256M -bios $(MICROVM_BIOS) -global virtio-mmio.force-legacy=false \
+	-drive file=$(ISO),if=none,id=boot,format=raw,readonly=on -device virtio-blk-device,drive=boot,bootindex=0 \
+	-drive file=build/disk.img,if=none,id=disk0,format=raw,snapshot=on -device virtio-blk-device,drive=disk0 \
+	-device virtio-rng-device
+
+# Boots it three times: as it is; with noapic on the command line (the 8259 PICs, the PIT as
+# the clock, and virtio polled); and on microvm (virtio over MMIO).
 boot-test: iso
 	tools/boot-test.sh $(ISO) "csos: boot ok"
 	$(call make-iso,build/csos-noapic.iso,noapic)
 	tools/boot-test.sh build/csos-noapic.iso "csos: boot ok"
+	QEMUFLAGS="$(MICROVMFLAGS)" tools/boot-test.sh $(ISO) "csos: boot ok"
 
 # Boots with test=page-fault, then test=stack-overflow, on the command line: the kernel faults
 # on purpose, and must stop with a backtrace.
