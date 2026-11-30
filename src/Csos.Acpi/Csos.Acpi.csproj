@@ -1,0 +1,8 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- ACPI's namespace and its AML interpreter. It touches hardware only through IAcpiHost, and
+       uses nothing of Csos.CoreLib that .NET lacks, so Csos.Acpi.Tests compiles the same sources
+       for the host and runs them on real tables. -->
+  <ItemGroup>
+    <ProjectReference Include="../Csos.CoreLib/Csos.CoreLib.csproj" />
+  </ItemGroup>
+</Project>

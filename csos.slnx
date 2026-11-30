@@ -5,6 +5,8 @@
     <Project Path="src/Csos.CoreLib/Csos.CoreLib.csproj" />
     <Project Path="src/Csos.Runtime/Csos.Runtime.csproj" />
     <Project Path="src/Csos.Unwinder/Csos.Unwinder.csproj" />
+    <Project Path="src/Csos.Acpi/Csos.Acpi.csproj" />
+    <Project Path="src/Csos.Acpi.Tests/Csos.Acpi.Tests.csproj" />
     <Project Path="src/Csos.Kernel/Csos.Kernel.csproj" />
   </Folder>
 </Solution>

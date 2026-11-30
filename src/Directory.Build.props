@@ -4,6 +4,7 @@
   <!--
     Everything under src/ runs on csos, not on .NET. Roslyn compiles it to IL against
     Csos.CoreLib instead of the real framework, and csosc compiles that IL to native code.
+    (Csos.Acpi.Tests, which runs on .NET, has a Directory.Build.props of its own.)
   -->
   <PropertyGroup>
     <!-- The SDK needs a target framework, but nothing from it is referenced. -->

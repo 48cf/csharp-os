@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Csos.Acpi's tests: its sources, compiled for .NET, run on tables iasl compiles from ASL (so
+       they need ACPICA's iasl on PATH), and on tables dumped from QEMU (Tables/). -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <RootNamespace>Csos.Acpi.Tests</RootNamespace>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <!-- Csos.Acpi is written without nullable annotations, as everything under src/ is. -->
+    <Nullable>disable</Nullable>
+    <IsPackable>false</IsPackable>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.14.1" />
+    <PackageReference Include="xunit" Version="2.9.3" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="3.1.4" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Compile Include="../Csos.Acpi/**/*.cs" Link="Csos.Acpi/%(RecursiveDir)%(Filename)%(Extension)" />
+    <None Include="Tables/**" CopyToOutputDirectory="PreserveNewest" />
+    <Using Include="Xunit" />
+  </ItemGroup>
+</Project>

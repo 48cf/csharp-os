@@ -36,8 +36,10 @@ internal static unsafe partial class Program
         EventLoop.Initialize();
         StartInterrupts();
         CheckAsync();
-        StartDevices();
         string commandLine = Limine.CommandLine ?? "";
+        if (commandLine.Contains("acpi-dump"))
+            Acpi.Acpi.Dump();
+        StartDevices();
         if (commandLine.Contains("test=page-fault"))
             CauseAPageFault(3);
         if (commandLine.Contains("test=stack-overflow"))

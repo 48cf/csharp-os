@@ -7,7 +7,8 @@
 # make dump       ... print what csosc reads from the kernel, runtime and core library
 # make roots      ... list the [UnmanagedCallersOnly] methods csosc starts compiling from
 # make reachable  ... list every method csosc would compile, and what reached it
-# make test       run csosc's tests (needs LLVM's opt and lli on PATH)
+# make acpi-dump  ... and boot it to dump QEMU's ACPI tables into src/Csos.Acpi.Tests/Tables/
+# make test       run csosc's tests (needs LLVM's opt and lli on PATH) and Csos.Acpi's (needs iasl)
 # make clean      remove build/
 #
 # The first make iso downloads Limine's binary release into build/limine.
@@ -32,7 +33,7 @@ LIMINE := build/limine
 LIMINE_BRANCH := v11.x-binary
 ISO := build/csos.iso
 
-.PHONY: all kernel iso run boot-test fault-test dump roots reachable test clean
+.PHONY: all kernel iso run boot-test fault-test acpi-dump dump roots reachable test clean
 
 # dotnet build tracks its own dependencies, so these targets always run it.
 all:
@@ -86,6 +87,14 @@ fault-test: kernel $(LIMINE)/limine
 	$(call make-iso,build/csos-stack-overflow.iso,test=stack-overflow)
 	tools/boot-test.sh build/csos-stack-overflow.iso "csos: backtrace:"
 
+# Boots with acpi-dump on the command line, and saves the ACPI tables QEMU gives the machine
+# in src/Csos.Acpi.Tests/Tables/, for Csos.Acpi's tests: q35 (with QEMUFLAGS), and the older pc.
+acpi-dump: kernel $(LIMINE)/limine
+	$(call make-iso,build/csos-acpi-dump.iso,acpi-dump)
+	rm -rf src/Csos.Acpi.Tests/Tables/qemu-q35 src/Csos.Acpi.Tests/Tables/qemu-pc
+	tools/dump-acpi.sh build/csos-acpi-dump.iso src/Csos.Acpi.Tests/Tables/qemu-q35
+	QEMUFLAGS="-M pc -m 256M" tools/dump-acpi.sh build/csos-acpi-dump.iso src/Csos.Acpi.Tests/Tables/qemu-pc
+
 dump: all
 	$(CSOSC) dump $(ASSEMBLIES)
 
@@ -97,6 +106,7 @@ reachable: all
 
 test:
 	$(DOTNET) test csosc.Tests -nologo
+	$(DOTNET) test src/Csos.Acpi.Tests -nologo
 
 clean:
 	rm -rf build
