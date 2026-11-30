@@ -1,6 +1,10 @@
 <Solution>
   <Project Path="csosc/csosc.csproj" />
   <Project Path="csosc.Tests/csosc.Tests.csproj" />
+  <Folder Name="/generators/">
+    <Project Path="generators/Csos.Generators/Csos.Generators.csproj" />
+    <Project Path="generators/Csos.Generators.Tests/Csos.Generators.Tests.csproj" />
+  </Folder>
   <Folder Name="/src/">
     <Project Path="src/Csos.CoreLib/Csos.CoreLib.csproj" />
     <Project Path="src/Csos.Runtime/Csos.Runtime.csproj" />

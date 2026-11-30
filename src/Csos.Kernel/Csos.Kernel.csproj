@@ -8,5 +8,7 @@
     <ProjectReference Include="../Csos.Fdt/Csos.Fdt.csproj" />
     <!-- Nothing in it is called from C#; it's here so building the kernel builds it. -->
     <ProjectReference Include="../Csos.Unwinder/Csos.Unwinder.csproj" />
+    <!-- Generates StartupGraph.Run, from the [StartupTask] methods. -->
+    <ProjectReference Include="../../generators/Csos.Generators/Csos.Generators.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
   </ItemGroup>
 </Project>

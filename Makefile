@@ -9,7 +9,7 @@
 # make reachable  ... list every method csosc would compile, and what reached it
 # make acpi-dump  ... and boot it to dump QEMU's ACPI tables into src/Csos.Acpi.Tests/Tables/
 # make fdt-dump   dump the device tree of QEMU's arm virt machine into src/Csos.Fdt.Tests/Trees/
-# make test       run csosc's tests (needs LLVM's opt and lli on PATH), Csos.Acpi's (needs iasl) and Csos.Fdt's (needs dtc)
+# make test       run csosc's tests (needs LLVM's opt and lli on PATH), the generators', Csos.Acpi's (needs iasl) and Csos.Fdt's (needs dtc)
 # make clean      remove build/
 #
 # The first make iso downloads Limine's binary release into build/limine; and, for arm and RISC-V,
@@ -244,6 +244,7 @@ reachable: all
 
 test:
 	$(DOTNET) test csosc.Tests -nologo
+	$(DOTNET) test generators/Csos.Generators.Tests -nologo
 	$(DOTNET) test src/Csos.Acpi.Tests -nologo
 	$(DOTNET) test src/Csos.Fdt.Tests -nologo
 
