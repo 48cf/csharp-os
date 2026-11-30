@@ -118,6 +118,22 @@ internal sealed class MethodDesc
         return assemblies;
     }
 
+    /// <summary>
+    /// [Csos.Hardware.TargetFeatures(architecture, features)]: the LLVM target features the
+    /// method is compiled with on the architecture ("-sse,-sse2"), or null if it has none for it.
+    /// </summary>
+    public string? TargetFeaturesFor(Csosc.CodeGen.Architecture architecture)
+    {
+        var features = Module.GetCustomAttributes(_definition.GetCustomAttributes(), "Csos.Hardware", "TargetFeaturesAttribute")
+            .Select(attribute => attribute.FixedArguments)
+            .Where(arguments => (Csosc.CodeGen.Architecture)Convert.ToInt32(arguments[0].Value) == architecture)
+            .Select(arguments => (string)arguments[1].Value!)
+            .ToArray();
+        if (features.Length > 1)
+            throw new CompilationException($"{this} has [TargetFeatures] for {architecture} more than once");
+        return features.FirstOrDefault();
+    }
+
     /// <summary>Whether the method is [InlineAssembly], for some architecture.</summary>
     public bool IsInlineAssembly => InlineAssemblies.Count > 0;
 

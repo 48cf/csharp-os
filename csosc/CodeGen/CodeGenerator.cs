@@ -1,5 +1,6 @@
 using System.Buffers.Binary;
 using System.Numerics;
+using System.Text;
 using Csosc.Compilation;
 using Csosc.LLVM;
 using FieldDesc = Csosc.TypeSystem.FieldDesc;
@@ -556,6 +557,8 @@ internal sealed partial class CodeGenerator
             function.Attributes.Add("noinline");
         else if (method.IsAggressiveInlining)
             function.Attributes.Add("alwaysinline");
+        if (method.TargetFeaturesFor(Target.Architecture) is { } features)
+            function.Attributes.Add($"\"target-features\"=\"{LLVMNames.Escape(Encoding.UTF8.GetBytes(features))}\"");
         int first = 0;
         if (returnsThroughPointer)
         {

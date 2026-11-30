@@ -1756,6 +1756,41 @@ public partial class CodeGenTests
     }
 
     [Fact]
+    public void TargetFeaturesForEachArchitecture()
+    {
+        const string program = """
+            static int Run() => Plain() + Constrained();
+
+            static int Plain() => 1;
+
+            [Csos.Hardware.TargetFeatures(Csos.Hardware.Architecture.X86_64, "-mmx,-sse,-sse2")]
+            [Csos.Hardware.TargetFeatures(Csos.Hardware.Architecture.AArch64, "-neon,-fp-armv8")]
+            static int Constrained() => 2;
+            """;
+
+        string x64 = CompileToIRFor("x86_64-pc-linux-gnu", program);
+        Assert.Matches(@"@""Program.Constrained\(\)""\(\) [^{]*""target-features""=""-mmx,-sse,-sse2""", x64);
+        Assert.DoesNotMatch(@"@""Program.Plain\(\)""\(\) [^{]*target-features", x64);
+        Assert.DoesNotContain("neon", x64);
+
+        string arm = CompileToIRFor("aarch64-unknown-linux-gnu", program);
+        Assert.Matches(@"@""Program.Constrained\(\)""\(\) [^{]*""target-features""=""-neon,-fp-armv8""", arm);
+
+        Assert.DoesNotContain("target-features", CompileToIRFor("riscv64-unknown-linux-gnu", program));
+    }
+
+    [Fact]
+    public void TargetFeaturesTwiceForOneArchitectureIsAnError()
+    {
+        var error = Assert.Throws<CompilationException>(() => CompileToIRFor("x86_64-pc-linux-gnu", """
+            [Csos.Hardware.TargetFeatures(Csos.Hardware.Architecture.X86_64, "-sse")]
+            [Csos.Hardware.TargetFeatures(Csos.Hardware.Architecture.X86_64, "-avx")]
+            static int Run() => 1;
+            """));
+        Assert.Contains("[TargetFeatures] for X86_64 more than once", error.Message);
+    }
+
+    [Fact]
     public void VolatileReadsAndWrites()
     {
         string ir = CompileToIR("""
