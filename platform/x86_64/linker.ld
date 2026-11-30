@@ -1,6 +1,8 @@
 /* The kernel's layout: in the top 2 GiB of the address space, where Limine loads it and where
    the kernel code model (-mcmodel=kernel) puts code. Each kind of section gets its own
-   page-aligned segment, so the bootloader maps them with the right permissions. */
+   page-aligned segment, so the bootloader maps them with the right permissions, and so does
+   the kernel when it makes its own page tables: the __*_start and __*_end symbols tell it where
+   they are (platform/x86_64/entry.S passes them to Main). */
 
 OUTPUT_FORMAT(elf64-x86-64)
 ENTRY(_start)
@@ -15,12 +17,15 @@ PHDRS
 SECTIONS
 {
     . = 0xffffffff80000000;
+    __kernel_start = .;
 
     .text : {
         *(.text .text.*)
     } :text
 
     . = ALIGN(CONSTANT(MAXPAGESIZE));
+    __text_end = .;
+    __rodata_start = .;
 
     .rodata : {
         *(.rodata .rodata.*)
@@ -39,6 +44,8 @@ SECTIONS
     } :rodata
 
     . = ALIGN(CONSTANT(MAXPAGESIZE));
+    __rodata_end = .;
+    __data_start = .;
 
     .data : {
         *(.data .data.*)
@@ -48,6 +55,9 @@ SECTIONS
         *(.bss .bss.*)
         *(COMMON)
     } :data
+
+    . = ALIGN(CONSTANT(MAXPAGESIZE));
+    __kernel_end = .;
 
     /DISCARD/ : {
         *(.note .note.*)

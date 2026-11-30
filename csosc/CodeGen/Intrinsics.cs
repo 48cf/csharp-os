@@ -72,6 +72,10 @@ internal static class Intrinsics
         "Csos.Hardware.X64.Cpu.WriteCr0" => X64("mov $0, %cr0", "r,~{memory}"),
         "Csos.Hardware.X64.Cpu.WriteCr3" => X64("mov $0, %cr3", "r,~{memory}"),
         "Csos.Hardware.X64.Cpu.WriteCr4" => X64("mov $0, %cr4", "r,~{memory}"),
+        // rdmsr and wrmsr take the value in edx:eax ($$ is a literal $).
+        "Csos.Hardware.X64.Cpu.ReadMsr" => X64("rdmsr\n\tshlq $$32, %rdx\n\torq %rdx, %rax", "={rax},{ecx},~{rdx},~{memory}"),
+        "Csos.Hardware.X64.Cpu.WriteMsr" => X64("movq %rax, %rdx\n\tshrq $$32, %rdx\n\twrmsr", "{ecx},{rax},~{rdx},~{memory}"),
+        "Csos.Hardware.X64.Cpu.InvalidatePage" => X64("invlpg ($0)", "r,~{memory}"),
         // The offsets are DWARF register numbers times 8 (rbx 3, rbp 6, rsp 7, r12 12, ..., the
         // return address 16). Resume loads rsp last but one, and jumps through rcx: once rsp
         // moves up, an interrupt could overwrite the array, which is below it.

@@ -27,9 +27,13 @@ An operating system written in C#, compiled ahead of time to native code through
     the CPU's instructions as intrinsics (port I/O, `hlt`, control registers)
   - `Csos.Unwinder`: the `_Unwind_*` functions exceptions are thrown with, for the kernel: it walks
     the stack with the unwind tables (`.eh_frame`) LLVM writes for every function
-  - `Csos.Kernel`: the kernel: the Limine boot protocol (`Boot/`), drivers (`Drivers/`), memory (`Memory/`: the heap `new` allocates from)
-- `platform/x86_64/`: what isn't C#: the entry stub that turns on SSE (`entry.S`), the linker
-  script and Limine's configuration
+  - `Csos.Kernel`: the kernel: the Limine boot protocol (`Boot/`), drivers (`Drivers/`), memory
+    (`Memory/`: physical memory by 4 KiB frame (`PhysicalMemory`), x86-64 page tables (`Paging`),
+    the kernel's own address space (`KernelAddressSpace`), and the heap `new` allocates from
+    (`KernelHeap`), which gets frames mapped as it grows)
+- `platform/x86_64/`: what isn't C#: the entry stub that turns on SSE, switches to the kernel's
+  own stack and tells `Main` where the kernel's sections are (`entry.S`), the linker script and
+  Limine's configuration
 - `tools/boot-test.sh`: boots an image in QEMU without a display and waits for a line on the serial port
 - `csosc.Tests/`: csosc's tests. Test programs are C# compiled in memory against Csos.CoreLib's
   sources; the LLVM tests check csosc's output with LLVM's `opt` and run it with `lli`. Exception

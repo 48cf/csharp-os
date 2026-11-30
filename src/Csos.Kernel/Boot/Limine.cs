@@ -23,6 +23,7 @@ internal static unsafe class Limine
     private static Request s_framebuffer = new(0x9d5827dcd881dd75, 0xa3148604f6fab11b);
     private static Request s_hhdm = new(0x48dcf1cb8ad2b852, 0x63984e959a98244b);
     private static Request s_memoryMap = new(0x67cf3d9d378a806f, 0xe304acdfc50c3c62);
+    private static Request s_executableAddress = new(0x71ba76863cc55f63, 0xb2644a48c516a487);
 
     /// <summary>Whether the bootloader follows the base revision the kernel asked for (it then zeroes the tag's last field).</summary>
     public static bool BaseRevisionSupported => Volatile.Read(ref s_baseRevision.Revision) == 0;
@@ -33,6 +34,9 @@ internal static unsafe class Limine
     public static HhdmResponse* Hhdm => (HhdmResponse*)s_hhdm.Response;
 
     public static MemoryMapResponse* MemoryMap => (MemoryMapResponse*)s_memoryMap.Response;
+
+    /// <summary>Where the kernel was loaded: its physical address, and the virtual one it was linked at.</summary>
+    public static ExecutableAddressResponse* ExecutableAddress => (ExecutableAddressResponse*)s_executableAddress.Response;
 
     [StructLayout(LayoutKind.Sequential)]
     private struct BaseRevisionTag(ulong revision)
@@ -103,6 +107,14 @@ internal struct MemoryMapEntry
     public ulong Base;
     public ulong Length;
     public MemoryType Type;
+}
+
+[StructLayout(LayoutKind.Sequential)]
+internal struct ExecutableAddressResponse
+{
+    public ulong Revision;
+    public ulong PhysicalBase;
+    public ulong VirtualBase;
 }
 
 internal enum MemoryType : ulong

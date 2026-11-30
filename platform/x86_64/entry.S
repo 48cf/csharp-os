@@ -21,9 +21,12 @@ _start:
     or $(1 << 9 | 1 << 10), %rax
     mov %rax, %cr4
 
-    // The System V ABI wants the stack 16-byte aligned at a call.
-    and $~0xf, %rsp
+    // Switch to the kernel's own stack, in its image: Limine's is in memory the kernel will
+    // reclaim, and the garbage collector needs to know where the stack ends. The System V ABI
+    // wants it 16-byte aligned at a call.
+    lea boot_stack_top(%rip), %rsp
     xor %ebp, %ebp
+    lea kernel_image(%rip), %rdi
     call Csos.Kernel.Program.Main
 
     // Main doesn't return; if it did, stop here.
@@ -32,3 +35,19 @@ _start:
     jmp 1b
     .cfi_endproc
     .size _start, . - _start
+
+// What Main gets: where the kernel's sections and stack are (Csos.Kernel.Boot.KernelImage).
+// The section symbols come from linker.ld.
+    .section .rodata
+    .balign 8
+kernel_image:
+    .quad __kernel_start, __text_end
+    .quad __rodata_start, __rodata_end
+    .quad __data_start, __kernel_end
+    .quad boot_stack_bottom, boot_stack_top
+
+    .section .bss
+    .balign 16
+boot_stack_bottom:
+    .skip 256 * 1024
+boot_stack_top:

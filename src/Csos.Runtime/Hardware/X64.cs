@@ -34,6 +34,13 @@ public static class Cpu
     [Intrinsic] public static extern void WriteCr0(ulong value);
     [Intrinsic] public static extern void WriteCr3(ulong value);
     [Intrinsic] public static extern void WriteCr4(ulong value);
+
+    /// <summary>rdmsr: reads a model-specific register.</summary>
+    [Intrinsic] public static extern ulong ReadMsr(uint msr);
+    /// <summary>wrmsr: writes a model-specific register.</summary>
+    [Intrinsic] public static extern void WriteMsr(uint msr, ulong value);
+    /// <summary>invlpg: drops the TLB's entry for the page holding the address.</summary>
+    [Intrinsic] public static extern void InvalidatePage(ulong address);
 }
 
 /// <summary>

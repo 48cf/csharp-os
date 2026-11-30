@@ -1,6 +1,5 @@
 using System;
 using System.Runtime.InteropServices;
-using Csos.Hardware.X64;
 using Csos.Kernel.Boot;
 using Csos.Kernel.Drivers;
 using Csos.Kernel.Memory;
@@ -10,23 +9,21 @@ namespace Csos.Kernel;
 
 internal static unsafe class Program
 {
-    /// <summary>The kernel's entry point, called by platform/x86_64/entry.S once SSE is on.</summary>
+    /// <summary>The kernel's entry point, called by platform/x86_64/entry.S once SSE is on, on the kernel's own stack.</summary>
     [UnmanagedCallersOnly]
-    private static void Main()
+    private static void Main(KernelImage* image)
     {
         Serial.Initialize();
         Serial.WriteLine("csos: hello from C#");
         Exceptions.UnhandledExceptionHandler = &OnUnhandledException;
 
         if (!Limine.BaseRevisionSupported)
-        {
-            Serial.WriteLine("csos: the bootloader doesn't support Limine base revision 3");
-            Halt();
-        }
+            Panic.Halt("the bootloader doesn't support Limine base revision 3");
 
-        ReportMemory();
-        if (!KernelHeap.Initialize())
-            Halt();
+        // Nothing may allocate until the heap is up.
+        PhysicalMemory.Initialize();
+        KernelAddressSpace.Initialize(image);
+        KernelHeap.Initialize();
         CheckHeap();
         CheckExceptions();
 
@@ -37,30 +34,7 @@ internal static unsafe class Program
             Serial.WriteLine("csos: no framebuffer");
 
         Serial.WriteLine("csos: boot ok");
-        Halt();
-    }
-
-    /// <summary>Logs how much usable memory the bootloader found.</summary>
-    private static void ReportMemory()
-    {
-        var map = Limine.MemoryMap;
-        if (map == null)
-        {
-            Serial.WriteLine("csos: no memory map");
-            return;
-        }
-        ulong usable = 0;
-        for (ulong i = 0; i < map->EntryCount; i++)
-        {
-            var entry = map->Entries[i];
-            if (entry->Type == MemoryType.Usable)
-                usable += entry->Length;
-        }
-        Serial.Write("csos: ");
-        Serial.WriteDecimal(usable / (1024 * 1024));
-        Serial.Write(" MiB usable in ");
-        Serial.WriteDecimal(map->EntryCount);
-        Serial.WriteLine(" memory map entries");
+        Panic.Stop();
     }
 
     /// <summary>Creates some objects, to check that new works and they don't overlap.</summary>
@@ -86,10 +60,23 @@ internal static unsafe class Program
         Serial.WriteDecimal(Heap.Used);
         Serial.WriteLine(" bytes used");
         if (count != 1000 || sum != 500500)
+            Panic.Halt("heap: wrong, expected 1000 objects summing to 500500");
+
+        // Enough to make the heap commit more memory a few times over.
+        long total = 0;
+        for (int i = 0; i < 64; i++)
         {
-            Serial.WriteLine("csos: heap: wrong, expected 1000 objects summing to 500500");
-            Halt();
+            var block = new long[16 * 1024];
+            block[block.Length - 1] = i;
+            total += block[block.Length - 1];
         }
+        Serial.Write("csos: heap: ");
+        Serial.WriteDecimal(Heap.Used / 1024);
+        Serial.Write(" KiB used, ");
+        Serial.WriteDecimal(Heap.Committed / 1024);
+        Serial.WriteLine(" KiB committed");
+        if (total != 63 * 64 / 2)
+            Panic.Halt("heap: wrong values in big arrays");
     }
 
     private sealed class Node<T>(T value, Node<T> next)
@@ -122,10 +109,7 @@ internal static unsafe class Program
         Serial.WriteDecimal((ulong)finallyRuns);
         Serial.WriteLine("");
         if (caught != 3 || finallyRuns != 1)
-        {
-            Serial.WriteLine("csos: exceptions: wrong, expected 3 caught and 1 finally block run");
-            Halt();
-        }
+            Panic.Halt("exceptions: wrong, expected 3 caught and 1 finally block run");
     }
 
     private static int s_zero;
@@ -172,15 +156,6 @@ internal static unsafe class Program
     {
         Serial.Write("csos: unhandled exception: ");
         Serial.WriteLine(exception.Message);
-        Halt();
-    }
-
-    private static void Halt()
-    {
-        while (true)
-        {
-            Cpu.DisableInterrupts();
-            Cpu.Halt();
-        }
+        Panic.Stop();
     }
 }

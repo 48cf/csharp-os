@@ -95,11 +95,12 @@ public class ReachabilityScannerTests
         var reachability = Scan(context);
         Assert.Equal(
             ["int Program.Main()", "void* Csos.Runtime.Objects.New(Csos.Runtime.TypeInfo*)", "void Point..ctor(int)", "int Point.GetX()",
-             "void* Csos.Runtime.Heap.Alloc(nuint)", "void object..ctor()"],
-            // Leaving out Csos.Runtime's memcpy and friends, exported so roots of their own, and
-            // the exceptions New and the callvirt to GetX can throw.
-            reachability.Methods.Where(m => m.Method.OwningType.ToString() is "Program" or "Point" or "object" or "Csos.Runtime.Objects" or "Csos.Runtime.Heap")
+             "void object..ctor()"],
+            // Leaving out Csos.Runtime's memcpy and friends, exported so roots of their own, the
+            // heap's insides, and the exceptions New and the callvirt to GetX can throw.
+            reachability.Methods.Where(m => m.Method.OwningType.ToString() is "Program" or "Point" or "object" or "Csos.Runtime.Objects")
                 .Select(m => m.Method.ToString()));
+        Assert.Contains(reachability.Methods, m => m.Method.ToString() == "void* Csos.Runtime.Heap.Alloc(nuint)");
         Assert.Contains(reachability.Methods, m => m.Method.ToString() == "void Csos.Runtime.ThrowHelpers.ThrowNullReferenceException()");
         Assert.Equal(["Point"], reachability.ConstructedTypes.Where(t => t.Namespace == "").Select(t => t.ToString()));
         Assert.Contains(reachability.Fields, f => f.Name == "_x");
