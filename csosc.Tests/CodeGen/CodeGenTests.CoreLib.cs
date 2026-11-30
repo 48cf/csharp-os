@@ -51,6 +51,24 @@ public partial class CodeGenTests
         """);
 
     [Fact]
+    public void MathMinMaxAndClamp() => AssertChecks("""
+        System.Math.Min(3, -4) == -4 && System.Math.Max(3, -4) == 3 && System.Math.Min(7u, 9u) == 7u && System.Math.Max(1L << 40, 5L) == 1L << 40,
+        System.Math.Min((byte)200, (byte)100) == 100 && System.Math.Max((short)-2, (short)-3) == -2 && System.Math.Max(ulong.MaxValue, 0UL) == ulong.MaxValue,
+        System.Math.Min(1.5, -2.5) == -2.5 && System.Math.Max(1.5f, -2.5f) == 1.5f,
+        double.IsNaN(System.Math.Min(double.NaN, 1.0)) && double.IsNaN(System.Math.Max(1.0, double.NaN)) && float.IsNaN(System.Math.Max(float.NaN, 0f)),
+        1 / System.Math.Min(0.0, -0.0) < 0 && 1 / System.Math.Max(-0.0, 0.0) > 0,
+        System.Math.Clamp(5, 0, 3) == 3 && System.Math.Clamp(-5, 0, 3) == 0 && System.Math.Clamp(2, 0, 3) == 2 && System.Math.Clamp(10UL, 20UL, 30UL) == 20UL,
+        System.Math.Clamp((byte)250, (byte)0, (byte)100) == 100 && System.Math.Clamp(-1.5, -1.0, 1.0) == -1.0 && System.Math.Clamp((nint)7, 0, 4) == 4,
+        Throws(() => System.Math.Clamp(1, 3, 2)),
+        """, """
+        static bool Throws(System.Action action)
+        {
+            try { action(); return false; }
+            catch (System.ArgumentException) { return true; }
+        }
+        """);
+
+    [Fact]
     public void NumbersFormat() => AssertChecks("""
         0.ToString() == "0" && 42.ToString() == "42" && (-42).ToString() == "-42",
         int.MinValue.ToString() == "-2147483648" && long.MinValue.ToString() == "-9223372036854775808",
