@@ -174,7 +174,7 @@ internal sealed partial class Virtqueue
         _polling = true;
         while (_outstanding > 0 || _waiting.Count > 0)
         {
-            await Timer.Delay(1);
+            await Clock.Delay(1);
             ProcessUsed();
         }
         _polling = false;

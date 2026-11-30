@@ -64,8 +64,9 @@ internal static unsafe partial class Program
     /// <summary>
     /// Starts the interrupt controllers, then the clock, and enables interrupts. On x86-64, the
     /// local and I/O APICs the MADT describes, or else (or with noapic on the command line) the
-    /// 8259s; on AArch64, the GICv3 the device tree describes; on RISC-V, the boot hart's local
-    /// interrupts and the PLIC behind them.
+    /// 8259s, and the PC's clock; on AArch64, the GICv3 the device tree describes and the generic
+    /// timer; on RISC-V, the boot hart's local interrupts and the PLIC behind them, and the SBI's
+    /// timer.
     /// </summary>
     private static void StartInterrupts()
     {
@@ -89,7 +90,13 @@ internal static unsafe partial class Program
         {
             Panic.Halt("interrupts: no GICv3 in the device tree");
         }
-        Timer.Initialize();
+
+        if (Arch.IsX86_64)
+            PcClock.Start();
+        else if (Arch.IsRiscV64)
+            FdtClocks.StartRiscV(FdtDevices.Tree, RiscVLocalInterrupts.Boot);
+        else
+            FdtClocks.StartArm(FdtDevices.Tree);
     }
 
     /// <summary>For make fault-test: faults on purpose, if the command line says to.</summary>

@@ -154,7 +154,7 @@ do. An interrupt handler can't touch tasks (or allocate), so a driver's handler 
 on the driver:
 
     char c = await Keyboard.ReadAsync(cancellationToken);
-    await Timer.Delay(50);
+    await Clock.Delay(50);
 
 Every object starts with a pointer to its type's `TypeInfo` (`src/Csos.Runtime/TypeInfo.cs`):
 base type, size, interface map, where its objects hold references (`GCInfo`), name (what
@@ -189,7 +189,8 @@ Handlers run in the interrupt (so they mustn't allocate) and say whether it was 
 device's, so several can share a line; then the pin sends the controller its end of interrupt.
 A line that keeps interrupting with nobody handling it (100 times in a row) is masked, until
 someone new subscribes or a handler calls `subscription.Kick()`. The controllers only implement
-programming, masking and acknowledging a line. The kernel's clock is the local APIC's timer, at
+programming, masking and acknowledging a line. Time is `Clock`'s: ticks, `Delay`s and busy
+waits, which a clock source for each architecture drives. On x86-64, it's `PcClock`: the local APIC's timer, at
 100 Hz, its rate measured against the PIT's at boot (if the PIT's interrupt doesn't come on
 the GSI the MADT says, the I/O APIC's pin 2 is tried: QEMU's microvm wires it there without saying). The kernel maps ACPI tables and device registers into the direct map as it needs them
 (`KernelAddressSpace.MapPhysical`; registers uncached). Only one processor runs, so far: the

@@ -2,9 +2,9 @@ using System.Threading;
 using Csos.Acpi;
 using Csos.Hardware;
 using Csos.Hardware.X64;
-using Csos.Kernel.Drivers;
 using Csos.Kernel.Memory;
 using Csos.Kernel.Pci;
+using Csos.Kernel.Tasks;
 
 namespace Csos.Kernel.Acpi;
 
@@ -73,17 +73,17 @@ internal sealed unsafe class AmlHost : IAcpiHost
         new(function.Segment, function.Bus, function.Device, function.Function);
 
     /// <summary>Waits busily.</summary>
-    public void Stall(uint microseconds) => Drivers.Timer.Stall(microseconds);
+    public void Stall(uint microseconds) => Clock.Stall(microseconds);
 
     /// <summary>Waits for the timer to tick past the time, halting between ticks.</summary>
     public void Sleep(uint milliseconds)
     {
-        ulong end = Drivers.Timer.Ticks + ((ulong)milliseconds * Drivers.Timer.Frequency + 999) / 1000 + 1;
-        while (Drivers.Timer.Ticks < end)
+        ulong end = Clock.Ticks + ((ulong)milliseconds * Clock.Frequency + 999) / 1000 + 1;
+        while (Clock.Ticks < end)
             Cpu.Halt();
     }
 
-    public ulong Timer => Drivers.Timer.Ticks * (10_000_000 / Drivers.Timer.Frequency);
+    public ulong Timer => Clock.Ticks * (10_000_000 / Clock.Frequency);
 
     public void Log(string message) => Kernel.Log.WriteLine("csos: " + message);
 
