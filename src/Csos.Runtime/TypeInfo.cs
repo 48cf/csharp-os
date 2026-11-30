@@ -42,6 +42,9 @@ public unsafe struct TypeInfo
     /// <summary>The type's name, as a System.String (System.Collections.Generic.List`1[System.Int32]).</summary>
     public void* Name;
 
+    /// <summary>For an enum, its members' values and names (System.Enum reads them); null for any other type.</summary>
+    public void* EnumInfo;
+
     // The vtable follows: VTableLength function pointers, one per virtual method slot. A slot
     // whose method is never called virtually is null.
 

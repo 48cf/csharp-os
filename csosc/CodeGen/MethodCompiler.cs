@@ -514,6 +514,11 @@ internal sealed partial class MethodCompiler
                     _stack.Add(value); // boxing a reference type does nothing
                     break;
                 }
+                if (Nullables.IsNullable(valueType))
+                {
+                    BoxNullable(value, valueType, IsNullTestOfBox(next));
+                    break;
+                }
                 if (IsNullTestOfBox(next))
                 {
                     // box T; brtrue: how generic code compares a T with null. A boxed value
@@ -530,6 +535,13 @@ internal sealed partial class MethodCompiler
             {
                 var type = ResolveType(operand);
                 var instance = Pop();
+                if (Nullables.IsNullable(type))
+                {
+                    if (op.Name == "unbox")
+                        throw new NotSupportedException($"unbox to a Nullable<T> (in {_method})");
+                    UnboxNullable(instance, (MetadataType)type);
+                    break;
+                }
                 if (type is not MetadataType { IsValueType: true } valueType)
                 {
                     if (op.Name == "unbox")
@@ -1274,6 +1286,8 @@ internal sealed partial class MethodCompiler
     /// <summary>The type isinst, castclass and unbox check against: a class, an interface, an array type, or a value type's boxed form.</summary>
     private TypeDesc CastTarget(TypeDesc type, string instruction) => type switch
     {
+        // A boxed T? is a boxed T (or null).
+        MetadataType nullable when Nullables.IsNullable(nullable) => nullable.Instantiation[0],
         MetadataType or Csosc.TypeSystem.ArrayType { IsSzArray: true } => type,
         _ => throw new NotSupportedException($"{instruction} to {type} (in {_method})"),
     };

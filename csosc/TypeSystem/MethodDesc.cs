@@ -231,6 +231,30 @@ internal sealed class FieldDesc
     /// <summary>A const: it has a value in metadata, not storage.</summary>
     public bool IsLiteral => (Attributes & FieldAttributes.Literal) != 0;
 
+    /// <summary>
+    /// A const's value (an enum's members are consts), as its raw bits zero-extended to 64; null
+    /// for a field that isn't a const, or one of a type other than an integer, char or bool.
+    /// </summary>
+    public ulong? ConstantBits
+    {
+        get
+        {
+            var handle = _definition.GetDefaultValue();
+            if (handle.IsNil)
+                return null;
+            var constant = Module.Metadata.GetConstant(handle);
+            var reader = Module.Metadata.GetBlobReader(constant.Value);
+            return constant.TypeCode switch
+            {
+                ConstantTypeCode.Boolean or ConstantTypeCode.Byte or ConstantTypeCode.SByte => reader.ReadByte(),
+                ConstantTypeCode.Char or ConstantTypeCode.Int16 or ConstantTypeCode.UInt16 => reader.ReadUInt16(),
+                ConstantTypeCode.Int32 or ConstantTypeCode.UInt32 => reader.ReadUInt32(),
+                ConstantTypeCode.Int64 or ConstantTypeCode.UInt64 => reader.ReadUInt64(),
+                _ => null,
+            };
+        }
+    }
+
     /// <summary>[FieldOffset(n)] in an explicit layout type, else null.</summary>
     public int? ExplicitOffset => _definition.GetOffset() is var offset and >= 0 ? offset : null;
 

@@ -20,6 +20,8 @@ internal static class LibraryIntrinsics
 
     /// <summary>Where a TypeInfo's Name is (Csos.Runtime.TypeInfo).</summary>
     public const int TypeInfoNameOffset = 48;
+    /// <summary>Where a TypeInfo's EnumInfo is.</summary>
+    public const int TypeInfoEnumInfoOffset = 56;
     /// <summary>Where a TypeInfo's BaseSize is.</summary>
     public const int TypeInfoBaseSizeOffset = 8;
 
@@ -64,7 +66,7 @@ internal static class LibraryIntrinsics
     public static bool ChecksForNull(MethodDesc method) => Key(method) is
         CompilerServices + ".RuntimeHelpers.GetMethodTable" or CompilerServices + ".RuntimeHelpers.GetTypeName"
         or CompilerServices + ".RuntimeHelpers.InitializeArray"
-        or CompilerServices + ".RuntimeHelpers.GetBoxedValueSize";
+        or CompilerServices + ".RuntimeHelpers.GetBoxedValueSize" or CompilerServices + ".RuntimeHelpers.GetEnumInfo";
 }
 
 /// <summary>
@@ -158,6 +160,15 @@ internal sealed partial class MethodCompiler
                 var typeInfo = _builder.Load(LLVMType.Ptr, instance.Value);
                 var name = _builder.GetElementPtr(LLVMType.I8, typeInfo, [ConstantInt.Get(_types.NativeInt, LibraryIntrinsics.TypeInfoNameOffset)]);
                 Push(_builder.Load(LLVMType.Ptr, name), StackKind.Ref);
+                return true;
+            }
+            case "System.Runtime.CompilerServices.RuntimeHelpers.GetEnumInfo":
+            {
+                var instance = Pop();
+                NullCheck(instance);
+                var typeInfo = _builder.Load(LLVMType.Ptr, instance.Value);
+                Push(_builder.Load(LLVMType.Ptr, _builder.GetElementPtr(LLVMType.I8, typeInfo,
+                    [ConstantInt.Get(_types.NativeInt, LibraryIntrinsics.TypeInfoEnumInfoOffset)])), StackKind.Ref);
                 return true;
             }
             case "System.Runtime.CompilerServices.RuntimeHelpers.GetBoxedValueSize":

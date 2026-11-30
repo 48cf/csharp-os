@@ -78,8 +78,102 @@ public abstract unsafe class ValueType
     }
 }
 
-public abstract class Enum : ValueType
+/// <summary>The base of every enum type, when boxed.</summary>
+public abstract unsafe class Enum : ValueType
 {
+    /// <summary>What csosc emits for each enum type (in its TypeInfo): its members, in declaration order.</summary>
+#pragma warning disable CS0649 // csosc fills these in
+    private struct EnumInfo
+    {
+        public uint Count;
+        public ushort Size;
+        public byte IsSigned;
+        public byte IsFlags;
+        public ulong* Values;
+        public void** Names;
+    }
+#pragma warning restore CS0649
+
+    /// <summary>
+    /// The member's name; for a [Flags] enum, the names of the members whose bits make the value
+    /// up ("Read, Write"); otherwise, or if no members make it up, the number.
+    /// </summary>
+    public override string ToString()
+    {
+        var info = (EnumInfo*)RuntimeHelpers.GetEnumInfo(this);
+        ulong bits = Bits();
+        for (uint i = 0; i < info->Count; i++)
+        {
+            if (info->Values[i] == bits)
+                return Name(info, i);
+        }
+        if (info->IsFlags != 0 && bits != 0)
+        {
+            // The biggest members first, as .NET does: they're the likeliest combinations.
+            string result = null;
+            ulong rest = bits;
+            for (uint i = info->Count; i > 0; i--)
+            {
+                ulong value = info->Values[i - 1];
+                if (value != 0 && (rest & value) == value)
+                {
+                    result = result == null ? Name(info, i - 1) : Name(info, i - 1) + ", " + result;
+                    rest &= ~value;
+                }
+            }
+            if (rest == 0)
+                return result;
+        }
+        return Number();
+    }
+
+    /// <summary>Whether all of flag's bits are set in this value (both of the same enum type).</summary>
+    public bool HasFlag(Enum flag)
+    {
+        if (flag == null)
+            throw new ArgumentNullException(nameof(flag));
+        if (RuntimeHelpers.GetMethodTable(this) != RuntimeHelpers.GetMethodTable(flag))
+            throw new ArgumentException("The flag isn't of the same enum type.");
+        ulong bits = flag.Bits();
+        return (Bits() & bits) == bits;
+    }
+
+    /// <summary>The value's bits, zero-extended.</summary>
+    private ulong Bits()
+    {
+        var info = (EnumInfo*)RuntimeHelpers.GetEnumInfo(this);
+        object self = this;
+        byte* value = (byte*)Unsafe.As<object, nint>(ref self) + sizeof(nint);
+        return info->Size switch
+        {
+            1 => *value,
+            2 => *(ushort*)value,
+            4 => *(uint*)value,
+            _ => *(ulong*)value,
+        };
+    }
+
+    private string Number()
+    {
+        var info = (EnumInfo*)RuntimeHelpers.GetEnumInfo(this);
+        ulong bits = Bits();
+        if (info->IsSigned == 0)
+            return bits.ToString();
+        long value = info->Size switch
+        {
+            1 => (sbyte)bits,
+            2 => (short)bits,
+            4 => (int)bits,
+            _ => (long)bits,
+        };
+        return value.ToString();
+    }
+
+    private static string Name(EnumInfo* info, uint index)
+    {
+        void* name = info->Names[index];
+        return Unsafe.As<nint, string>(ref *(nint*)&name);
+    }
 }
 
 public struct Void

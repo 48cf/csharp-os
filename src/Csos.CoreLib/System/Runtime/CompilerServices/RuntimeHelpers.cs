@@ -11,6 +11,10 @@ public static unsafe class RuntimeHelpers
     [Intrinsic]
     public static extern string GetTypeName(object obj);
 
+    /// <summary>For a boxed enum, its type's members (csosc's EnumInfo); null for anything else.</summary>
+    [Intrinsic]
+    public static extern void* GetEnumInfo(object obj);
+
     /// <summary>For a boxed value, the size of the value (rounded up to a pointer's).</summary>
     [Intrinsic]
     public static extern int GetBoxedValueSize(object obj);

@@ -319,7 +319,7 @@ internal sealed class ReachabilityScanner
                     Reach(_runtime.CanStore($"stelem {type} in {method}"), method);
                     Throws(ThrowKind.ArrayTypeMismatch, op, method);
                 }
-                else if (op == OpCodes.Box && type is MetadataType { IsValueType: true } boxed)
+                else if (op == OpCodes.Box && Nullables.BoxedType(type) is MetadataType { IsValueType: true } boxed)
                 {
                     Construct(boxed, method);
                 }

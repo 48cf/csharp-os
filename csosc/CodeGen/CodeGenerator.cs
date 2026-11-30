@@ -23,7 +23,7 @@ internal sealed partial class CodeGenerator
     private readonly Dictionary<MethodDesc, Function> _unboxingStubs = [];
 
     /// <summary>Where a TypeInfo's vtable starts (Csos.Runtime.TypeInfo's size).</summary>
-    public const int TypeInfoVTableOffset = 56;
+    public const int TypeInfoVTableOffset = 64;
 
     /// <summary>Csos.Runtime.Arrays' idea of where an array's length is.</summary>
     private const int RuntimeArrayLengthOffset = 8;
@@ -188,7 +188,7 @@ internal sealed partial class CodeGenerator
         var slots = vtableClass == null ? [] : VirtualMethods.Slots(vtableClass);
         var vtableType = new ArrayType(LLVMType.Ptr, slots.Count);
         var structType = new StructType([
-            LLVMType.Ptr, LLVMType.I32, LLVMType.I16, LLVMType.I16, LLVMType.I32, LLVMType.I32, LLVMType.Ptr, LLVMType.Ptr, LLVMType.Ptr, LLVMType.Ptr, vtableType]);
+            LLVMType.Ptr, LLVMType.I32, LLVMType.I16, LLVMType.I16, LLVMType.I32, LLVMType.I32, LLVMType.Ptr, LLVMType.Ptr, LLVMType.Ptr, LLVMType.Ptr, LLVMType.Ptr, vtableType]);
         info = Module.AddGlobalVariable($"{type}.<TypeInfo>", structType);
         info.Linkage = Linkage.Internal;
         info.IsConstant = true;
@@ -210,6 +210,7 @@ internal sealed partial class CodeGenerator
             InterfaceMap(type, vtableClass, interfaces),
             GCInfo(type),
             GetStringLiteral(RuntimeTypeName(type)),
+            EnumInfo(type),
             new ConstantArray(LLVMType.Ptr, [.. vtable]),
         ]);
         return info;
@@ -261,6 +262,44 @@ internal sealed partial class CodeGenerator
             + (metadata.Instantiation.IsEmpty ? "" : $"[{string.Join(",", metadata.Instantiation.Select(RuntimeTypeName))}]"),
         _ => type.ToString(),
     };
+
+    /// <summary>
+    /// For an enum, its members (an EnumInfo: their values and names, in declaration order), for
+    /// Enum.ToString; null for any other type.
+    /// </summary>
+    private Constant EnumInfo(TypeDesc type)
+    {
+        if (type is not MetadataType { IsEnum: true } enumType)
+            return new ConstantNull(LLVMType.Ptr);
+        var underlying = enumType.Fields.First(f => !f.IsStatic).FieldType;
+        var members = enumType.Fields.Where(f => f.IsStatic && f.IsLiteral && f.ConstantBits != null).ToList();
+        bool signed = Context.GetPrimitiveTypeCode(underlying) is System.Reflection.Metadata.PrimitiveTypeCode.SByte
+            or System.Reflection.Metadata.PrimitiveTypeCode.Int16 or System.Reflection.Metadata.PrimitiveTypeCode.Int32
+            or System.Reflection.Metadata.PrimitiveTypeCode.Int64;
+        bool flags = enumType.GetCustomAttribute("System", "FlagsAttribute") != null;
+
+        var values = Module.AddGlobalVariable($"{type}.<enum values>", new ArrayType(LLVMType.I64, members.Count));
+        values.Linkage = Linkage.Internal;
+        values.IsConstant = true;
+        values.Alignment = 8;
+        values.Initializer = new ConstantArray(LLVMType.I64, [.. members.Select(m => (Constant)ConstantInt.Get(LLVMType.I64, new BigInteger(m.ConstantBits!.Value)))]);
+        var names = Module.AddGlobalVariable($"{type}.<enum names>", new ArrayType(LLVMType.Ptr, members.Count));
+        names.Linkage = Linkage.Internal;
+        names.IsConstant = true;
+        names.Alignment = Types.PointerSize;
+        names.Initializer = new ConstantArray(LLVMType.Ptr, [.. members.Select(m => (Constant)GetStringLiteral(m.Name))]);
+
+        // { uint count; ushort size; byte signed; byte flags; ulong* values; String** names }, as System.Enum reads it.
+        var structType = new StructType([LLVMType.I32, LLVMType.I16, LLVMType.I8, LLVMType.I8, LLVMType.Ptr, LLVMType.Ptr]);
+        var info = Module.AddGlobalVariable($"{type}.<EnumInfo>", structType);
+        info.Linkage = Linkage.Internal;
+        info.IsConstant = true;
+        info.Alignment = 8;
+        info.Initializer = new ConstantStruct(structType, [
+            ConstantInt.Get(LLVMType.I32, members.Count), ConstantInt.Get(LLVMType.I16, Types.SizeOf(underlying)),
+            ConstantInt.Get(LLVMType.I8, signed ? 1 : 0), ConstantInt.Get(LLVMType.I8, flags ? 1 : 0), values, names]);
+        return info;
+    }
 
     /// <summary>
     /// Where the type's objects hold references, for the garbage collector (a

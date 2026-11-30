@@ -117,6 +117,10 @@ internal sealed class MetadataType : TypeDesc
     }
 
     /// <summary>The constructor without parameters, if the type has one.</summary>
+    /// <summary>The decoded arguments of this type's attribute Namespace.Name, if it has one.</summary>
+    public System.Reflection.Metadata.CustomAttributeValue<TypeDesc>? GetCustomAttribute(string ns, string name) =>
+        Module.GetCustomAttribute(_definition.GetCustomAttributes(), ns, name);
+
     public MethodDesc? DefaultConstructor => Methods.FirstOrDefault(m => m.Name == ".ctor" && !m.IsStatic && m.Signature.ParameterTypes.IsEmpty);
 
     /// <summary>The static constructor, if the type has one.</summary>

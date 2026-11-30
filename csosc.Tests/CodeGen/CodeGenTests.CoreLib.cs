@@ -276,3 +276,73 @@ public partial class CodeGenTests
         }
         """);
 }
+
+public partial class CodeGenTests
+{
+    [Fact]
+    public void Nullables() => AssertChecks("""
+        Maybe(true) == 5 && Maybe(false) == null && Maybe(true).HasValue && !Maybe(false).HasValue,
+        Maybe(false).GetValueOrDefault(7) == 7 && (Maybe(true) ?? 9) == 5 && (Maybe(false) ?? 9) == 9,
+        (object)Maybe(false) == null && (int)(object)Maybe(true) == 5,
+        Unbox(null) == null && Unbox(5) == 5,
+        BadUnbox(),
+        (new object() as int?) == null && (((object)3) as int?) == 3,
+        $"[{Maybe(true)}][{Maybe(false)}]" == "[5][]",
+        Maybe(true) + 1 == 6 && Maybe(false) + 1 == null,
+        """, """
+        static int? Maybe(bool has) => has ? 5 : null;
+        static int? Unbox(object o) => (int?)o;
+        static bool BadUnbox()
+        {
+            try { Unbox("five"); }
+            catch (System.InvalidCastException) { return true; }
+            return false;
+        }
+        """);
+
+    [Fact]
+    public void Tuples() => AssertChecks("""
+        MinMax(new[] { 3, 1, 4, 1, 5 }) == (1, 5),
+        MinMax(new[] { 2 }).Max == 2,
+        Swapped() == "2 1",
+        (1, "a").ToString() == "(1, a)",
+        (1, 2).GetHashCode() == (1, 2).GetHashCode() && !(1, 2).Equals((2, 1)),
+        Deconstructed() == 7,
+        """, """
+        static (int Min, int Max) MinMax(int[] values)
+        {
+            int min = values[0], max = values[0];
+            foreach (int v in values)
+            {
+                if (v < min) min = v;
+                if (v > max) max = v;
+            }
+            return (min, max);
+        }
+        static string Swapped()
+        {
+            int a = 1, b = 2;
+            (a, b) = (b, a);
+            return a + " " + b;
+        }
+        static int Deconstructed()
+        {
+            var (x, y) = (3, 4);
+            return x + y;
+        }
+        """);
+
+    [Fact]
+    public void Enums() => AssertChecks("""
+        Color.Green.ToString() == "Green" && ((Color)7).ToString() == "7" && $"{Color.Blue}" == "Blue",
+        (Access.Read | Access.Write).ToString() == "Read, Write" && Access.All.ToString() == "All" && Access.None.ToString() == "None",
+        ((Access)16).ToString() == "16" && (Access.Read | (Access)16).ToString() == "17",
+        Signed.Minus.ToString() == "Minus" && ((Signed)(-5)).ToString() == "-5",
+        (Access.Read | Access.Write).HasFlag(Access.Write) && !Access.Read.HasFlag(Access.Write),
+        Color.Green.Equals(Color.Green) && !Color.Green.Equals(Color.Blue) && Color.Green.GetHashCode() == Color.Green.GetHashCode(),
+        """, """
+        enum Color { Red, Green, Blue }
+        [System.Flags] enum Access : byte { None = 0, Read = 1, Write = 2, Execute = 4, All = 7 }
+        enum Signed : long { Minus = -1, Zero = 0 }
+        """);
+}
