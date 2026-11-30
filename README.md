@@ -6,7 +6,7 @@ x86-64, AArch64 and RISC-V, in QEMU.
 
 ## Building and running
 
-Needs the .NET 10 SDK, LLVM (clang and ld.lld), xorriso and QEMU. The first build of an image
+Needs the .NET 10 SDK, LLVM (clang, ld.lld and llvm-split), xorriso and QEMU. The first build of an image
 downloads the Limine bootloader into `build/limine`, and the first boot on AArch64 or RISC-V
 downloads EDK2's UEFI firmware into `build/edk2-ovmf`.
 

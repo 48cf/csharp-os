@@ -107,14 +107,32 @@ all:
 	$(DOTNET) build csos.slnx -nologo -v q
 
 # The kernel: C#, compiled by csosc then clang, and each of the platform's assembly files.
+#
+# csosc writes one module, which clang alone would compile on one core. So llvm-split cuts it
+# into PARTS modules, and ThinLTO wins back the inlining across them: clang optimizes each part,
+# ld.lld only indexes which functions each part should import from the others (given the
+# assembly too, so it keeps what that calls, such as Main), and clang compiles each part with its
+# imports, with CLANGFLAGS: the IR doesn't say which code model or ABI, so they're clang's to
+# say, not ld.lld's. The parts keep copies of functions inlined everywhere, which one module
+# would have deleted: each is in its own section, so --gc-sections drops them. More than 12
+# parts barely helps, and each costs more work in all.
 ASM := $(wildcard $(PLATFORM)/*.S)
+ASM_OBJECTS := $(patsubst $(PLATFORM)/%.S,$(OUT)/%.o,$(ASM))
+PARTS ?= $(shell n=$$(nproc); echo $$((n < 12 ? n : 12)))
+LDFLAGS := -m $(LDEMULATION) -nostdlib -static -z max-page-size=0x1000 --eh-frame-hdr -T $(PLATFORM)/linker.ld
 kernel: all
-	mkdir -p $(OUT)
+	rm -rf $(OUT)/parts
+	mkdir -p $(OUT)/parts
 	$(CSOSC) compile --target $(TARGET) -o $(OUT)/kernel.ll $(ASSEMBLIES)
-	clang --target=$(TARGET) -O2 $(CLANGFLAGS) -c $(OUT)/kernel.ll -o $(OUT)/kernel.o
 	for source in $(ASM); do clang --target=$(TARGET) $(CLANGFLAGS) -c $$source -o $(OUT)/$$(basename $$source .S).o || exit 1; done
-	ld.lld -m $(LDEMULATION) -nostdlib -static -z max-page-size=0x1000 --eh-frame-hdr -T $(PLATFORM)/linker.ld \
-		$(patsubst $(PLATFORM)/%.S,$(OUT)/%.o,$(ASM)) $(OUT)/kernel.o -o $(OUT)/kernel.elf
+	llvm-split -j $(PARTS) -o $(OUT)/parts/kernel $(OUT)/kernel.ll
+	seq 0 $$(($(PARTS) - 1)) | xargs -P $(PARTS) -I{} \
+		clang --target=$(TARGET) -O2 $(CLANGFLAGS) -flto=thin -x ir -c $(OUT)/parts/kernel{} -o $(OUT)/parts/kernel{}.bc
+	ld.lld $(LDFLAGS) --thinlto-index-only $(ASM_OBJECTS) $(OUT)/parts/kernel*.bc -o /dev/null
+	seq 0 $$(($(PARTS) - 1)) | xargs -P $(PARTS) -I{} \
+		clang --target=$(TARGET) -O2 $(CLANGFLAGS) -ffunction-sections -fdata-sections -x ir -c $(OUT)/parts/kernel{}.bc \
+			-fthinlto-index=$(OUT)/parts/kernel{}.bc.thinlto.bc -o $(OUT)/parts/kernel{}.o
+	ld.lld $(LDFLAGS) --gc-sections $(ASM_OBJECTS) $(OUT)/parts/kernel*.o -o $(OUT)/kernel.elf
 
 # osdev0's builds of EDK2, one for each architecture QEMU emulates.
 $(EDK2):
