@@ -46,12 +46,18 @@ internal static class DeviceTree
         BindUnbound(Root, driver);
     }
 
-    /// <summary>Completes when every driver bound so far has started its device (or failed to).</summary>
-    public static Task WhenStarted()
+    /// <summary>
+    /// Completes when every driver bound so far has started its device (or failed to), and every
+    /// driver bound meanwhile has too: a bus's driver starting binds drivers to what's on it.
+    /// </summary>
+    public static async Task WhenStarted()
     {
-        var starting = s_starting.ToArray();
-        s_starting.Clear();
-        return Task.WhenAll(starting);
+        while (s_starting.Count > 0)
+        {
+            var starting = s_starting.ToArray();
+            s_starting.Clear();
+            await Task.WhenAll(starting);
+        }
     }
 
     /// <summary>Writes the tree to the serial port: each device, its driver, and its resources.</summary>
