@@ -1,0 +1,176 @@
+using System;
+using System.Threading;
+using Csos.Kernel.Devices;
+using Csos.Kernel.Interrupts;
+using Csos.Kernel.Memory;
+
+namespace Csos.Kernel.Pci;
+
+/// <summary>Which kind of message-signaled interrupts a function's pins are.</summary>
+internal enum MessageSignaledKind { None, Msi, MsiX }
+
+/// <summary>
+/// Message-signaled interrupts: a PCI function interrupts by writing a message (the vector) to
+/// an address (the local APIC's), instead of asserting a line, so it needs no routing and shares
+/// with nobody. MSI-X gives each of up to 2048 messages its own address, data and mask, in a
+/// table in one of the function's BARs; MSI has one message in its capability (several only as
+/// an aligned block of vectors, which isn't used here). Each message is an IrqPin, which drivers
+/// configure (edge-triggered, active high) and subscribe to as they do any other.
+/// </summary>
+internal static unsafe class MessageSignaledInterrupts
+{
+    public const ushort MsiCapability = 0x05, MsiXCapability = 0x11;
+
+    /// <summary>The local APIC's message address: 0xFEE00000, with the destination APIC ID in bits 12-19.</summary>
+    private static uint MessageAddress => 0xFEE0_0000u | (uint)Lapic.ApicId << 12;
+
+    /// <summary>
+    /// Enables up to count message-signaled interrupts: MSI-X if the function has it (as many as
+    /// its table has, at most), otherwise one MSI. Turns the function's legacy interrupt off, and
+    /// bus mastering on (a message is a memory write). Empty if it has neither, or there's no
+    /// local APIC to send them to (with the 8259s).
+    /// </summary>
+    public static IrqPin[] Enable(PciFunction function, int count, out MessageSignaledKind kind)
+    {
+        kind = MessageSignaledKind.None;
+        if (!InterruptControllers.UsingApic || count <= 0)
+            return new IrqPin[0];
+        int msix = function.FindCapability(MsiXCapability);
+        if (msix != 0)
+        {
+            kind = MessageSignaledKind.MsiX;
+            return EnableMsiX(function, msix, count);
+        }
+        int msi = function.FindCapability(MsiCapability);
+        if (msi != 0)
+        {
+            kind = MessageSignaledKind.Msi;
+            return new IrqPin[] { new MsiPin(function, msi) };
+        }
+        return new IrqPin[0];
+    }
+
+    private static IrqPin[] EnableMsiX(PciFunction function, int capability, int count)
+    {
+        ushort control = function.Read16(capability + 2);
+        int tableSize = (control & 0x7FF) + 1;
+        uint table = function.Read32(capability + 4);
+        var bar = function.Bar((int)(table & 7)) as MemoryResource
+            ?? throw new InvalidOperationException($"{function.Address}'s MSI-X table is in BAR {table & 7}, which isn't memory");
+        byte* entries = (byte*)KernelAddressSpace.MapPhysical(bar.Start + (table & ~7u), (ulong)tableSize * 16, CacheMode.Uncached);
+
+        // Enabled, but with the whole function masked while the entries are written.
+        function.Write16(capability + 2, (ushort)(control | MsiXEnable | MsiXFunctionMask));
+        int n = count < tableSize ? count : tableSize;
+        var pins = new IrqPin[n];
+        for (int i = 0; i < tableSize; i++)
+        {
+            uint* entry = (uint*)(entries + i * 16);
+            Volatile.Write(ref entry[3], Volatile.Read(ref entry[3]) | 1); // masked
+            if (i < n)
+                pins[i] = new MsiXPin($"msix:{function.Address}:{i}", entry);
+        }
+        function.Command = (ushort)(function.Command | PciFunction.InterruptDisable | PciFunction.BusMasterEnable);
+        function.Write16(capability + 2, (ushort)((control | MsiXEnable) & ~MsiXFunctionMask));
+        return pins;
+    }
+
+    private const ushort MsiXEnable = 1 << 15, MsiXFunctionMask = 1 << 14;
+
+    /// <summary>An MSI-X table entry: message address (low, high), data, and vector control (bit 0: masked).</summary>
+    private sealed class MsiXPin(string name, uint* entry) : IrqPin(name)
+    {
+        private int _vector = -1;
+
+        protected override void Program(TriggerMode trigger, Polarity polarity)
+        {
+            if (trigger == TriggerMode.Level)
+                throw new InvalidOperationException("message-signaled interrupts are edge-triggered");
+            if (_vector < 0)
+                _vector = IrqVectors.Allocate(this);
+            Mask();
+            Volatile.Write(ref entry[0], MessageAddress);
+            Volatile.Write(ref entry[1], 0);
+            Volatile.Write(ref entry[2], (uint)_vector);
+        }
+
+        protected override void Mask()
+        {
+            Volatile.Write(ref entry[3], Volatile.Read(ref entry[3]) | 1);
+            // Read back, so the mask has taken effect before anything relies on it.
+            Volatile.Read(ref entry[3]);
+        }
+
+        protected override void Unmask() => Volatile.Write(ref entry[3], Volatile.Read(ref entry[3]) & ~1u);
+
+        protected override void EndOfInterrupt() => Lapic.EndOfInterrupt();
+    }
+
+    /// <summary>
+    /// The MSI capability's one message: control (enable, 64-bit addresses, per-vector masking),
+    /// address, data, and maybe a mask register. Without per-vector masking, masking turns MSI
+    /// off (the legacy interrupt stays disabled, so nothing comes meanwhile).
+    /// </summary>
+    private sealed class MsiPin : IrqPin
+    {
+        private readonly PciFunction _function;
+        private readonly int _capability;
+        private readonly bool _is64Bit, _maskable;
+        private int _vector = -1;
+
+        public MsiPin(PciFunction function, int capability) : base($"msi:{function.Address}")
+        {
+            _function = function;
+            _capability = capability;
+            ushort control = function.Read16(capability + 2);
+            _is64Bit = (control & (1 << 7)) != 0;
+            _maskable = (control & (1 << 8)) != 0;
+            // Off until it's programmed; one message (MME 0).
+            function.Write16(capability + 2, (ushort)(control & ~(MsiEnable | 0x70)));
+            function.Command = (ushort)(function.Command | PciFunction.InterruptDisable | PciFunction.BusMasterEnable);
+        }
+
+        private const ushort MsiEnable = 1;
+        private int DataRegister => _capability + (_is64Bit ? 0x0C : 0x08);
+        private int MaskRegister => _capability + (_is64Bit ? 0x10 : 0x0C);
+
+        protected override void Program(TriggerMode trigger, Polarity polarity)
+        {
+            if (trigger == TriggerMode.Level)
+                throw new InvalidOperationException("message-signaled interrupts are edge-triggered");
+            if (_vector < 0)
+                _vector = IrqVectors.Allocate(this);
+            Mask();
+            _function.Write32(_capability + 4, MessageAddress);
+            if (_is64Bit)
+                _function.Write32(_capability + 8, 0);
+            _function.Write16(DataRegister, (ushort)_vector);
+            if (_maskable)
+                SetEnabled(true);
+        }
+
+        protected override void Mask()
+        {
+            if (_maskable)
+                _function.Write32(MaskRegister, _function.Read32(MaskRegister) | 1);
+            else
+                SetEnabled(false);
+        }
+
+        protected override void Unmask()
+        {
+            if (_maskable)
+                _function.Write32(MaskRegister, _function.Read32(MaskRegister) & ~1u);
+            else
+                SetEnabled(true);
+        }
+
+        protected override void EndOfInterrupt() => Lapic.EndOfInterrupt();
+
+        private void SetEnabled(bool enabled)
+        {
+            ushort control = _function.Read16(_capability + 2);
+            _function.Write16(_capability + 2, (ushort)(enabled ? control | MsiEnable : control & ~MsiEnable));
+        }
+    }
+}

@@ -124,6 +124,39 @@ internal static unsafe class PhysicalMemory
         return frame;
     }
 
+    /// <summary>
+    /// Physically contiguous free frames (for a device to reach by DMA), now in use: the first's
+    /// address; 0 if there's no run that long. Their contents are whatever they were.
+    /// </summary>
+    public static ulong AllocateContiguous(ulong count)
+    {
+        if (count == 0)
+            return 0;
+        ulong runStart = s_searchStart, runLength = 0;
+        for (ulong frame = s_searchStart; frame < s_frameCount; frame++)
+        {
+            if (IsUsed(frame))
+            {
+                runLength = 0;
+                runStart = frame + 1;
+                continue;
+            }
+            if (++runLength == count)
+            {
+                MarkUsed(runStart, count);
+                return runStart * FrameSize;
+            }
+        }
+        return 0;
+    }
+
+    /// <summary>Gives back frames from AllocateContiguous.</summary>
+    public static void FreeContiguous(ulong physical, ulong count)
+    {
+        for (ulong i = 0; i < count; i++)
+            FreeFrame(physical + i * FrameSize);
+    }
+
     /// <summary>Gives back a frame from AllocateFrame.</summary>
     public static void FreeFrame(ulong physical)
     {
