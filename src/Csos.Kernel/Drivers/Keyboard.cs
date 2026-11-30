@@ -1,11 +1,16 @@
+using System.Collections.Generic;
+using System.Threading;
+using System.Threading.Tasks;
 using Csos.Hardware.X64;
 using Csos.Kernel.Interrupts;
+using Csos.Kernel.Tasks;
 
 namespace Csos.Kernel.Drivers;
 
 /// <summary>
 /// The PS/2 keyboard, on IRQ 1: its interrupt handler turns scan codes (set 1, which the
-/// controller translates to) into characters, US layout, and queues them for TryRead.
+/// controller translates to) into characters, US layout, and queues them for TryRead and
+/// ReadAsync.
 /// </summary>
 internal static unsafe class Keyboard
 {
@@ -22,9 +27,16 @@ internal static unsafe class Keyboard
     private static string s_normal, s_shifted;
     private static IrqSubscription s_subscription;
 
+    // ReadAsync's callers still waiting, first come first served (only the event loop touches
+    // it); and the signal the handler raises when it queues a character.
+    private static List<TaskCompletionSource<char>> s_readers;
+    private static InterruptSignal s_typed;
+
     public static void Initialize()
     {
         s_buffer = new char[256];
+        s_readers = new List<TaskCompletionSource<char>>();
+        s_typed = new InterruptSignal(CompleteReads);
         // Scan codes 0x00 to 0x39 (escape to space), unshifted and shifted; '\0' for keys with no character.
         s_normal = "\0\x1b" + "1234567890-=\b\tqwertyuiop[]\n\0asdfghjkl;'`\0\\zxcvbnm,./\0*\0 ";
         s_shifted = "\0\x1b" + "!@#$%^&*()_+\b\tQWERTYUIOP{}\n\0ASDFGHJKL:\"~\0|ZXCVBNM<>?\0*\0 ";
@@ -48,6 +60,38 @@ internal static unsafe class Keyboard
         c = s_buffer[head];
         System.Threading.Volatile.Write(ref s_head, (head + 1) % s_buffer.Length);
         return true;
+    }
+
+    /// <summary>The next character typed: now if there's one, or when there is. Needs the event loop.</summary>
+    public static Task<char> ReadAsync(CancellationToken cancellationToken = default)
+    {
+        if (cancellationToken.IsCancellationRequested)
+            return Task.FromCanceled<char>(cancellationToken);
+        if (s_readers.Count == 0 && TryRead(out char c))
+            return Task.FromResult(c);
+        var reader = new TaskCompletionSource<char>();
+        s_readers.Add(reader);
+        if (cancellationToken.CanBeCanceled)
+        {
+            var registration = cancellationToken.Register(() =>
+            {
+                s_readers.Remove(reader);
+                reader.TrySetCanceled(cancellationToken);
+            });
+            reader.Task.GetAwaiter().UnsafeOnCompleted(registration.Dispose);
+        }
+        return reader.Task;
+    }
+
+    /// <summary>On the event loop: hands what's been typed to the readers waiting.</summary>
+    private static void CompleteReads()
+    {
+        while (s_readers.Count > 0 && TryRead(out char c))
+        {
+            var reader = s_readers[0];
+            s_readers.RemoveAt(0);
+            reader.TrySetResult(c);
+        }
     }
 
     private static IrqResult OnInterrupt()
@@ -97,5 +141,6 @@ internal static unsafe class Keyboard
             return; // full: the character is lost
         s_buffer[tail] = c;
         System.Threading.Volatile.Write(ref s_tail, next);
+        s_typed.Raise();
     }
 }

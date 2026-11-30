@@ -5,12 +5,13 @@ using Csos.Kernel.Boot;
 using Csos.Kernel.Drivers;
 using Csos.Kernel.Interrupts;
 using Csos.Kernel.Memory;
+using Csos.Kernel.Tasks;
 using Csos.Hardware.X64;
 using Csos.Runtime;
 
 namespace Csos.Kernel;
 
-internal static unsafe class Program
+internal static unsafe partial class Program
 {
     /// <summary>The kernel's entry point, called by platform/x86_64/entry.S once SSE is on, on the kernel's own stack.</summary>
     [UnmanagedCallersOnly]
@@ -32,7 +33,9 @@ internal static unsafe class Program
         CheckGarbageCollection();
         CheckExceptions();
         CheckLibrary();
+        EventLoop.Initialize();
         StartInterrupts();
+        CheckAsync();
         string commandLine = Limine.CommandLine ?? "";
         if (commandLine.Contains("test=page-fault"))
             CauseAPageFault(3);
@@ -46,7 +49,7 @@ internal static unsafe class Program
             Serial.WriteLine("csos: no framebuffer");
 
         Serial.WriteLine("csos: boot ok");
-        EchoKeys();
+        EventLoop.Run(EchoKeysAsync());
     }
 
     /// <summary>Sets up interrupts, and checks they work: a breakpoint returns, and the timer ticks.</summary>
@@ -153,17 +156,6 @@ internal static unsafe class Program
 
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
     private static int Use(Span<byte> bytes) => bytes[0];
-
-    /// <summary>Writes what's typed to the serial port, forever.</summary>
-    private static void EchoKeys()
-    {
-        while (true)
-        {
-            while (Keyboard.TryRead(out char c))
-                Serial.Write(c);
-            Cpu.Halt();
-        }
-    }
 
     /// <summary>Uses the core library's strings, formatting and collections.</summary>
     private static void CheckLibrary()

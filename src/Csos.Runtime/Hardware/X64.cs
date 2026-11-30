@@ -25,6 +25,12 @@ public static unsafe class Cpu
     [InlineAssembly(X86_64, "cli", "~{memory}")] public static extern void DisableInterrupts();
     /// <summary>sti</summary>
     [InlineAssembly(X86_64, "sti", "~{memory}")] public static extern void EnableInterrupts();
+    /// <summary>
+    /// sti; hlt: enables interrupts and waits for the next one. sti takes effect only after the
+    /// next instruction, so an interrupt can't slip in between and be slept through: the way
+    /// to wait after checking, with interrupts disabled, that there's nothing to do.
+    /// </summary>
+    [InlineAssembly(X86_64, "sti\n\thlt", "~{memory}")] public static extern void EnableInterruptsAndHalt();
     /// <summary>pause: a hint inside spin loops.</summary>
     [InlineAssembly(X86_64, "pause", "")] public static extern void Pause();
 

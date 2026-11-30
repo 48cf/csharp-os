@@ -25,7 +25,9 @@ An operating system written in C#, compiled ahead of time to native code through
     `GetHashCode`, `ToString` and number formatting), `String` (concatenation, interpolation,
     `string.Format`, searching and slicing; ordinal and ASCII-only, there are no cultures),
     exceptions, delegates, nullable value types, tuples, enums (with their names), `Span<T>`,
-    `List<T>`, `Dictionary<TKey, TValue>` and comparers
+    `List<T>`, `Dictionary<TKey, TValue>` and comparers; tasks (`Task`, `Task<T>`,
+    `TaskCompletionSource`, and what async methods are built with), cancellation tokens and
+    `SynchronizationContext`
   - `Csos.Runtime`: what compiled code calls into: the garbage-collected heap (`Heap`, `GC`),
     allocation, type checks, throwing exceptions and the personality routine that dispatches
     them, `memcpy` and friends; and `Csos.Hardware`,
@@ -37,8 +39,8 @@ An operating system written in C#, compiled ahead of time to native code through
     the kernel's own address space (`KernelAddressSpace`), and the heap `new` allocates from
     (`KernelHeap`), which gets frames mapped as it grows), ACPI's tables (`Acpi/`: finding them,
     and the MADT), interrupts (`Interrupts/`: the GDT and TSS, the IDT and dispatching to
-    handlers, the local and I/O APICs, and the 8259 PICs where there are no APICs) and drivers
-    for the timer and the PS/2 keyboard
+    handlers, the local and I/O APICs, and the 8259 PICs where there are no APICs), drivers
+    for the timer and the PS/2 keyboard, and the event loop async code runs on (`Tasks/`)
 - `platform/x86_64/`: what isn't C#: the entry stub that turns on SSE, switches to the kernel's
   own stack and tells `Main` where the kernel's sections are (`entry.S`), the interrupt stubs
   (`interrupts.S`), the linker script and Limine's configuration
@@ -102,6 +104,27 @@ and `Invoke` calls `_methodPtr(_target, ...)`, or each delegate in turn for one 
 (`Delegate.Combine`, in C#). Lambdas and closures are just that: methods of classes Roslyn
 generates. Not yet: `BeginInvoke` and `EndInvoke`, and variance in casts (a `Func<string>` is a `Func<object>` to C#,
 but not to `is` and casts).
+
+Roslyn compiles an async method to a state machine, so csosc compiles it like any other code:
+what's left is the core library's types Roslyn calls (`AsyncTaskMethodBuilder` and friends,
+awaiters, `Task`). The state machine starts on its caller's stack and is boxed the first time
+it awaits something unfinished. There are no threads, so a task never runs anything itself:
+continuations run right away, on the stack of whatever completes the task. Nothing can block,
+so there's no `Task.Wait`, and `Result` of an unfinished task throws. `Task.Yield` posts to
+`SynchronizationContext.Current`, and so does an exception an `async void` method doesn't
+catch. An async method that throws `OperationCanceledException` is canceled, not faulted. Tasks
+and cancellation tokens aren't thread-safe. Not yet: `ValueTask`, `ConfigureAwait`, async
+iterators, `AggregateException` (so no `Task.Exception`; `WhenAll` faults with the first
+exception).
+
+In the kernel, async code runs on `EventLoop`, which is also the `SynchronizationContext`: it
+runs what's posted to it and what interrupts have signaled, and halts when there's nothing to
+do. An interrupt handler can't touch tasks (or allocate), so a driver's handler raises an
+`InterruptSignal`, and the loop runs the signal's callback, which completes the tasks waiting
+on the driver:
+
+    char c = await Keyboard.ReadAsync(cancellationToken);
+    await Timer.Delay(50);
 
 Every object starts with a pointer to its type's `TypeInfo` (`src/Csos.Runtime/TypeInfo.cs`):
 base type, size, interface map, where its objects hold references (`GCInfo`), name (what
