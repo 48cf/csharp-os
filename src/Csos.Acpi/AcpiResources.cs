@@ -142,6 +142,41 @@ public static class AcpiResources
         return resources;
     }
 
+    /// <summary>
+    /// A resource template with the interrupt in it (for _SRS): an Extended Interrupt
+    /// descriptor, or an IRQ descriptor for ISA IRQs; then the end tag (its checksum 0: none).
+    /// </summary>
+    public static byte[] Encode(AcpiInterrupt interrupt)
+    {
+        if (interrupt.Extended)
+        {
+            int count = interrupt.Interrupts.Length;
+            var bytes = new byte[3 + 2 + 4 * count + 2];
+            bytes[0] = 0x89;
+            bytes[1] = (byte)(2 + 4 * count);
+            bytes[3] = (byte)((interrupt.Consumer ? 1 : 0) | (interrupt.LevelTriggered ? 0 : 2) | (interrupt.ActiveLow ? 4 : 0) | (interrupt.Shared ? 8 : 0));
+            bytes[4] = (byte)count;
+            for (int i = 0; i < count; i++)
+            {
+                uint gsi = interrupt.Interrupts[i];
+                bytes[5 + 4 * i] = (byte)gsi;
+                bytes[6 + 4 * i] = (byte)(gsi >> 8);
+                bytes[7 + 4 * i] = (byte)(gsi >> 16);
+                bytes[8 + 4 * i] = (byte)(gsi >> 24);
+            }
+            bytes[bytes.Length - 2] = 0x79;
+            return bytes;
+        }
+        int mask = 0;
+        foreach (uint irq in interrupt.Interrupts)
+        {
+            if (irq < 16)
+                mask |= 1 << (int)irq;
+        }
+        byte flags = (byte)((interrupt.LevelTriggered ? 0 : 1) | (interrupt.ActiveLow ? 8 : 0) | (interrupt.Shared ? 0x10 : 0));
+        return new byte[] { 0x23, (byte)mask, (byte)(mask >> 8), flags, 0x79, 0x00 };
+    }
+
     private static AcpiResource ParseSmall(byte[] t, int p, int type, int length)
     {
         switch (type)

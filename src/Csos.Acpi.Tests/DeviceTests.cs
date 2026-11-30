@@ -146,3 +146,70 @@ public class DeviceInitializationTests
         Assert.Contains(m.Host.Logs, l => l.Contains("\\_SB_.FAIL._INI"));
     }
 }
+
+public class PciRoutingTests
+{
+    private static (AmlInterpreter Aml, FakeHost Host) LoadQ35()
+    {
+        var host = new FakeHost();
+        var aml = new AmlInterpreter(host);
+        aml.Load(File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "Tables", "qemu-q35", "dsdt.dat")));
+        return (aml, host);
+    }
+
+    private static readonly PciLocation IsaBridge = new(0, 0, 0x1F, 0);
+
+    [Fact]
+    public void ApicModeRoutesToGsiLinks()
+    {
+        var (aml, _) = LoadQ35();
+        aml.Evaluate(aml.Namespace.Find("\\_PIC"), new AmlInteger(1));
+        var table = aml.RoutingTable(aml.Namespace.Find("\\_SB.PCI0"));
+        Assert.NotNull(table);
+        // Device 2's INTA#.
+        var entry = table.Single(e => e.Device == 2 && e.Pin == 0);
+        Assert.StartsWith("\\_SB_.GSI", entry.Link.Path);
+        var route = aml.RouteInterrupt(entry);
+        Assert.InRange(route.Interrupt, 16u, 23u);
+        Assert.True(route.LevelTriggered && route.Shared);
+    }
+
+    [Fact]
+    public void PicModeRoutesThroughTheIsaBridgesPirqRegisters()
+    {
+        var (aml, host) = LoadQ35();
+        var table = aml.RoutingTable(aml.Namespace.Find("\\_SB.PCI0"));
+        var entry = table.First(e => e.Link.Path == "\\_SB_.LNKA");
+        // The firmware routed PIRQA to IRQ 11.
+        host.PciConfig[(IsaBridge, 0x60)] = 0x0B;
+        var route = aml.RouteInterrupt(entry);
+        Assert.Equal(11u, route.Interrupt);
+        Assert.True(route.LevelTriggered);
+    }
+
+    [Fact]
+    public void ADisabledLinkIsRoutedFromItsPossibleSettings()
+    {
+        var (aml, host) = LoadQ35();
+        var table = aml.RoutingTable(aml.Namespace.Find("\\_SB.PCI0"));
+        var entry = table.First(e => e.Link.Path == "\\_SB_.LNKB");
+        // PIRQB disabled (bit 7): _SRS routes it to the first IRQ its _PRS offers (5).
+        host.PciConfig[(IsaBridge, 0x61)] = 0x80;
+        var route = aml.RouteInterrupt(entry);
+        Assert.Equal(5u, route.Interrupt);
+        Assert.Equal(5, host.PciConfig[(IsaBridge, 0x61)]);
+    }
+
+    [Fact]
+    public void EncodedInterruptsParseBack()
+    {
+        var gsi = new AcpiInterrupt([20], extended: true, levelTriggered: true, activeLow: true, shared: true, consumer: true);
+        var parsed = Assert.IsType<AcpiInterrupt>(AcpiResources.Parse(AcpiResources.Encode(gsi)).Single());
+        Assert.Equal(new uint[] { 20 }, parsed.Interrupts);
+        Assert.Equal((true, true, true, true, true), (parsed.Extended, parsed.LevelTriggered, parsed.ActiveLow, parsed.Shared, parsed.Consumer));
+        var irq = new AcpiInterrupt([10], extended: false, levelTriggered: true, activeLow: true, shared: true, consumer: true);
+        var parsedIrq = Assert.IsType<AcpiInterrupt>(AcpiResources.Parse(AcpiResources.Encode(irq)).Single());
+        Assert.Equal(new uint[] { 10 }, parsedIrq.Interrupts);
+        Assert.Equal((false, true, true, true), (parsedIrq.Extended, parsedIrq.LevelTriggered, parsedIrq.ActiveLow, parsedIrq.Shared));
+    }
+}
