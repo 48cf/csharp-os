@@ -19,8 +19,9 @@ An operating system written in C#, compiled ahead of time to native code through
     instructions) that code generation builds, and `ModuleWriter`, the one place that writes it
     out as `.ll` text
   - `AssemblyDumper.cs`: `csosc dump`, which prints an assembly's types, fields, methods and IL
-- `src/`: everything that runs on csos. It's compiled to IL against `Csos.CoreLib` instead of the
-  .NET framework (`src/Directory.Build.props`):
+- `src/`: everything that runs on csos, and tests of it that run on the build machine. What runs
+  on csos is compiled to IL against `Csos.CoreLib` instead of the .NET framework
+  (`src/Directory.Build.props`):
   - `Csos.CoreLib`: the core library: `System.Object` and the primitive types (with `Equals`,
     `GetHashCode`, `ToString` and number formatting), `String` (concatenation, interpolation,
     `string.Format`, searching and slicing; ordinal and ASCII-only, there are no cultures),
@@ -34,11 +35,18 @@ An operating system written in C#, compiled ahead of time to native code through
     the CPU's instructions as inline assembly (port I/O, `hlt`, control registers, MSRs)
   - `Csos.Unwinder`: the `_Unwind_*` functions exceptions are thrown with, for the kernel: it walks
     the stack with the unwind tables (`.eh_frame`) LLVM writes for every function
+  - `Csos.Acpi`: ACPI's namespace and the AML interpreter that builds it from the DSDT and
+    SSDTs and runs its methods. It reaches hardware only through `IAcpiHost`, so its tests run it
+    on the build machine
+  - `Csos.Acpi.Tests`: Csos.Acpi's tests, the one project here that runs on .NET (its own
+    `Directory.Build.props` opts out of building against Csos.CoreLib). Csos.Acpi's sources are
+    compiled for .NET and run on tables ACPICA's `iasl` compiles from ASL in the tests, and on
+    QEMU's own tables (`Tables/`, from `make acpi-dump`)
   - `Csos.Kernel`: the kernel: the Limine boot protocol (`Boot/`), drivers (`Drivers/`), memory
     (`Memory/`: physical memory by 4 KiB frame (`PhysicalMemory`), x86-64 page tables (`Paging`),
     the kernel's own address space (`KernelAddressSpace`), and the heap `new` allocates from
     (`KernelHeap`), which gets frames mapped as it grows), ACPI's tables (`Acpi/`: finding them,
-    the MADT and the MCFG), the device tree and drivers' binding to it (`Devices/`), PCI
+    the MADT and the MCFG, and loading the namespace with the hardware behind `IAcpiHost`), the device tree and drivers' binding to it (`Devices/`), PCI
     (`Pci/`: enumerating functions through ECAM), interrupts (`Interrupts/`: the GDT and TSS, the IDT and dispatching to
     handlers, the local and I/O APICs, and the 8259 PICs where there are no APICs), drivers
     for the timer and the PS/2 keyboard, and the event loop async code runs on (`Tasks/`)
@@ -46,6 +54,7 @@ An operating system written in C#, compiled ahead of time to native code through
   own stack and tells `Main` where the kernel's sections are (`entry.S`), the interrupt stubs
   (`interrupts.S`), the linker script and Limine's configuration
 - `tools/boot-test.sh`: boots an image in QEMU without a display and waits for a line on the serial port
+- `tools/dump-acpi.sh`: takes the ACPI tables a kernel booted with `acpi-dump` prints out of its log
 - `csosc.Tests/`: csosc's tests. Test programs are C# compiled in memory against Csos.CoreLib's
   sources; the LLVM tests check csosc's output with LLVM's `opt` and run it with `lli`. Exception
   tests also build it into a static Linux executable with Csos.Unwinder, the way the kernel is
@@ -175,8 +184,26 @@ region is a host bridge in the tree, and its first bus is scanned depth first, t
 PCI-to-PCI bridges, as the firmware numbered the buses. Each function's BARs are sized
 (with decoding and interrupts off meanwhile), and its capabilities listed. `make run` and
 `make boot-test` give QEMU a PCI Express root port with a virtio device behind it, so there's a
-bridge to go through. Not yet: ACPI's namespace (no AML interpreter), so no PnP devices and
-no PCI interrupt routing; and assigning resources the firmware didn't.
+bridge to go through. Not yet: ACPI's devices in the tree (so no PnP devices, and no PCI interrupt
+routing), and assigning resources the firmware didn't.
+
+ACPI describes most of the machine in AML, bytecode in the DSDT and SSDTs: devices, their
+resources and how to drive their power and configuration, often as methods that read
+hardware registers. `Csos.Acpi.AmlInterpreter` loads a table by running its top-level code,
+which makes the namespace's objects; a method's code is kept and parsed only when it runs
+(how many arguments a call has depends on the method, so AML can't be parsed ahead). It
+implements the whole of AML's language but loading tables at runtime (`Load`, `LoadTable`)
+and `DataRegion`: integers 32 or 64 bits wide as the DSDT's revision says, strings, buffers,
+packages (names in them are references, resolved when used), references (`RefOf`, `Index`,
+and arguments that hold them, which are stored through), Store's implicit conversions, buffer
+fields, and operation region fields in system memory, I/O and PCI configuration space
+(found through the device's `_ADR`, its host bridge's `_SEG` and `_BBN`, and the bridges
+between), with their access widths and update rules, index fields and bank fields. Objects
+a method makes go when it returns. There's one thread, so mutexes always succeed and a Wait
+nobody signaled times out. `_OSI` says yes to the Windows versions. Code that fails while a
+table loads is skipped, up to the innermost scope, method or block around it, and the rest
+loads. The kernel loads the namespace at boot and evaluates each device's `_STA`; `make
+acpi-dump` boots it to print QEMU's tables, which the tests run.
 
 Each interrupt vector's stub (`platform/x86_64/interrupts.S`) saves the interrupted code's
 registers, and its SSE state, which compiled C# uses too, and calls `Idt.Dispatch`, which calls
@@ -198,8 +225,8 @@ linker to find: in C under lli, in assembly, or exported by another csos assembl
 
 ## Building
 
-Needs the .NET 10 SDK, LLVM (clang, ld.lld, and `opt` and `lli` for the tests), and xorriso and
-QEMU to boot. The first `make iso` downloads Limine's binary release into `build/limine`.
+Needs the .NET 10 SDK, LLVM (clang, ld.lld, and `opt` and `lli` for the tests), ACPICA's tools
+(`iasl` for the tests, `acpixtract` for `make acpi-dump`), and xorriso and QEMU to boot. The first `make iso` downloads Limine's binary release into `build/limine`.
 
     make        # build csosc and the IL under build/bin/
     make kernel # compile and link the kernel: build/kernel.ll, build/kernel.elf
@@ -210,4 +237,5 @@ QEMU to boot. The first `make iso` downloads Limine's binary release into `build
     make dump   # print the kernel's, runtime's and core library's IL
     make roots  # list the [UnmanagedCallersOnly] methods and the symbols they're exported as
     make reachable  # list every method csosc would compile, and what reached it
-    make test   # run csosc's tests
+    make acpi-dump  # boot it to dump QEMU's ACPI tables (q35 and pc) into src/Csos.Acpi.Tests/Tables/
+    make test   # run csosc's tests, and Csos.Acpi's

@@ -19,6 +19,7 @@ internal static partial class Program
         int functions = PciEnumerator.Enumerate();
         if (Mcfg.Regions.Count > 0 && functions == 0)
             Panic.Halt("pci: the MCFG lists configuration space, but no function is there");
+        Aml.Initialize();
         EventLoop.Run(DeviceTree.WhenStarted());
         DeviceTree.Print();
     }

@@ -31,8 +31,14 @@ internal static unsafe class Mcfg
     /// <summary>The regions the MCFG lists; empty if there's no MCFG.</summary>
     public static List<EcamRegion> Regions { get; } = new();
 
+    private static bool s_initialized;
+
+    /// <summary>Reads the MCFG, the first time it's called.</summary>
     public static void Initialize()
     {
+        if (s_initialized)
+            return;
+        s_initialized = true;
         var mcfg = (Header*)Acpi.Find("MCFG");
         if (mcfg == null)
         {

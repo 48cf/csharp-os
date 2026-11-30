@@ -27,6 +27,7 @@ ASSEMBLIES := \
 	$(BIN)/Csos.Kernel/debug/Csos.Kernel.dll \
 	$(BIN)/Csos.Runtime/debug/Csos.Runtime.dll \
 	$(BIN)/Csos.Unwinder/debug/Csos.Unwinder.dll \
+	$(BIN)/Csos.Acpi/debug/Csos.Acpi.dll \
 	$(BIN)/Csos.CoreLib/debug/Csos.CoreLib.dll
 
 LIMINE := build/limine
