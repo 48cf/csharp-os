@@ -6,7 +6,8 @@ namespace Csos.Unwinder;
 /// <summary>
 /// The registers the unwinder tracks, each in a slot of the register arrays: the ones calls
 /// preserve, the stack pointer, the return address, and the two that pass a landing pad the
-/// exception. The slot is the DWARF register number, but for AArch64's d8 to d15.
+/// exception. The slot is the DWARF register number, but for floating-point registers and
+/// trap entries' PC columns, which are packed in after the general registers.
 /// </summary>
 /// <remarks>
 /// x86-64: rax 0, rdx 1, rcx 2, rbx 3, rsi 4, rdi 5, rbp 6, rsp 7, r8 to r15 8 to 15, and 16 for
@@ -14,17 +15,20 @@ namespace Csos.Unwinder;
 /// register, which is the return address's column), sp 31, d8 to d15 (DWARF 72 to 79, the low
 /// halves of v8 to v15, which calls preserve) in slots 32 to 39, and the PC (DWARF 32) in slot 40:
 /// the return address's column in an exception entry's CFI, where the interrupted code's PC is
-/// saved (its ELR), not its x30.
+/// saved (its ELR), not its x30. RISC-V: x0 to x31 0 to 31 (x1, ra, is the return address's
+/// column; x2 is sp), fs0 and fs1 (f8, f9: DWARF 40, 41) in slots 32 and 33, fs2 to fs11 (f18 to
+/// f27: DWARF 50 to 59) in 34 to 43, and the PC column a trap entry's CFI uses (DWARF 64, as
+/// libgcc has it for signal frames: its sepc) in slot 44.
 /// </remarks>
 internal static class Registers
 {
-    /// <summary>Slots in the register arrays: as many as AArch64 needs (x86-64 uses the first 17).</summary>
-    public const int Count = 41;
+    /// <summary>Slots in the register arrays: as many as RISC-V needs (x86-64 uses the first 17, AArch64 41).</summary>
+    public const int Count = 45;
 
-    public static int StackPointer => Arch.IsX86_64 ? 7 : 31;
+    public static int StackPointer => Arch.IsX86_64 ? 7 : Arch.IsAArch64 ? 31 : 2;
 
     /// <summary>The slot Context.Save puts the address it saved at in, and Context.Resume jumps to: the return address's column.</summary>
-    public static int ReturnAddress => Arch.IsX86_64 ? 16 : 30;
+    public static int ReturnAddress => Arch.IsX86_64 ? 16 : Arch.IsAArch64 ? 30 : 1;
 
     /// <summary>The slot of a DWARF register number; -1 for registers the unwinder doesn't track (ones calls don't preserve).</summary>
     public static int Slot(int dwarf)
@@ -35,9 +39,19 @@ internal static class Registers
             return dwarf <= 16 ? dwarf : -1;
         if (dwarf <= 31)
             return dwarf;
-        if (dwarf == 32)
-            return 40;
-        return dwarf is >= 72 and <= 79 ? dwarf - 40 : -1;
+        if (Arch.IsAArch64)
+        {
+            if (dwarf == 32)
+                return 40;
+            return dwarf is >= 72 and <= 79 ? dwarf - 40 : -1;
+        }
+        return dwarf switch
+        {
+            40 or 41 => dwarf - 8,
+            >= 50 and <= 59 => dwarf - 16,
+            64 => 44,
+            _ => -1,
+        };
     }
 }
 

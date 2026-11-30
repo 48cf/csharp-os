@@ -32,7 +32,7 @@ internal static class LLVMTools
     }
 
     /// <summary>
-    /// Builds the IR (with Csos.Unwinder, for x86_64-pc-linux-gnu or aarch64-unknown-linux-gnu)
+    /// Builds the IR (with Csos.Unwinder, for x86_64-pc-linux-gnu, aarch64-unknown-linux-gnu or riscv64-unknown-linux-gnu)
     /// into a static Linux executable without a C library, the way the kernel is built: clang
     /// -O2, then ld.lld with a linker script that keeps the unwind tables. Runs it, under QEMU's
     /// user mode if it's for another architecture than the host's, and returns its exit code
@@ -45,6 +45,7 @@ internal static class LLVMTools
         {
             Architecture.X64 => X64Start,
             Architecture.Arm64 => AArch64Start,
+            Architecture.RiscV64 => RiscV64Start,
             _ => throw new PlatformNotSupportedException($"no _start for {triple}"),
         };
         string directory = TestAssemblies.NewDirectory();
@@ -105,6 +106,28 @@ internal static class LLVMTools
         exit:
             mov $231, %eax
             syscall
+        """;
+
+    /// <summary>The same for riscv64 (ra is DWARF register 1).</summary>
+    private const string RiscV64Start = """
+            .text
+            .globl _start
+            .type _start, @function
+        _start:
+            .cfi_startproc
+            .cfi_undefined ra
+            li fp, 0
+            li ra, 0
+            call main
+            li a7, 94       # exit_group
+            ecall
+            .cfi_endproc
+
+            .globl exit
+            .type exit, @function
+        exit:
+            li a7, 94
+            ecall
         """;
 
     /// <summary>The same for aarch64: the kernel starts it with sp 16-byte aligned.</summary>

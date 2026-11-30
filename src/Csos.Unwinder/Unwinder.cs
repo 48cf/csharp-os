@@ -21,12 +21,12 @@ namespace Csos.Unwinder;
 /// unwinding to it, stopping at each landing pad on the way. A landing pad is entered by
 /// loading the registers of its frame, as the walk worked them out, and jumping to it.
 ///
-/// For x86-64 and AArch64: on other architectures, every exception is unhandled.
+/// For x86-64, AArch64 and RISC-V.
 /// </remarks>
 public static unsafe class Unwinder
 {
     /// <summary>Whether there's a Context.Save and Context.Resume for the architecture.</summary>
-    private static bool Supported => Arch.IsX86_64 || Arch.IsAArch64;
+    private static bool Supported => Arch.IsX86_64 || Arch.IsAArch64 || Arch.IsRiscV64;
 
     /// <summary>What every personality routine is: _Unwind_Personality_Fn.</summary>
     private static UnwindReasonCode CallPersonality(UnwindContext* context, UnwindActions actions, UnwindException* exception)
