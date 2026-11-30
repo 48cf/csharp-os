@@ -441,8 +441,7 @@ internal sealed unsafe partial class XhciController : UsbHostController, IDispos
         {
             int index = EndpointIndex(endpoint.Number, endpoint.IsIn);
             add |= 1u << index;
-            if (index > last)
-                last = index;
+            last = Math.Max(last, index);
             slot.Rings[index]?.Dispose();
             slot.Rings[index] = new XhciRing();
             Check(slot.Rings[index].Physical);
@@ -490,7 +489,7 @@ internal sealed unsafe partial class XhciController : UsbHostController, IDispos
     /// </summary>
     private static int IntervalOf(UsbEndpointDescriptor endpoint, UsbSpeed speed)
     {
-        int interval = endpoint.Interval < 1 ? 1 : endpoint.Interval;
+        int interval = Math.Max((int)endpoint.Interval, 1);
         switch (endpoint.TransferType)
         {
             case UsbTransferType.Interrupt when speed is UsbSpeed.Low or UsbSpeed.Full:

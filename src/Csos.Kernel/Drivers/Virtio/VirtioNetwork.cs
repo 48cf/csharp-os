@@ -120,7 +120,7 @@ internal sealed class VirtioNetworkInterface : NetworkInterface
     private int BufferCount(int queue)
     {
         int size = _device.Queues[queue].Size;
-        return size < MaxBuffers ? size : MaxBuffers;
+        return Math.Min(size, MaxBuffers);
     }
 }
 

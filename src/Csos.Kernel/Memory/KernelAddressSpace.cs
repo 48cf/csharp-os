@@ -1,3 +1,4 @@
+using System;
 using Csos.Kernel.Boot;
 
 namespace Csos.Kernel.Memory;
@@ -102,8 +103,7 @@ internal static unsafe class KernelAddressSpace
             // Extend the current range, or map it and start a new one.
             if (i < map->EntryCount && rangeEnd != 0 && cache == rangeCache && start <= rangeEnd)
             {
-                if (end > rangeEnd)
-                    rangeEnd = end;
+                rangeEnd = Math.Max(rangeEnd, end);
                 continue;
             }
             if (rangeEnd != 0)
@@ -112,8 +112,7 @@ internal static unsafe class KernelAddressSpace
                 if (!Paging.MapRange(Root, rangeStart + PhysicalMemory.DirectMapOffset, rangeStart, rangeEnd - rangeStart, PageAccess.Write, rangeCache))
                     Panic.Halt("out of memory mapping physical memory, or memory map entries overlap");
             }
-            if (start < rangeEnd)
-                start = rangeEnd;
+            start = Math.Max(start, rangeEnd);
             rangeStart = start < end ? start : 0;
             rangeEnd = start < end ? end : 0;
             rangeCache = cache;

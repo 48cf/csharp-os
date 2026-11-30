@@ -271,7 +271,7 @@ internal static class Descriptors
     {
         if (bytes.Length < 2 || bytes[1] != (byte)UsbDescriptorType.String)
             return "";
-        int length = bytes[0] < bytes.Length ? bytes[0] : bytes.Length;
+        int length = Math.Min(bytes[0], bytes.Length);
         var chars = new char[(length - 2) / 2];
         for (int i = 0; i < chars.Length; i++)
             chars[i] = (char)Read16(bytes, 2 + i * 2);

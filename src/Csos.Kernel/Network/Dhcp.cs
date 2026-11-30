@@ -134,7 +134,7 @@ internal sealed class DhcpClient
                     // Again halfway to the next deadline, but not more often than every 10 seconds.
                     ulong now = Clock.Milliseconds;
                     ulong remaining = (now < rebindAt ? rebindAt : expiresAt) - now;
-                    ulong wait = remaining / 2 > 10_000 ? remaining / 2 : remaining < 10_000 ? remaining : 10_000;
+                    ulong wait = Math.Clamp(10_000, remaining / 2, remaining);
                     await DelayUntil(now + wait);
                 }
             }

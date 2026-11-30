@@ -1,3 +1,4 @@
+using System;
 using System.Threading;
 using Csos.Acpi;
 using Csos.Hardware;
@@ -64,7 +65,7 @@ internal sealed unsafe class AmlHost : IAcpiHost
     }
 
     public ulong ReadPciConfig(PciLocation function, ushort offset, int width) =>
-        ConfigSpace.Read(Address(function), offset, width > 4 ? 4 : width);
+        ConfigSpace.Read(Address(function), offset, Math.Min(width, 4));
 
     public void WritePciConfig(PciLocation function, ushort offset, int width, ulong value) =>
         ConfigSpace.Write(Address(function), offset, width > 4 ? 4 : width, (uint)value);

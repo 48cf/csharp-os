@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using Csos.Kernel.Usb;
 
@@ -177,7 +178,7 @@ internal sealed class HidReportDescriptor
         {
             int bits = 0;
             foreach (int reportBits in _reportBits)
-                bits = reportBits > bits ? reportBits : bits;
+                bits = Math.Max(bits, reportBits);
             return (bits + 7) / 8 + (UsesReportIds ? 1 : 0);
         }
     }

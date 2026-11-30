@@ -1,3 +1,4 @@
+using System;
 using System.Threading.Tasks;
 using Csos.Kernel.Input;
 using Csos.Kernel.Memory;
@@ -55,9 +56,7 @@ internal sealed class UsbHidDevice : InputDevice
     /// <summary>Reads reports for as long as the device's there. On the event loop.</summary>
     public async Task RunAsync()
     {
-        int length = _descriptor.MaxInputLength;
-        if (length < _endpoint.Descriptor.MaxPacketSize)
-            length = _endpoint.Descriptor.MaxPacketSize;
+        int length = Math.Max(_descriptor.MaxInputLength, _endpoint.Descriptor.MaxPacketSize);
         using var buffer = new DmaBuffer((ulong)length);
         try
         {

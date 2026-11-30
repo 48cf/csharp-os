@@ -65,7 +65,7 @@ internal static unsafe class MessageSignaledInterrupts
 
         // Enabled, but with the whole function masked while the entries are written.
         function.Write16(capability + 2, (ushort)(control | MsiXEnable | MsiXFunctionMask));
-        int n = count < tableSize ? count : tableSize;
+        int n = Math.Min(count, tableSize);
         var pins = new IrqPin[n];
         for (int i = 0; i < tableSize; i++)
         {

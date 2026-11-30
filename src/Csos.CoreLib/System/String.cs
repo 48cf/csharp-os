@@ -340,7 +340,7 @@ public sealed unsafe class String : IEquatable<string>, IComparable<string>, ICo
             return -1;
         if (strB is null)
             return 1;
-        int length = strA.Length < strB.Length ? strA.Length : strB.Length;
+        int length = Math.Min(strA.Length, strB.Length);
         for (int i = 0; i < length; i++)
         {
             if (strA[i] != strB[i])

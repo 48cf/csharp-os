@@ -59,7 +59,7 @@ internal sealed unsafe class GicV3 : IArmInterruptController
         _affinity = affinity;
         // GICD_TYPER's ITLinesNumber: 32 × (N + 1) INTIDs, up to the special ones.
         uint lines = 32 * ((Read32(_distributor, DistributorType) & 0x1F) + 1);
-        _lines = lines < FirstSpecial ? lines : FirstSpecial;
+        _lines = Math.Min(lines, FirstSpecial);
         _pins = new GicPin[_lines];
     }
 

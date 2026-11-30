@@ -1,3 +1,4 @@
+using System;
 using Csos.Kernel.Boot;
 
 namespace Csos.Kernel.Memory;
@@ -170,8 +171,7 @@ internal static unsafe class PhysicalMemory
             Panic.Halt("freeing a physical frame that isn't allocated");
         s_bitmap[frame / 64] &= ~(1UL << (int)(frame % 64));
         s_freeFrames++;
-        if (frame < s_searchStart)
-            s_searchStart = frame;
+        s_searchStart = Math.Min(s_searchStart, frame);
     }
 
     private static bool IsUsed(ulong frame) => (s_bitmap[frame / 64] & (1UL << (int)(frame % 64))) != 0;
@@ -187,8 +187,7 @@ internal static unsafe class PhysicalMemory
                 continue;
             s_bitmap[frame / 64] &= ~(1UL << (int)(frame % 64));
             s_freeFrames++;
-            if (frame < s_searchStart)
-                s_searchStart = frame;
+            s_searchStart = Math.Min(s_searchStart, frame);
         }
     }
 

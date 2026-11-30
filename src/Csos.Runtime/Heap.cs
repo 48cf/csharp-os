@@ -175,8 +175,7 @@ public static unsafe class Heap
         _spans = aligned + metadataSpans * SpanSize;
         _spanCount = spans - metadataSpans;
         _committedSpans = _committedEnd > _spans ? (nuint)(_committedEnd - _spans) / SpanSize : 0;
-        if (_committedSpans > _spanCount)
-            _committedSpans = _spanCount;
+        _committedSpans = Math.Min(_committedSpans, _spanCount);
 
         _minimumThreshold = _spanCount * SpanSize / 4;
         if (_minimumThreshold > 4 * 1024 * 1024)
@@ -334,11 +333,7 @@ public static unsafe class Heap
         nuint first = _committedSpans - run;
         if (first + count > _spanCount)
             return NoSpan;
-        nuint end = first + count;
-        if (end < _committedSpans + CommitSpans)
-            end = _committedSpans + CommitSpans;
-        if (end > _spanCount)
-            end = _spanCount;
+        nuint end = Math.Clamp(_committedSpans + CommitSpans, first + count, _spanCount);
         if (!CommitUpTo(_spans + end * SpanSize))
         {
             // Maybe without the extra.
@@ -527,7 +522,7 @@ public static unsafe class Heap
 
         _liveBytes = live;
         _allocatedSinceCollection = 0;
-        _collectionThreshold = live > _minimumThreshold ? live : _minimumThreshold;
+        _collectionThreshold = Math.Max(live, _minimumThreshold);
     }
 
     /// <summary>The size class for a small size (a multiple of 16, at most MaxSmallSize).</summary>

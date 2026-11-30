@@ -1,3 +1,5 @@
+using System;
+
 namespace Csos.Acpi;
 
 public sealed partial class AmlInterpreter
@@ -16,7 +18,7 @@ public sealed partial class AmlInterpreter
         {
             ulong value = ReadDatum(field, datum / 8, width);
             // The part of the datum that's in the field.
-            ulong low = datum > field.BitOffset ? datum : field.BitOffset;
+            ulong low = Math.Max(datum, field.BitOffset);
             ulong high = datum + datumBits < end ? datum + datumBits : end;
             SetBits(bits, low - field.BitOffset, high - low, value >> (int)(low - datum));
         }
@@ -32,7 +34,7 @@ public sealed partial class AmlInterpreter
         int rule = (field.Flags >> 5) & 3;
         for (ulong datum = field.BitOffset / datumBits * datumBits; datum < end; datum += datumBits)
         {
-            ulong low = datum > field.BitOffset ? datum : field.BitOffset;
+            ulong low = Math.Max(datum, field.BitOffset);
             ulong high = datum + datumBits < end ? datum + datumBits : end;
             int shift = (int)(low - datum);
             ulong count = high - low;

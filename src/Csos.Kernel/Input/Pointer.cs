@@ -35,8 +35,8 @@ internal static class Pointer
             throw new ArgumentOutOfRangeException(nameof(width), $"bounds of {width}x{height}");
         Width = width;
         Height = height;
-        X = Clamp(X, width);
-        Y = Clamp(Y, height);
+        X = Math.Clamp(X, 0, width - 1);
+        Y = Math.Clamp(Y, 0, height - 1);
     }
 
     /// <summary>The next event, if there is one.</summary>
@@ -48,8 +48,8 @@ internal static class Pointer
     /// <summary>On the event loop: a mouse moved by its counts (or its buttons or wheel did).</summary>
     internal static void DeliverRelative(int deltaX, int deltaY, int wheel, PointerButtons buttons)
     {
-        X = Clamp(X + deltaX, Width);
-        Y = Clamp(Y + deltaY, Height);
+        X = Math.Clamp(X + deltaX, 0, Width - 1);
+        Y = Math.Clamp(Y + deltaY, 0, Height - 1);
         Deliver(new PointerEvent(false, X, Y, deltaX, deltaY, wheel, buttons));
     }
 
@@ -69,7 +69,5 @@ internal static class Pointer
         s_events.TryAdd(e);
     }
 
-    private static int Scale(int position, int size) => (int)((long)Clamp(position, AbsoluteMax + 1) * (size - 1) / AbsoluteMax);
-
-    private static int Clamp(int value, int size) => value < 0 ? 0 : value >= size ? size - 1 : value;
+    private static int Scale(int position, int size) => (int)((long)Math.Clamp(position, 0, AbsoluteMax) * (size - 1) / AbsoluteMax);
 }

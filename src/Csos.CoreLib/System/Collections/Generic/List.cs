@@ -236,7 +236,7 @@ public class List<T> : IList<T>, IReadOnlyList<T>
     private void Grow(int needed)
     {
         int capacity = _items.Length == 0 ? 4 : _items.Length * 2;
-        Capacity = capacity < needed ? needed : capacity;
+        Capacity = Math.Max(capacity, needed);
     }
 
     public Enumerator GetEnumerator() => new Enumerator(this);

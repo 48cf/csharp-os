@@ -1,3 +1,5 @@
+using System;
+
 namespace Csos.Acpi;
 
 public sealed partial class AmlInterpreter
@@ -248,7 +250,7 @@ public sealed partial class AmlInterpreter
                 i += 3 + (template[i + 1] | template[i + 2] << 8);
             }
         }
-        return template.Length < i ? template.Length : i;
+        return Math.Min(template.Length, i);
     }
 
     private AmlObject Mid(AmlObject source, ulong index, ulong length)

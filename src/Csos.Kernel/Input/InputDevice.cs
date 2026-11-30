@@ -1,3 +1,4 @@
+using System;
 using System.Threading;
 using Csos.Kernel.Devices;
 using Csos.Kernel.Tasks;
@@ -71,7 +72,7 @@ internal abstract class InputDevice : Device
         Report(new Event { Kind = EventKind.Absolute, X = ScaleAbsolute(x, maxX), Y = ScaleAbsolute(y, maxY), Wheel = wheel, Buttons = buttons });
 
     private static int ScaleAbsolute(int position, int max) =>
-        max <= 0 || position <= 0 ? 0 : position >= max ? Pointer.AbsoluteMax : (int)((long)position * Pointer.AbsoluteMax / max);
+        max <= 0 ? 0 : (int)((long)Math.Clamp(position, 0, max) * Pointer.AbsoluteMax / max);
 
     private void Report(in Event e)
     {

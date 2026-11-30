@@ -57,7 +57,7 @@ internal sealed class VirtioInputDevice : InputDevice
     public void Start()
     {
         var queue = _device.Queues[0];
-        int count = queue.Size < MaxBuffers ? queue.Size : MaxBuffers;
+        int count = Math.Min((int)queue.Size, MaxBuffers);
         // The device has them as long as it's running: they're never freed.
         var buffers = new DmaBuffer((ulong)(count * EventSize));
         for (int i = 0; i < count; i++)
