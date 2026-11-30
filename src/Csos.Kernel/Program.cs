@@ -54,6 +54,7 @@ internal static unsafe partial class Program
             Acpi.Acpi.Dump();
         StartDevices();
         RunFaultTests();
+        EventLoop.Run(CheckThreadsAsync());
         EventLoop.Run(ShowDisksAsync());
         EventLoop.Run(ShowNetworkAsync());
 

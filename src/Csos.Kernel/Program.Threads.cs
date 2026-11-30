@@ -1,0 +1,125 @@
+using System;
+using System.Threading;
+using System.Threading.Tasks;
+using Csos.Kernel.Tasks;
+using Csos.Kernel.Threading;
+using Csos.Runtime;
+
+namespace Csos.Kernel;
+
+// Checks of the kernel's threads at boot: apart from the rest of Program, which is unsafe, since await isn't allowed in unsafe code.
+internal static partial class Program
+{
+    /// <summary>A count one thread keeps and another watches.</summary>
+    private sealed class Counter
+    {
+        public long Count;
+    }
+
+    /// <summary>
+    /// Checks threads work, at boot: that threads which never block are preempted, taking turns
+    /// (and keep what only their stacks refer to through collections meanwhile); that a mutex
+    /// keeps threads that yield inside it out of each other's way; that sleeping takes as long as
+    /// it should; and that a thread can wait for async work on the event loop. Stops the kernel if
+    /// one doesn't hold.
+    /// </summary>
+    private static async Task CheckThreadsAsync()
+    {
+        ulong switches = Scheduler.Switches;
+
+        // Two threads that never block, for a tenth of a second: each must see the other's count
+        // change while it runs, which only happens if they're preempted.
+        var first = new Counter();
+        var second = new Counter();
+        long firstSaw = 0, secondSaw = 0;
+        ulong end = Clock.Ticks + Clock.Frequency / 10;
+        await Task.WhenAll(
+            RunThread("spinner 1", () => firstSaw = Spin(first, second, end, 1)),
+            RunThread("spinner 2", () => secondSaw = Spin(second, first, end, 2)));
+        if (firstSaw == 0 || secondSaw == 0)
+            Panic.Halt($"threads: threads that never block weren't preempted (they saw each other's counts change {firstSaw} and {secondSaw} times)");
+
+        // Threads that yield between reading the count and writing it back, so it's lost without the mutex.
+        var mutex = new Mutex();
+        var shared = new Counter();
+        const int threads = 4, increments = 100;
+        var incrementers = new Task[threads];
+        for (int i = 0; i < threads; i++)
+        {
+            incrementers[i] = RunThread($"incrementer {i}", () =>
+            {
+                for (int n = 0; n < increments; n++)
+                {
+                    using var _ = mutex.Lock();
+                    long count = shared.Count;
+                    KernelThread.Yield();
+                    shared.Count = count + 1;
+                }
+            });
+        }
+        await Task.WhenAll(incrementers);
+        if (shared.Count != threads * increments)
+            Panic.Halt($"threads: the mutex let threads in together: they counted to {shared.Count}, not {threads * increments}");
+
+        // Sleeping, and waiting for a delay on the loop, each for 30 ms.
+        ulong slept = 0, waited = 0;
+        await RunThread("sleeper", () =>
+        {
+            ulong start = Clock.Milliseconds;
+            KernelThread.Sleep(30);
+            slept = Clock.Milliseconds - start;
+            start = Clock.Milliseconds;
+            TaskWaiting.RunOnLoop(() => Clock.Delay(30));
+            waited = Clock.Milliseconds - start;
+        });
+        if (slept < 30 || waited < 30)
+            Panic.Halt($"threads: 30 ms took {slept} ms asleep, and {waited} ms waiting for a delay");
+
+        Log.WriteLine($"csos: threads ok: {Scheduler.Switches - switches} switches; 30 ms took {slept} ms asleep, {waited} ms waiting for a delay");
+    }
+
+    /// <summary>
+    /// Counts in mine until the tick comes, and returns how many times it saw the other count
+    /// change meanwhile; collects garbage now and then, and checks what only its stack refers to
+    /// survives.
+    /// </summary>
+    private static long Spin(Counter mine, Counter other, ulong end, int id)
+    {
+        var kept = new int[64];
+        for (int i = 0; i < kept.Length; i++)
+            kept[i] = id * 1000 + i;
+        long seen = Volatile.Read(ref other.Count), changes = 0;
+        while (Clock.Ticks < end)
+        {
+            long count = Volatile.Read(ref mine.Count) + 1;
+            Volatile.Write(ref mine.Count, count);
+            long now = Volatile.Read(ref other.Count);
+            if (now != seen)
+            {
+                changes++;
+                seen = now;
+            }
+            _ = new byte[48];
+            if (count % 4096 == 0)
+                GC.Collect();
+        }
+        for (int i = 0; i < kept.Length; i++)
+        {
+            if (kept[i] != id * 1000 + i)
+                Panic.Halt($"threads: an array only a thread's stack referred to was collected ({kept[i]} where {id * 1000 + i} was)");
+        }
+        return changes;
+    }
+
+    /// <summary>Runs the action on a thread of its own; the task completes, on the loop, once it's returned.</summary>
+    private static Task RunThread(string name, Action action)
+    {
+        var done = new TaskCompletionSource();
+        new KernelThread(() =>
+        {
+            action();
+            EventLoop.Post(() => done.SetResult());
+        }, name).Start();
+        return done.Task;
+    }
+}
