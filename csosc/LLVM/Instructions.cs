@@ -130,10 +130,12 @@ internal sealed class CastInstruction : Instruction
 }
 
 /// <summary>Reserves stack space for one AllocatedType in the function's frame; gives its address.</summary>
-internal sealed class AllocaInstruction(LLVMType allocatedType, int? alignment = null) : Instruction(LLVMType.Ptr)
+internal sealed class AllocaInstruction(LLVMType allocatedType, int? alignment = null, Value? count = null) : Instruction(LLVMType.Ptr)
 {
     public LLVMType AllocatedType { get; } = allocatedType;
     public int? Alignment { get; } = alignment;
+    /// <summary>How many of AllocatedType: null for one (a fixed-size alloca, as in the entry block).</summary>
+    public Value? Count { get; } = count;
 }
 
 internal sealed class LoadInstruction : Instruction

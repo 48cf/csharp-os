@@ -23,7 +23,7 @@ internal sealed partial class CodeGenerator
     private readonly Dictionary<MethodDesc, Function> _unboxingStubs = [];
 
     /// <summary>Where a TypeInfo's vtable starts (Csos.Runtime.TypeInfo's size).</summary>
-    public const int TypeInfoVTableOffset = 48;
+    public const int TypeInfoVTableOffset = 56;
 
     /// <summary>Csos.Runtime.Arrays' idea of where an array's length is.</summary>
     private const int RuntimeArrayLengthOffset = 8;
@@ -180,10 +180,15 @@ internal sealed partial class CodeGenerator
                 throw new NotSupportedException($"objects of type {type}");
         }
 
+        // The base type's TypeInfo names it with a string literal, whose TypeInfo (String's) may
+        // be this one, made meanwhile.
+        if (_typeInfos.TryGetValue(type, out info))
+            return info;
+
         var slots = vtableClass == null ? [] : VirtualMethods.Slots(vtableClass);
         var vtableType = new ArrayType(LLVMType.Ptr, slots.Count);
         var structType = new StructType([
-            LLVMType.Ptr, LLVMType.I32, LLVMType.I16, LLVMType.I16, LLVMType.I32, LLVMType.I32, LLVMType.Ptr, LLVMType.Ptr, LLVMType.Ptr, vtableType]);
+            LLVMType.Ptr, LLVMType.I32, LLVMType.I16, LLVMType.I16, LLVMType.I32, LLVMType.I32, LLVMType.Ptr, LLVMType.Ptr, LLVMType.Ptr, LLVMType.Ptr, vtableType]);
         info = Module.AddGlobalVariable($"{type}.<TypeInfo>", structType);
         info.Linkage = Linkage.Internal;
         info.IsConstant = true;
@@ -204,6 +209,7 @@ internal sealed partial class CodeGenerator
             elementType,
             InterfaceMap(type, vtableClass, interfaces),
             GCInfo(type),
+            GetStringLiteral(RuntimeTypeName(type)),
             new ConstantArray(LLVMType.Ptr, [.. vtable]),
         ]);
         return info;
@@ -238,6 +244,23 @@ internal sealed partial class CodeGenerator
         map.Initializer = new ConstantArray(entryType, [.. entries]);
         return map;
     }
+
+    /// <summary>
+    /// The type's name as .NET's Type.ToString() has it: namespace and name, nested types after
+    /// a +, type arguments in brackets: System.Collections.Generic.List`1[System.Int32].
+    /// </summary>
+    public static string RuntimeTypeName(TypeDesc type) => type switch
+    {
+        TSArrayType array => RuntimeTypeName(array.ElementType) + (array.IsSzArray ? "[]" : $"[{new string(',', array.Rank - 1)}]"),
+        Csosc.TypeSystem.PointerType pointer => RuntimeTypeName(pointer.ElementType) + "*",
+        Csosc.TypeSystem.ByRefType byRef => RuntimeTypeName(byRef.ElementType) + "&",
+        MetadataType metadata => (metadata.Definition.ContainingType is { } outer
+                ? RuntimeTypeName(outer) + "+"
+                : metadata.Namespace.Length > 0 ? metadata.Namespace + "." : "")
+            + metadata.Name
+            + (metadata.Instantiation.IsEmpty ? "" : $"[{string.Join(",", metadata.Instantiation.Select(RuntimeTypeName))}]"),
+        _ => type.ToString(),
+    };
 
     /// <summary>
     /// Where the type's objects hold references, for the garbage collector (a
@@ -392,6 +415,10 @@ internal sealed partial class CodeGenerator
     {
         if (_stringLiterals.TryGetValue(value, out var literal))
             return literal;
+        // String's TypeInfo first: its name is a string literal too, which this one mustn't collide with.
+        var stringTypeInfo = GetTypeInfo(Context.GetWellKnownType("System", "String"));
+        if (_stringLiterals.TryGetValue(value, out literal))
+            return literal;
 
         var (lengthOffset, charsOffset) = StringLayout();
         if (lengthOffset != Types.ObjectHeaderSize || charsOffset != lengthOffset + 4)
@@ -405,7 +432,7 @@ internal sealed partial class CodeGenerator
         literal.IsConstant = true;
         literal.Alignment = Types.PointerSize;
         literal.Initializer = new ConstantStruct(type, [
-            GetTypeInfo(Context.GetWellKnownType("System", "String")),
+            stringTypeInfo,
             ConstantInt.Get(LLVMType.I32, value.Length),
             charArray,
         ]);

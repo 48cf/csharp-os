@@ -165,7 +165,7 @@ internal sealed class ModuleWriter
             ICmpInstruction c => $"icmp {Keyword(c.Predicate)} {Typed(c.Left)}, {Ref(c.Right)}",
             FCmpInstruction c => $"fcmp {Keyword(c.Predicate)} {Typed(c.Left)}, {Ref(c.Right)}",
             CastInstruction c => $"{Keyword(c.Op)} {Typed(c.Operand)} to {c.Type}",
-            AllocaInstruction a => $"alloca {a.AllocatedType}{Align(a.Alignment)}",
+            AllocaInstruction a => $"alloca {a.AllocatedType}{(a.Count != null ? ", " + Typed(a.Count) : "")}{Align(a.Alignment)}",
             LoadInstruction l => $"load {(l.IsVolatile ? "volatile " : "")}{l.Type}, {Typed(l.Address)}{Align(l.Alignment)}",
             StoreInstruction s => $"store {(s.IsVolatile ? "volatile " : "")}{Typed(s.StoredValue)}, {Typed(s.Address)}{Align(s.Alignment)}",
             GetElementPtrInstruction g =>

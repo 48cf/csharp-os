@@ -189,7 +189,7 @@ internal static unsafe class Program
     private static void OnUnhandledException(Exception exception)
     {
         Serial.Write("csos: unhandled exception: ");
-        Serial.WriteLine(exception.Message);
+        Serial.WriteLine(exception.ToString());
         Panic.Stop();
     }
 }

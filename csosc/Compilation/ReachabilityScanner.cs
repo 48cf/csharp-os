@@ -266,6 +266,12 @@ internal sealed class ReachabilityScanner
                 // callvirt checks `this` for null (C# relies on it for every call on an object).
                 if ((op == OpCodes.Callvirt || op == OpCodes.Ldvirtftn) && !target.IsStatic && !target.OwningType.IsValueType)
                     Throws(ThrowKind.NullReference, op, method);
+                if (op == OpCodes.Newobj && StringConstructors.Replacement(target) is { } stringConstructor)
+                {
+                    // A static method makes the string (see StringConstructors).
+                    Reach(stringConstructor, method);
+                    break;
+                }
                 if (op == OpCodes.Newobj && !target.OwningType.IsValueType)
                 {
                     Construct(target.OwningType, method);
@@ -378,9 +384,20 @@ internal sealed class ReachabilityScanner
         {
             Reach(_runtime.Clone($"MemberwiseClone in {method}"), method);
         }
-        else if (target.Name == "GetMethodTable" && target.OwningType.ToString() == "System.Runtime.CompilerServices.RuntimeHelpers")
+        else if (LibraryIntrinsics.ChecksForNull(target))
         {
             Throws(ThrowKind.NullReference, op, method);
+        }
+        else if (LibraryIntrinsics.IsFastAllocateString(target))
+        {
+            Reach(_runtime.NewArray($"allocating a string in {method}"), method);
+            Construct(target.Module.Context.GetWellKnownType("System", "String"), method, allocates: false);
+        }
+        else if (LibraryIntrinsics.IsCreateDefaultComparer(target))
+        {
+            var (type, constructor) = LibraryIntrinsics.DefaultComparer(target);
+            Construct(type, method);
+            Reach(constructor, method);
         }
         else if (Intrinsics.IsCreateInstance(target))
         {

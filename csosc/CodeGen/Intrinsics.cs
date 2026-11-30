@@ -130,13 +130,8 @@ internal sealed partial class MethodCompiler
             Push(copy, StackKind.Ref);
             return;
         }
-        if (target.OwningType.ToString() == "System.Runtime.CompilerServices.RuntimeHelpers" && target.Name == "GetMethodTable")
-        {
-            var instance = Pop();
-            NullCheck(instance);
-            Push(_builder.Load(LLVMType.Ptr, instance.Value), StackKind.Ref);
+        if (CallLibraryIntrinsic(target))
             return;
-        }
         if (target.OwningType.ToString() == "Csos.Runtime.GC" && target.Name == "SpillRegisters")
         {
             // Saves every register calls preserve on this function's stack frame, as GCC's

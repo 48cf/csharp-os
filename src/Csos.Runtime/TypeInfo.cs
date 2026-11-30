@@ -39,6 +39,9 @@ public unsafe struct TypeInfo
     /// <summary>Where the type's objects hold references, for the garbage collector; null if they hold none.</summary>
     public GCInfo* GCInfo;
 
+    /// <summary>The type's name, as a System.String (System.Collections.Generic.List`1[System.Int32]).</summary>
+    public void* Name;
+
     // The vtable follows: VTableLength function pointers, one per virtual method slot. A slot
     // whose method is never called virtually is null.
 

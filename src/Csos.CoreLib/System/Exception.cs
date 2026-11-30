@@ -33,11 +33,18 @@ public class Exception
         _innerException = innerException;
     }
 
-    /// <summary>
-    /// The message the exception was created with. (.NET's default names the exception's type,
-    /// which csos can't yet look up at run time.)
-    /// </summary>
-    public virtual string Message => _message ?? "An exception was thrown.";
+    /// <summary>The message the exception was created with, or by default one naming its type.</summary>
+    public virtual string Message => _message ?? "Exception of type '" + GetType() + "' was thrown.";
+
+    /// <summary>The exception's type and message, and its inner exception's.</summary>
+    public override string ToString()
+    {
+        string text = GetType() + ": " + Message;
+        return _innerException == null ? text : text + " ---> " + _innerException.ToString();
+    }
+
+    /// <summary>The name of the exception's type (csos has no System.Type yet).</summary>
+    private string GetType() => System.Runtime.CompilerServices.RuntimeHelpers.GetTypeName(this);
 
     /// <summary>The exception this one was thrown because of, if any.</summary>
     public Exception InnerException => _innerException;

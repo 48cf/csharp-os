@@ -21,8 +21,8 @@ internal sealed class IRBuilder
     public CastInstruction Cast(CastOp op, Value value, LLVMType type, string? name = null) =>
         Insert(new CastInstruction(op, value, type), name);
 
-    public AllocaInstruction Alloca(LLVMType type, int? alignment = null, string? name = null) =>
-        Insert(new AllocaInstruction(type, alignment), name);
+    public AllocaInstruction Alloca(LLVMType type, int? alignment = null, string? name = null, Value? count = null) =>
+        Insert(new AllocaInstruction(type, alignment, count), name);
 
     public LoadInstruction Load(LLVMType type, Value address, int? alignment = null, bool isVolatile = false, string? name = null) =>
         Insert(new LoadInstruction(type, address, alignment, isVolatile), name);

@@ -21,7 +21,10 @@ An operating system written in C#, compiled ahead of time to native code through
   - `AssemblyDumper.cs`: `csosc dump`, which prints an assembly's types, fields, methods and IL
 - `src/`: everything that runs on csos. It's compiled to IL against `Csos.CoreLib` instead of the
   .NET framework (`src/Directory.Build.props`):
-  - `Csos.CoreLib`: the core library (`System.Object`, primitive types, `String`, `Array`, attributes)
+  - `Csos.CoreLib`: the core library: `System.Object` and the primitive types (with `Equals`,
+    `GetHashCode`, `ToString` and number formatting), `String` (concatenation, interpolation,
+    `string.Format`, searching and slicing; ordinal and ASCII-only, there are no cultures),
+    exceptions, delegates, `Span<T>`, `List<T>`, `Dictionary<TKey, TValue>` and comparers
   - `Csos.Runtime`: what compiled code calls into: the garbage-collected heap (`Heap`, `GC`),
     allocation, type checks, throwing exceptions and the personality routine that dispatches
     them, `memcpy` and friends; and `Csos.Hardware`,
@@ -47,7 +50,7 @@ An operating system written in C#, compiled ahead of time to native code through
 
 csosc handles integers, floats, pointers, structs (with `[StructLayout]` and `[FieldOffset]`),
 static fields and static constructors, objects, virtual and interface calls, casts, boxing,
-arrays, string literals, generics, exceptions, delegates, locals, branches and switches so far; it reports
+arrays, string literals, generics, exceptions, delegates, `stackalloc`, locals, branches and switches so far; it reports
 what it doesn't support yet.
 
 Exceptions unwind the way C++'s do with LLVM, as the Itanium C++ ABI says. Throwing calls
@@ -63,6 +66,15 @@ message and halts. Unlike .NET, a filter runs in the second phase, after the
 `finally` blocks inside its `try` block (so those have run even if nothing catches the
 exception), and a static constructor that throws isn't remembered as failed (no
 `TypeInitializationException`).
+
+Some core library methods are intrinsics csosc writes itself (`Unsafe`, `MemoryMarshal`,
+`RuntimeHelpers`), and some decisions it makes at compile time, knowing each instantiation's
+type arguments: `EqualityComparer<T>.Default` compares with `IEquatable<T>` when `T` implements
+it, so values aren't boxed, and generic code comparing a `T` with null doesn't box it either.
+`String`'s constructors are static `Ctor` methods, since a string is allocated at its length.
+`ValueType.Equals` compares a struct's bits (.NET compares its fields): structs used as keys
+should implement `IEquatable<T>`. Floating-point numbers print with up to 15 (or 7) significant
+digits, not always .NET's shortest round-trip text.
 
 Generic code gets compiled once per instantiation it's used with: `List<int>` and `List<Thread>`
 each get their own methods, layout, statics and `TypeInfo`, so calls through a `T` are direct
@@ -80,7 +92,8 @@ generates. Not yet: `BeginInvoke` and `EndInvoke`, and variance in casts (a `Fun
 but not to `is` and casts).
 
 Every object starts with a pointer to its type's `TypeInfo` (`src/Csos.Runtime/TypeInfo.cs`):
-base type, size, interface map, where its objects hold references (`GCInfo`) and vtable.
+base type, size, interface map, where its objects hold references (`GCInfo`), name (what
+`Object.ToString()` returns by default) and vtable.
 Allocation, type checks and interface dispatch are C# in `Csos.Runtime.Objects` and
 `Csos.Runtime.Arrays`, which csosc calls by name.
 

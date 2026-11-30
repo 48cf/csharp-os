@@ -52,6 +52,10 @@ internal sealed partial class MethodCompiler
     private Value[] _argumentSlots = [];
     private AllocaInstruction[] _localSlots = [];
     private BasicBlock? _trap;
+    // Whether the method zeroes its locals (and localloc's memory): C#'s default, unless [SkipLocalsInit].
+    private bool _localsInit;
+    // The field each ldtoken result stands for.
+    private readonly Dictionary<Value, FieldDesc> _tokenFields = [];
     // Set by the volatile. and unaligned. prefixes, for the load or store that follows.
     private bool _volatile;
     private bool _unaligned;
@@ -105,6 +109,7 @@ internal sealed partial class MethodCompiler
                 _argumentSlots[i] = slot;
             }
         }
+        _localsInit = body.LocalVariablesInitialized;
         _localSlots = new AllocaInstruction[_localTypes.Length];
         for (int i = 0; i < _localTypes.Length; i++)
         {
@@ -509,6 +514,13 @@ internal sealed partial class MethodCompiler
                     _stack.Add(value); // boxing a reference type does nothing
                     break;
                 }
+                if (IsNullTestOfBox(next))
+                {
+                    // box T; brtrue: how generic code compares a T with null. A boxed value
+                    // isn't null, so there's no need for the box: anything non-null will do.
+                    Push(_generator.GetTypeInfo(valueType), StackKind.Ref);
+                    break;
+                }
                 var boxed = NewObject(valueType);
                 StoreValue(value, BoxedValue(boxed), valueType);
                 Push(boxed, StackKind.Ref);
@@ -688,6 +700,31 @@ internal sealed partial class MethodCompiler
                 break;
             }
 
+            case "ldtoken":
+            {
+                // Only fields, for RuntimeHelpers.InitializeArray: their global stands for the handle.
+                var handle = MetadataTokens.EntityHandle((int)operand!);
+                bool isField = handle.Kind == System.Reflection.Metadata.HandleKind.FieldDefinition
+                    || (handle.Kind == System.Reflection.Metadata.HandleKind.MemberReference
+                        && _method.Module.Metadata.GetMemberReference((System.Reflection.Metadata.MemberReferenceHandle)handle).GetKind()
+                            == System.Reflection.Metadata.MemberReferenceKind.Field);
+                if (!isField)
+                    throw new NotSupportedException($"ldtoken of a type or method (in {_method})");
+                var field = ResolveField(operand);
+                _stack.Add(new StackValue(_generator.GetStaticField(field), StackKind.ValueType, field.FieldType));
+                _tokenFields[_stack[^1].Value] = field;
+                break;
+            }
+            case "localloc":
+            {
+                // stackalloc: memory in this frame until the method returns.
+                var size = Coerce(new StackValue(IntegerValue(Pop()), StackKind.NativeInt), _types.NativeInt);
+                var memory = _builder.Alloca(LLVMType.I8, 16, count: size);
+                if (_localsInit)
+                    _builder.Call(_generator.Memset, [memory, ConstantInt.Get(LLVMType.I8, 0), size, ConstantInt.Bool(false)]);
+                Push(memory, StackKind.Ref);
+                break;
+            }
             case "sizeof":
                 Push(ConstantInt.Get(LLVMType.I32, _types.SizeOf(ResolveType(operand))), StackKind.Int32);
                 break;
@@ -698,6 +735,15 @@ internal sealed partial class MethodCompiler
                 throw new NotSupportedException($"the {op.Name} instruction (in {_method})");
         }
         return false;
+    }
+
+    /// <summary>Whether the instruction at offset next (right after a box) tests the box for null: brtrue or brfalse, in the same block.</summary>
+    private bool IsNullTestOfBox(int next)
+    {
+        if (next < 0 || _blockStarts.Contains(next))
+            return false;
+        var op = _il[_indexByOffset[next]].OpCode;
+        return op == OpCodes.Brtrue || op == OpCodes.Brtrue_S || op == OpCodes.Brfalse || op == OpCodes.Brfalse_S;
     }
 
     private void Push(Value value, StackKind kind) => _stack.Add(new StackValue(value, kind));
@@ -1172,6 +1218,12 @@ internal sealed partial class MethodCompiler
     private void NewObject(MethodDesc constructor)
     {
         var type = constructor.OwningType;
+        if (StringConstructors.Replacement(constructor) is { } replacement)
+        {
+            // A string is allocated at its length, which only the constructor knows: it's a static method returning the string.
+            Call(replacement, null, dispatch: false);
+            return;
+        }
         if (_types.IsStruct(type))
         {
             // A struct: construct it in a temporary, which becomes the value.

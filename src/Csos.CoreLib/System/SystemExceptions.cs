@@ -95,7 +95,7 @@ public class NotImplementedException : SystemException
     public NotImplementedException(string message, Exception innerException) : base(message, innerException) { }
 }
 
-/// <summary>An argument that isn't valid. (.NET appends the parameter's name to the message; csos can't concatenate strings yet.)</summary>
+/// <summary>An argument that isn't valid.</summary>
 public class ArgumentException : SystemException
 {
     private readonly string _paramName;
@@ -106,6 +106,9 @@ public class ArgumentException : SystemException
     public ArgumentException(string message, string paramName) : base(message) { _paramName = paramName; }
 
     public virtual string ParamName => _paramName;
+
+    /// <summary>The message, and the parameter's name if there is one.</summary>
+    public override string Message => _paramName == null ? base.Message : base.Message + " (Parameter '" + _paramName + "')";
 }
 
 public class ArgumentNullException : ArgumentException
@@ -120,4 +123,12 @@ public class ArgumentOutOfRangeException : ArgumentException
     public ArgumentOutOfRangeException() : base("Specified argument was out of the range of valid values.") { }
     public ArgumentOutOfRangeException(string paramName) : base("Specified argument was out of the range of valid values.", paramName) { }
     public ArgumentOutOfRangeException(string paramName, string message) : base(message, paramName) { }
+}
+
+/// <summary>A string that isn't in the expected format: a format string, or a number to parse.</summary>
+public class FormatException : SystemException
+{
+    public FormatException() : base("One of the identified items was in an invalid format.") { }
+    public FormatException(string message) : base(message) { }
+    public FormatException(string message, Exception innerException) : base(message, innerException) { }
 }
