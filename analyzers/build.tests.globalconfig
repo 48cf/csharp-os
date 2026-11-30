@@ -1,0 +1,6 @@
+is_global = true
+
+# Builds' analyzer rules for the tests, besides build.globalconfig's.
+
+# Tests pass arrays of expected values inline.
+dotnet_diagnostic.CA1861.severity = none

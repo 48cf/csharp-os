@@ -1,0 +1,13 @@
+<Project>
+  <!-- After the projects' own properties, which these override. -->
+
+  <!-- Builds' analyzer rules (Directory.Build.props): editors see every rule, and the
+       warnings as warnings, even where builds treat them as errors. -->
+  <ItemGroup Condition="'$(CsosAllAnalyzers)' != 'true'">
+    <EditorConfigFiles Include="$(MSBuildThisFileDirectory)analyzers/build.globalconfig" />
+    <EditorConfigFiles Include="$(MSBuildThisFileDirectory)analyzers/build.tests.globalconfig" Condition="$(MSBuildProjectName.EndsWith('.Tests'))" />
+  </ItemGroup>
+  <PropertyGroup Condition="'$(CsosAllAnalyzers)' == 'true'">
+    <TreatWarningsAsErrors>false</TreatWarningsAsErrors>
+  </PropertyGroup>
+</Project>

@@ -378,3 +378,9 @@ which UEFI sets up; but no keyboard or mouse.
     make acpi-dump  # boot it to dump QEMU's ACPI tables (q35 and pc) into src/Csos.Acpi.Tests/Tables/
     make fdt-dump   # dump the device tree of QEMU's arm virt machine into src/Csos.Fdt.Tests/Trees/
     make test   # run csosc's tests, Csos.Acpi's and Csos.Fdt's
+
+The .NET code analyzers run in every build: their recommended rules, less those
+`analyzers/build.globalconfig` turns off as not fitting (with why), and the collection
+expression style `.editorconfig` asks for. Editors (VS Code's C# extension, through the
+design-time builds it loads the projects with) show every rule the analyzers have, in every
+project, as warnings; so does `dotnet build -p:CsosAllAnalyzers=true`.

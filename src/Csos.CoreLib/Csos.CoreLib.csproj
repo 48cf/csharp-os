@@ -3,7 +3,7 @@
        Roslyn needs. It references nothing; every other assembly under src/ references it. -->
   <PropertyGroup>
     <!-- Its types have .NET's shapes and names, which the code analyzers' advice is about using,
-         not providing. -->
-    <EnableNETAnalyzers>false</EnableNETAnalyzers>
+         not providing: only editors (CsosAllAnalyzers) show it. -->
+    <EnableNETAnalyzers Condition="'$(CsosAllAnalyzers)' != 'true'">false</EnableNETAnalyzers>
   </PropertyGroup>
 </Project>

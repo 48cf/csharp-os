@@ -1,0 +1,23 @@
+is_global = true
+
+# Builds' analyzer rules (editors see every rule: Directory.Build.props): the recommended ones,
+# less those that don't fit an operating system written in C#, whose libraries nothing outside
+# the repository uses.
+
+# Naming advice for public .NET APIs: AML's Integer, String and Object kinds; Arch.IsX86_64; a
+# PCI function's parameter called function; flags enums called ...Flags.
+dotnet_diagnostic.CA1707.severity = none
+dotnet_diagnostic.CA1710.severity = none
+dotnet_diagnostic.CA1711.severity = none
+dotnet_diagnostic.CA1716.severity = none
+dotnet_diagnostic.CA1720.severity = none
+# Public fields: structs that mirror hardware's and the runtime's layouts have them.
+dotnet_diagnostic.CA1051.severity = none
+# The runtime is what throws OutOfMemoryException, NullReferenceException and the like.
+dotnet_diagnostic.CA2201.severity = none
+# There's no culture in the kernel: formatting is invariant.
+dotnet_diagnostic.CA1305.severity = none
+dotnet_diagnostic.CA1310.severity = none
+# Worth knowing, not worth a warning.
+dotnet_diagnostic.CA1822.severity = suggestion
+dotnet_diagnostic.CA1859.severity = suggestion

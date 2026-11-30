@@ -3,10 +3,14 @@
     <!-- Every project builds into build/ (build/bin/NAME/debug/, build/obj/NAME/...) instead of its own bin/ and obj/. -->
     <ArtifactsPath>$(MSBuildThisFileDirectory)build</ArtifactsPath>
     <LangVersion>latest</LangVersion>
-    <!-- The .NET code analyzers, in builds and in editors: their recommended rules, less those
-         .editorconfig turns off. -->
+    <!-- The .NET code analyzers. Editors (whose design-time builds load the projects) see every
+         rule, as warnings, in every project: so does a build with -p:CsosAllAnalyzers=true.
+         Other builds have the recommended rules, less those analyzers/build*.globalconfig turn
+         off (Directory.Build.targets). -->
     <EnableNETAnalyzers>true</EnableNETAnalyzers>
-    <AnalysisLevel>latest-recommended</AnalysisLevel>
+    <CsosAllAnalyzers Condition="'$(CsosAllAnalyzers)' == '' and '$(DesignTimeBuild)' == 'true'">true</CsosAllAnalyzers>
+    <AnalysisLevel Condition="'$(CsosAllAnalyzers)' == 'true'">latest-all</AnalysisLevel>
+    <AnalysisLevel Condition="'$(CsosAllAnalyzers)' != 'true'">latest-recommended</AnalysisLevel>
     <!-- And the code style rules .editorconfig makes warnings, in builds too. -->
     <EnforceCodeStyleInBuild>true</EnforceCodeStyleInBuild>
   </PropertyGroup>
