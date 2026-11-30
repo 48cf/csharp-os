@@ -166,7 +166,8 @@ internal static class AcpiEnumerator
             Serial.WriteLine($"csos: acpi: PCI host bridge {node.Path}: {e.Message}");
             resources = new List<AcpiResource>();
         }
-        var region = Mcfg.RegionFor((ushort)segment, (byte)bus);
+        Mcfg.Initialize();
+        var region = ConfigSpace.RegionFor((ushort)segment, (byte)bus);
         var host = new PciHostBridge(region, (ushort)segment, (byte)bus) { FirmwareName = ShortName(node), FirmwareNode = new AcpiFirmwareNode(node) };
         AddResources(host, resources);
         DeviceTree.Add(parent, host);

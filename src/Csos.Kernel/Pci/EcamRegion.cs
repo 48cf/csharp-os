@@ -44,14 +44,3 @@ internal sealed unsafe class EcamRegion
 
     public override string ToString() => $"segment {Segment}, buses {StartBus:x2}-{EndBus:x2}, at 0x{PhysicalBase:x}";
 }
-
-/// <summary>Reads and writes configuration space registers, at their own width (writing a narrower one mustn't touch its neighbors, which may clear on write).</summary>
-internal static unsafe class ConfigSpace
-{
-    public static byte Read8(byte* config, int offset) => Volatile.Read(ref *(config + offset));
-    public static ushort Read16(byte* config, int offset) => Volatile.Read(ref *(ushort*)(config + offset));
-    public static uint Read32(byte* config, int offset) => Volatile.Read(ref *(uint*)(config + offset));
-    public static void Write8(byte* config, int offset, byte value) => Volatile.Write(ref *(config + offset), value);
-    public static void Write16(byte* config, int offset, ushort value) => Volatile.Write(ref *(ushort*)(config + offset), value);
-    public static void Write32(byte* config, int offset, uint value) => Volatile.Write(ref *(uint*)(config + offset), value);
-}

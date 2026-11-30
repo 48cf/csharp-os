@@ -151,6 +151,7 @@ internal static unsafe class FdtDevices
         byte first = (byte)buses[0], last = (byte)(buses.Length > 1 ? buses[1] : 255);
         ushort segment = (ushort)(node.Property("linux,pci-domain")?.AsU32() ?? 0);
         var region = new EcamRegion(segment, first, last, registers[0].Address);
+        ConfigSpace.AddRegion(region);
         var host = new PciHostBridge(region, segment, first) { FirmwareName = node.Name };
         host.AddResource(new BusRangeResource(first, last));
         AddWindows(host, node);

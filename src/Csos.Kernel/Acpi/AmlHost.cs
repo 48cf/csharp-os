@@ -10,8 +10,7 @@ namespace Csos.Kernel.Acpi;
 
 /// <summary>
 /// The machine, for the AML interpreter: memory through the direct map (mapped uncached as AML
-/// first touches it), I/O ports, PCI configuration space through ECAM (or the legacy 0xCF8
-/// ports, for segment 0, without an MCFG), and the timer.
+/// first touches it), I/O ports, PCI configuration space (as PCI reaches it), and the timer.
 /// </summary>
 internal sealed unsafe class AmlHost : IAcpiHost
 {
@@ -64,72 +63,14 @@ internal sealed unsafe class AmlHost : IAcpiHost
         }
     }
 
-    public ulong ReadPciConfig(PciLocation function, ushort offset, int width)
-    {
-        byte* config = Ecam(function);
-        if (config != null)
-        {
-            return width switch
-            {
-                1 => ConfigSpace.Read8(config, offset),
-                2 => ConfigSpace.Read16(config, offset),
-                _ => ConfigSpace.Read32(config, offset),
-            };
-        }
-        if (!Arch.IsX86_64 || !SelectLegacy(function, offset))
-            return ulong.MaxValue >> (64 - 8 * width);
-        ushort data = (ushort)(0xCFC + (offset & 3));
-        return width switch
-        {
-            1 => Port.In8(data),
-            2 => Port.In16(data),
-            _ => Port.In32(data),
-        };
-    }
+    public ulong ReadPciConfig(PciLocation function, ushort offset, int width) =>
+        ConfigSpace.Read(Address(function), offset, width > 4 ? 4 : width);
 
-    public void WritePciConfig(PciLocation function, ushort offset, int width, ulong value)
-    {
-        byte* config = Ecam(function);
-        if (config != null)
-        {
-            switch (width)
-            {
-                case 1: ConfigSpace.Write8(config, offset, (byte)value); break;
-                case 2: ConfigSpace.Write16(config, offset, (ushort)value); break;
-                default: ConfigSpace.Write32(config, offset, (uint)value); break;
-            }
-            return;
-        }
-        if (!Arch.IsX86_64 || !SelectLegacy(function, offset))
-            return;
-        ushort data = (ushort)(0xCFC + (offset & 3));
-        switch (width)
-        {
-            case 1: Port.Out8(data, (byte)value); break;
-            case 2: Port.Out16(data, (ushort)value); break;
-            default: Port.Out32(data, (uint)value); break;
-        }
-    }
+    public void WritePciConfig(PciLocation function, ushort offset, int width, ulong value) =>
+        ConfigSpace.Write(Address(function), offset, width > 4 ? 4 : width, (uint)value);
 
-    /// <summary>The function's ECAM configuration space; null if no ECAM region has its bus.</summary>
-    private static byte* Ecam(PciLocation function)
-    {
-        foreach (var region in Mcfg.Regions)
-        {
-            if (region.Segment == function.Segment && region.Contains(function.Bus))
-                return region.Function(function.Bus, function.Device, function.Function);
-        }
-        return null;
-    }
-
-    /// <summary>Points x86's legacy configuration mechanism (ports 0xCF8 and 0xCFC) at the register; false if it can't reach it.</summary>
-    private static bool SelectLegacy(PciLocation function, ushort offset)
-    {
-        if (function.Segment != 0 || offset >= 256)
-            return false;
-        Port.Out32(0xCF8, 0x8000_0000u | (uint)function.Bus << 16 | (uint)function.Device << 11 | (uint)function.Function << 8 | (uint)(offset & 0xFC));
-        return true;
-    }
+    private static PciAddress Address(PciLocation function) =>
+        new(function.Segment, function.Bus, function.Device, function.Function);
 
     /// <summary>Waits busily.</summary>
     public void Stall(uint microseconds) => Drivers.Timer.Stall(microseconds);
