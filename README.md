@@ -63,8 +63,8 @@ An operating system written in C#, compiled ahead of time to native code through
     for its entropy and block devices
 - `platform/`: what isn't C#, for each architecture: the entry stub that turns floating point
   on, switches to the kernel's own stack and tells `Main` where the kernel's sections are
-  (`entry.S`), the linker script, and on x86-64 the interrupt stubs (`interrupts.S`); and
-  Limine's configuration (`limine.conf`)
+  (`entry.S`), the linker script, the interrupt stubs (`interrupts.S` on x86-64; on AArch64,
+  the exception vector table, `vectors.S`); and Limine's configuration (`limine.conf`)
 - `tools/boot-test.sh`: boots an image in QEMU without a display and waits for a line on the serial port
 - `tools/dump-acpi.sh`: takes the ACPI tables a kernel booted with `acpi-dump` prints out of its log
 - `csosc.Tests/`: csosc's tests. Test programs are C# compiled in memory against Csos.CoreLib's
@@ -270,12 +270,24 @@ registers, and its SSE state, which compiled C# uses too, and calls `Idt.Dispatc
 the handler registered for the vector (a delegate). A handler mustn't allocate, since it may
 have interrupted an allocation: the heap fails fast if one does. The collector disables
 interrupts while it runs. A CPU exception without a handler stops the kernel with its
-registers and a backtrace (return addresses, for `llvm-symbolizer --obj=build/x86_64/kernel.elf`): the
+registers and a backtrace (return addresses, for `llvm-symbolizer --obj=build/$ARCH/kernel.elf`): the
 stub's unwind information describes the interrupted code's registers, so the unwinder walks
 from the handler into the code that faulted. Double faults, NMIs and machine checks get stacks
 of their own, and the boot stack has an unmapped guard page below it, so a stack overflow is a
 double fault rather than corrupted memory. Faults in compiled C# aren't .NET exceptions:
 compiled code checks for null and division by zero before it gets that far.
+
+On AArch64, every exception comes through the vector table (`platform/aarch64/vectors.S`) to
+`ExceptionVectors.Dispatch`, which gets the interrupted code's registers, ELR, SPSR, ESR and FAR
+(and the stub saves its FP/SIMD registers too). The kernel runs on SP_EL0, so taking an
+exception switches to SP_EL1, a stack of exceptions' own: overflowing the boot stack into its
+guard page is a data abort that can still be reported. A synchronous exception nothing handles
+(an abort, an undefined instruction, a trap's `brk #1`), or an SError, stops the kernel with
+what ESR says, the registers and a backtrace, which the stub's unwind information walks into the
+faulting code as on x86-64 (its return address's column is the PC, saved as ELR). A breakpoint
+(`brk #0`) goes to `ExceptionVectors.BreakpointHandler`, then on past the `brk`. IRQs and FIQs
+come in through entries of their own; FIQs are interrupts like IRQs (a GICv3's Group 0, and on
+Apple's machines the timers and the fast IPIs), not faults.
 
 Native code (boot code, interrupt stubs, C) enters the program through `[UnmanagedCallersOnly]`
 methods. Each is exported under its `EntryPoint`, or, without one, under `Namespace.Type.Method`
@@ -293,8 +305,9 @@ and AAVMF, EDK2's UEFI for it). The first `make iso` downloads Limine's binary r
 
 `ARCH` says which architecture the kernel is built and booted for: `x86_64` (the default) or
 `aarch64`, as in `make ARCH=aarch64 run`. On arm, QEMU's `virt` machine boots it by UEFI, which
-passes the kernel QEMU's device tree; so far it gets as far as the heap, the collector and
-exceptions, with the PL011 the device tree's `/chosen` names as its console, but no interrupts or devices.
+passes the kernel QEMU's device tree; so far it gets as far as the heap, the collector,
+exceptions and CPU exceptions (`make ARCH=aarch64 fault-test` works), with the PL011 the device
+tree's `/chosen` names as its console, but no interrupts or devices.
 
     make        # build csosc and the IL under build/bin/
     make kernel # compile and link the kernel: build/$ARCH/kernel.ll, build/$ARCH/kernel.elf

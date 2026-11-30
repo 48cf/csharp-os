@@ -11,13 +11,15 @@ namespace Csos.Unwinder;
 /// <remarks>
 /// x86-64: rax 0, rdx 1, rcx 2, rbx 3, rsi 4, rdi 5, rbp 6, rsp 7, r8 to r15 8 to 15, and 16 for
 /// the return address (a column of its own). AArch64: x0 to x30 0 to 30 (x30 is the link
-/// register, which is the return address's column), sp 31, and d8 to d15 (DWARF 72 to 79, the
-/// low halves of v8 to v15, which calls preserve) in slots 32 to 39.
+/// register, which is the return address's column), sp 31, d8 to d15 (DWARF 72 to 79, the low
+/// halves of v8 to v15, which calls preserve) in slots 32 to 39, and the PC (DWARF 32) in slot 40:
+/// the return address's column in an exception entry's CFI, where the interrupted code's PC is
+/// saved (its ELR), not its x30.
 /// </remarks>
 internal static class Registers
 {
     /// <summary>Slots in the register arrays: as many as AArch64 needs (x86-64 uses the first 17).</summary>
-    public const int Count = 40;
+    public const int Count = 41;
 
     public static int StackPointer => Arch.IsX86_64 ? 7 : 31;
 
@@ -33,6 +35,8 @@ internal static class Registers
             return dwarf <= 16 ? dwarf : -1;
         if (dwarf <= 31)
             return dwarf;
+        if (dwarf == 32)
+            return 40;
         return dwarf is >= 72 and <= 79 ? dwarf - 40 : -1;
     }
 }

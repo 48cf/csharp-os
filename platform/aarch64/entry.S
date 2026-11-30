@@ -15,6 +15,15 @@ _start:
     msr cpacr_el1, x0
     isb
 
+    // The kernel runs on SP_EL0, so exceptions switch to SP_EL1: the exception stack, which is
+    // good even when the kernel's own stack isn't (vectors.S). Set SP_EL1 first (with SPSel
+    // 1, sp is SP_EL1), then switch to SP_EL0 for good.
+    msr spsel, #1
+    adrp x0, exception_stack_top
+    add x0, x0, :lo12:exception_stack_top
+    mov sp, x0
+    msr spsel, #0
+
     // Switch to the kernel's own stack, in its image: Limine's is in memory the kernel will
     // reclaim, and the garbage collector needs to know where the stack ends. AAPCS64 wants it
     // 16-byte aligned always.
@@ -51,3 +60,9 @@ kernel_image:
 boot_stack_bottom:
     .skip 256 * 1024
 boot_stack_top:
+
+// What exceptions run on (SP_EL1). They mustn't allocate, so they don't need much.
+    .balign 4096
+exception_stack_bottom:
+    .skip 32 * 1024
+exception_stack_top:

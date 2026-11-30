@@ -33,6 +33,16 @@ public static class SystemRegisters
     /// <summary>Waits for page table stores to be done, so the table walker sees them (dsb ishst), then synchronizes the instruction stream (isb).</summary>
     [InlineAssembly(AArch64, "dsb ishst\n\tisb", "~{memory}")] public static extern void TableWriteBarrier();
 
+    /// <summary>VBAR_EL1: the exception vector table (2 KiB aligned).</summary>
+    [InlineAssembly(AArch64, "msr vbar_el1, $0\n\tisb", "r,~{memory}")] public static extern void WriteVbar(ulong address);
+
+    /// <summary>CurrentEL: the exception level running; 1: EL1; 2: EL2, under VHE.</summary>
+    public static ulong ReadCurrentEl()
+    {
+        [InlineAssembly(AArch64, "mrs $0, CurrentEL", "=r")] static extern ulong ReadCurrentEl();
+        return (ReadCurrentEl() >> 2) & 0x3;
+    }
+
     /// <summary>isb: what follows sees the effect of system register writes before it.</summary>
     [InlineAssembly(AArch64, "isb", "~{memory}")] public static extern void InstructionBarrier();
 }

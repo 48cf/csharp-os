@@ -142,11 +142,13 @@ endif
 
 # Boots with test=page-fault, then test=stack-overflow, on the command line: the kernel faults
 # on purpose, and must stop with a backtrace.
+# (arm boots under TCG, so it's given longer.)
+BOOT_TIMEOUT := $(if $(filter aarch64,$(ARCH)),120,30)
 fault-test: kernel $(LIMINE)/limine
 	$(call make-iso,$(OUT)/csos-page-fault.iso,test=page-fault)
-	tools/boot-test.sh $(OUT)/csos-page-fault.iso "csos: backtrace:"
+	tools/boot-test.sh $(OUT)/csos-page-fault.iso "csos: backtrace:" $(BOOT_TIMEOUT)
 	$(call make-iso,$(OUT)/csos-stack-overflow.iso,test=stack-overflow)
-	tools/boot-test.sh $(OUT)/csos-stack-overflow.iso "csos: backtrace:"
+	tools/boot-test.sh $(OUT)/csos-stack-overflow.iso "csos: backtrace:" $(BOOT_TIMEOUT)
 
 # Boots with acpi-dump on the command line, and saves the ACPI tables QEMU gives the machine
 # in src/Csos.Acpi.Tests/Tables/, for Csos.Acpi's tests: q35 (with QEMUFLAGS), and the older pc.

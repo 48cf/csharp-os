@@ -21,6 +21,8 @@ internal static unsafe partial class Program
     {
         Serial.Initialize();
         Serial.WriteLine("csos: hello from C#");
+        if (Arch.IsAArch64)
+            ExceptionVectors.Initialize(image);
         Exceptions.UnhandledExceptionHandler = &OnUnhandledException;
 
         if (!Limine.BaseRevisionSupported)
@@ -50,9 +52,34 @@ internal static unsafe partial class Program
         else
         {
             // Interrupts and devices aren't there yet on AArch64.
+            CheckBreakpoint();
+            RunFaultTests();
             Serial.WriteLine("csos: boot ok");
             Panic.Stop();
         }
+    }
+
+    /// <summary>Checks that a breakpoint (an exception the kernel handles) returns, past the brk.</summary>
+    private static void CheckBreakpoint()
+    {
+        ulong breakpoints = 0;
+        ExceptionVectors.BreakpointHandler = frame => breakpoints++;
+        Cpu.Breakpoint();
+        Cpu.Breakpoint();
+        ExceptionVectors.BreakpointHandler = null;
+        Serial.WriteLine($"csos: exceptions: {breakpoints} breakpoints, at EL{Csos.Hardware.Arm64.SystemRegisters.ReadCurrentEl()}");
+        if (breakpoints != 2)
+            Panic.Halt("exceptions: the breakpoint handler didn't run twice");
+    }
+
+    /// <summary>For make fault-test: faults on purpose, if the command line says to.</summary>
+    private static void RunFaultTests()
+    {
+        string commandLine = Limine.CommandLine ?? "";
+        if (commandLine.Contains("test=page-fault"))
+            CauseAPageFault(3);
+        if (commandLine.Contains("test=stack-overflow"))
+            OverflowTheStack(0);
     }
 
     /// <summary>Interrupts, the event loop and devices, then what the kernel does once it's up: echo the keyboard and mouse.</summary>
@@ -65,10 +92,7 @@ internal static unsafe partial class Program
         if (commandLine.Contains("acpi-dump"))
             Acpi.Acpi.Dump();
         StartDevices();
-        if (commandLine.Contains("test=page-fault"))
-            CauseAPageFault(3);
-        if (commandLine.Contains("test=stack-overflow"))
-            OverflowTheStack(0);
+        RunFaultTests();
 
         var framebuffers = Limine.Framebuffers;
         if (framebuffers != null && framebuffers->FramebufferCount > 0)
@@ -173,7 +197,7 @@ internal static unsafe partial class Program
         *(int*)0xDEAD_0000 = 1;
     }
 
-    /// <summary>For make fault-test: recurses until the stack overflows into its guard page, which is a double fault.</summary>
+    /// <summary>For make fault-test: recurses until the stack overflows into its guard page (on x86-64, a double fault; on AArch64, a data abort, on the exception stack).</summary>
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
     private static int OverflowTheStack(int depth)
     {
