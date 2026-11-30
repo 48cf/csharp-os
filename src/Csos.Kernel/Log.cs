@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using Csos.Kernel.Interrupts;
 
 namespace Csos.Kernel;
 
@@ -79,14 +80,18 @@ internal static unsafe class Log
         }
     }
 
+    /// <summary>Writes the text in one go: no other thread's (or handler's) writing comes out in the middle of it.</summary>
     public static void Write(string text)
     {
+        using var _ = InterruptState.Disable();
         for (int i = 0; i < text.Length; i++)
             Write(text[i]);
     }
 
+    /// <summary>Writes the text and a line break in one go.</summary>
     public static void WriteLine(string text)
     {
+        using var _ = InterruptState.Disable();
         Write(text);
         Write('\n');
     }
