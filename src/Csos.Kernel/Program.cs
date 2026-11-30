@@ -36,6 +36,7 @@ internal static unsafe partial class Program
         EventLoop.Initialize();
         StartInterrupts();
         CheckAsync();
+        StartDevices();
         string commandLine = Limine.CommandLine ?? "";
         if (commandLine.Contains("test=page-fault"))
             CauseAPageFault(3);
