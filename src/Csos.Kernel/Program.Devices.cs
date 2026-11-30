@@ -35,6 +35,7 @@ internal static partial class Program
         DeviceTree.Register(new VirtioInputDriver());
         DeviceTree.Register(new XhciDriver());
         DeviceTree.Register(new UsbHidDriver());
+        DeviceTree.Register(new UsbMassStorageDriver());
         DeviceTree.Register(new ScsiDiskDriver());
         if (FdtDevices.Tree != null)
         {

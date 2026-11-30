@@ -25,10 +25,11 @@ DOTNET ?= dotnet
 # enumerate through (virtio-rng, modern only there, without MSI-X: its interrupt is INTx, routed
 # through the bridge), and a virtio disk on the root bus (transitional, with MSI-X), whose image
 # is build/disk.img (a snapshot: writes don't change it); and an xHCI controller, with a USB
-# keyboard and mouse.
+# keyboard, a mouse, and a USB stick whose image is build/usb.img (a snapshot too).
 DEVICES := -device pcie-root-port,id=rp0,chassis=1 -device virtio-rng-pci,bus=rp0,vectors=0 \
 	-drive file=build/disk.img,if=none,id=disk0,format=raw,snapshot=on -device virtio-blk-pci,drive=disk0 \
-	-device qemu-xhci,id=xhci -device usb-kbd,bus=xhci.0 -device usb-mouse,bus=xhci.0
+	-device qemu-xhci,id=xhci -device usb-kbd,bus=xhci.0 -device usb-mouse,bus=xhci.0 \
+	-drive file=build/usb.img,if=none,id=usbdisk,format=raw,snapshot=on -device usb-storage,bus=xhci.0,drive=usbdisk
 
 ifeq ($(ARCH),x86_64)
 QEMU ?= qemu-system-x86_64
@@ -140,7 +141,7 @@ define make-iso
 	$(if $(filter x86_64,$(ARCH)),$(LIMINE)/limine bios-install $(1))
 endef
 
-iso: kernel $(LIMINE)/limine build/disk.img
+iso: kernel $(LIMINE)/limine build/disk.img build/usb.img
 	$(call make-iso,$(ISO),)
 
 # The test disk: 1 MiB, starting with a line that says what it is, in its MBR's boot code; and
@@ -151,6 +152,15 @@ build/disk.img:
 	truncate -s 1M $@
 	printf '\0\0\0\0\203\0\0\0\100\0\0\0\300\003\0\0\0\0\0\0\014\0\0\0\0\004\0\0\0\004\0\0' \
 		| dd of=$@ bs=1 seek=446 conv=notrunc status=none
+	printf '\125\252' | dd of=$@ bs=1 seek=510 conv=notrunc status=none
+
+# The USB stick: 4 MiB, starting with a line that says what it is; and a FAT32 partition at
+# sector 2048 (6144 sectors).
+build/usb.img:
+	mkdir -p build
+	printf 'csos usb stick\n' > $@
+	truncate -s 4M $@
+	printf '\0\0\0\0\014\0\0\0\0\010\0\0\0\030\0\0' | dd of=$@ bs=1 seek=446 conv=notrunc status=none
 	printf '\125\252' | dd of=$@ bs=1 seek=510 conv=notrunc status=none
 
 run: iso $(FIRMWARE)
@@ -182,7 +192,7 @@ endif
 # on purpose, and must stop with a backtrace.
 # (arm boots under TCG, so it's given longer.)
 BOOT_TIMEOUT := $(if $(filter x86_64,$(ARCH)),30,120)
-fault-test: kernel $(LIMINE)/limine build/disk.img $(FIRMWARE)
+fault-test: kernel $(LIMINE)/limine build/disk.img build/usb.img $(FIRMWARE)
 	$(call make-iso,$(OUT)/csos-page-fault.iso,test=page-fault)
 	tools/boot-test.sh $(OUT)/csos-page-fault.iso "csos: backtrace:" $(BOOT_TIMEOUT)
 	$(call make-iso,$(OUT)/csos-stack-overflow.iso,test=stack-overflow)
