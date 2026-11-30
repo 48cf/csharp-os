@@ -30,8 +30,7 @@ internal static unsafe class Keyboard
         // Drop anything the controller has buffered.
         while ((Port.In8(StatusPort) & 1) != 0)
             Port.In8(DataPort);
-        Idt.Register(Pic.FirstVector + Irq, OnInterrupt);
-        Pic.Unmask(Irq);
+        Irqs.Enable(Irq, OnInterrupt);
     }
 
     /// <summary>The next character typed, if there is one.</summary>

@@ -1,0 +1,75 @@
+using System.Threading;
+using Csos.Hardware.X64;
+using Csos.Kernel.Acpi;
+using Csos.Kernel.Memory;
+
+namespace Csos.Kernel.Interrupts;
+
+/// <summary>
+/// The processor's local APIC (in xAPIC mode, through memory-mapped registers): where its
+/// interrupts arrive, which is acknowledged at the end of each one, and its timer.
+/// </summary>
+internal static unsafe class Lapic
+{
+    /// <summary>Where interrupts the APIC can't deliver properly go: they need no end of interrupt.</summary>
+    public const int SpuriousVector = 0xFF;
+    public const int ErrorVector = 0xFE;
+
+    // Register offsets.
+    private const int Id = 0x20, TaskPriority = 0x80, EndOfInterruptRegister = 0xB0, SpuriousInterrupt = 0xF0, ErrorStatus = 0x280;
+    private const int TimerLvt = 0x320, Lint0Lvt = 0x350, Lint1Lvt = 0x360, ErrorLvt = 0x370;
+    private const int TimerInitialCount = 0x380, TimerCurrentCount = 0x390, TimerDivide = 0x3E0;
+
+    private const uint Masked = 1 << 16;
+    private const uint NmiDelivery = 4 << 8;
+    private const uint Periodic = 1 << 17;
+
+    private const uint ApicBaseMsr = 0x1B;
+    private const ulong ApicGlobalEnable = 1 << 11;
+
+    private static byte* s_registers;
+
+    /// <summary>This processor's APIC ID.</summary>
+    public static byte ApicId => (byte)(Read(Id) >> 24);
+
+    /// <summary>Enables the local APIC, with LINT0 masked (the 8259s are, too) and NMIs on the pin the MADT says.</summary>
+    public static void Initialize()
+    {
+        Cpu.WriteMsr(ApicBaseMsr, Cpu.ReadMsr(ApicBaseMsr) | ApicGlobalEnable);
+        s_registers = (byte*)KernelAddressSpace.MapPhysical(Madt.LocalApicAddress, 4096, CacheMode.Uncached);
+
+        Write(TaskPriority, 0); // accept every interrupt
+        Write(Lint0Lvt, Madt.NmiPin == 0 ? NmiDelivery : Masked);
+        Write(Lint1Lvt, Madt.NmiPin == 1 || Madt.NmiPin < 0 ? NmiDelivery : Masked);
+        Write(ErrorLvt, ErrorVector);
+        Write(ErrorStatus, 0);
+        Write(ErrorStatus, 0);
+        Write(TimerLvt, Masked);
+        Write(SpuriousInterrupt, 0x100 | SpuriousVector); // software enable
+        EndOfInterrupt();
+    }
+
+    /// <summary>Acknowledges the interrupt being handled, so the APIC delivers the next.</summary>
+    public static void EndOfInterrupt() => Write(EndOfInterruptRegister, 0);
+
+    /// <summary>Starts the timer counting down from the initial count, at the bus clock divided by 16, without interrupting.</summary>
+    public static void StartCountdown(uint initialCount)
+    {
+        Write(TimerDivide, 3); // divide by 16
+        Write(TimerLvt, Masked);
+        Write(TimerInitialCount, initialCount);
+    }
+
+    public static uint CurrentCount => Read(TimerCurrentCount);
+
+    /// <summary>Has the timer interrupt on the vector every count ticks (of the bus clock divided by 16).</summary>
+    public static void StartPeriodic(int vector, uint count)
+    {
+        Write(TimerDivide, 3);
+        Write(TimerLvt, Periodic | (uint)vector);
+        Write(TimerInitialCount, count);
+    }
+
+    private static uint Read(int register) => Volatile.Read(ref *(uint*)(s_registers + register));
+    private static void Write(int register, uint value) => Volatile.Write(ref *(uint*)(s_registers + register), value);
+}

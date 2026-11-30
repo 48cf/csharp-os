@@ -50,6 +50,24 @@ internal static unsafe class KernelAddressSpace
         Serial.WriteLine(" KiB free after the page tables");
     }
 
+    /// <summary>
+    /// Makes [physical, physical + length) reachable through the direct map, mapping whatever
+    /// part of it isn't yet (memory the memory map doesn't list as RAM, such as device
+    /// registers and some firmware tables), and returns its address there. Use Uncached for
+    /// device registers.
+    /// </summary>
+    public static void* MapPhysical(ulong physical, ulong length, CacheMode cache)
+    {
+        ulong offset = PhysicalMemory.DirectMapOffset;
+        ulong end = PhysicalMemory.AlignUp(physical + length, Paging.PageSize);
+        for (ulong page = physical & ~(Paging.PageSize - 1); page < end; page += Paging.PageSize)
+        {
+            if (Paging.Translate(Root, page + offset) == ulong.MaxValue && !Paging.Map(Root, page + offset, page, PageAccess.Write, cache))
+                Panic.Halt("out of memory for page tables, mapping physical memory");
+        }
+        return PhysicalMemory.ToVirtual(physical);
+    }
+
     private static void MapKernel(ulong start, ulong end, ulong toPhysical, PageAccess access)
     {
         if (!Paging.MapRange(Root, start, start + toPhysical, end - start, access))

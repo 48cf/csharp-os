@@ -3,14 +3,22 @@ using Csos.Kernel.Interrupts;
 
 namespace Csos.Kernel.Drivers;
 
-/// <summary>The programmable interval timer (8253/8254), interrupting at Frequency Hz on IRQ 0: the kernel's clock.</summary>
+/// <summary>
+/// The kernel's clock: an interrupt Frequency times a second. With APICs it's the local APIC's
+/// timer, whose rate (the bus clock's) is measured against the PIT first; otherwise the PIT
+/// (8253/8254) itself, on IRQ 0.
+/// </summary>
 internal static unsafe class Timer
 {
     public const int Frequency = 100;
-    private const int InputFrequency = 1193182;
-    private const int Irq = 0;
+    /// <summary>The local APIC timer's vector, past the ISA IRQs'.</summary>
+    public const int ApicTimerVector = 0x30;
+
+    private const int PitFrequency = 1193182;
+    private const int PitIrq = 0;
 
     private static ulong s_ticks;
+    private static ulong s_pitTicks;
 
     /// <summary>How many times the timer has interrupted since Initialize.</summary>
     public static ulong Ticks => System.Threading.Volatile.Read(ref s_ticks);
@@ -18,15 +26,48 @@ internal static unsafe class Timer
     /// <summary>Milliseconds since Initialize.</summary>
     public static ulong Milliseconds => Ticks * 1000 / Frequency;
 
+    /// <summary>The local APIC timer's ticks per second (with the divider), or 0 if it isn't the clock.</summary>
+    public static ulong ApicTimerRate { get; private set; }
+
+    /// <summary>Starts the clock. Enables interrupts (calibrating the APIC timer needs the PIT's).</summary>
     public static void Initialize()
     {
-        // Channel 0, low then high byte of the divisor, mode 2 (rate generator), binary.
-        int divisor = InputFrequency / Frequency;
+        StartPit();
+        Irqs.Enable(PitIrq, frame => s_pitTicks++);
+        Cpu.EnableInterrupts();
+        if (!Irqs.UsingApic)
+        {
+            // The PIT is the clock.
+            Irqs.Enable(PitIrq, frame => { s_pitTicks++; s_ticks++; });
+            return;
+        }
+
+        // Count the APIC timer down over 10 PIT ticks (a tenth of a second).
+        WaitForPitTicks(1);
+        Lapic.StartCountdown(uint.MaxValue);
+        WaitForPitTicks(10);
+        uint elapsed = uint.MaxValue - Lapic.CurrentCount;
+        Irqs.Disable(PitIrq);
+
+        ApicTimerRate = (ulong)elapsed * Frequency / 10;
+        Idt.Register(ApicTimerVector, frame => s_ticks++);
+        Lapic.StartPeriodic(ApicTimerVector, (uint)(ApicTimerRate / Frequency));
+    }
+
+    /// <summary>Has the PIT's channel 0 interrupt Frequency times a second (mode 2, a rate generator).</summary>
+    private static void StartPit()
+    {
+        int divisor = PitFrequency / Frequency;
         Port.Out8(0x43, 0x34);
         Port.Out8(0x40, (byte)divisor);
         Port.Out8(0x40, (byte)(divisor >> 8));
-        Idt.Register(Pic.FirstVector + Irq, frame => s_ticks++);
-        Pic.Unmask(Irq);
+    }
+
+    private static void WaitForPitTicks(ulong count)
+    {
+        ulong end = System.Threading.Volatile.Read(ref s_pitTicks) + count;
+        while (System.Threading.Volatile.Read(ref s_pitTicks) < end)
+            Cpu.Halt();
     }
 
     /// <summary>Waits (halting between interrupts) for the number of ticks. Interrupts must be enabled.</summary>

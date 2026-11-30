@@ -123,7 +123,7 @@ internal static unsafe class Idt
         {
             Fault(frame);
         }
-        Pic.EndOfInterrupt(vector);
+        Irqs.EndOfInterrupt(vector);
         Heap.AllowAllocation();
         s_depth--;
     }

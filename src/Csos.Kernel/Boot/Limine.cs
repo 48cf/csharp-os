@@ -25,6 +25,7 @@ internal static unsafe class Limine
     private static Request s_memoryMap = new(0x67cf3d9d378a806f, 0xe304acdfc50c3c62);
     private static Request s_executableAddress = new(0x71ba76863cc55f63, 0xb2644a48c516a487);
     private static Request s_executableCmdline = new(0x4b161536e598651e, 0xb390ad4a2f1f303a);
+    private static Request s_rsdp = new(0xc5e77b6b397e7b43, 0x27637845accdcf3c);
 
     /// <summary>Whether the bootloader follows the base revision the kernel asked for (it then zeroes the tag's last field).</summary>
     public static bool BaseRevisionSupported => Volatile.Read(ref s_baseRevision.Revision) == 0;
@@ -38,6 +39,9 @@ internal static unsafe class Limine
 
     /// <summary>Where the kernel was loaded: its physical address, and the virtual one it was linked at.</summary>
     public static ExecutableAddressResponse* ExecutableAddress => (ExecutableAddressResponse*)s_executableAddress.Response;
+
+    /// <summary>Where ACPI's root system description pointer is, or null if there's no ACPI.</summary>
+    public static RsdpResponse* Rsdp => (RsdpResponse*)s_rsdp.Response;
 
     /// <summary>The kernel's command line (limine.conf's cmdline), or null.</summary>
     public static string CommandLine
@@ -142,6 +146,14 @@ internal unsafe struct ExecutableCmdlineResponse
 {
     public ulong Revision;
     public byte* Cmdline;
+}
+
+[StructLayout(LayoutKind.Sequential)]
+internal struct RsdpResponse
+{
+    public ulong Revision;
+    /// <summary>The RSDP's address: physical in base revision 3 (older ones gave its address in the direct map).</summary>
+    public ulong Address;
 }
 
 internal enum MemoryType : ulong

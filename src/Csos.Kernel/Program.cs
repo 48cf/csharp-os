@@ -1,5 +1,6 @@
 using System;
 using System.Runtime.InteropServices;
+using Csos.Kernel.Acpi;
 using Csos.Kernel.Boot;
 using Csos.Kernel.Drivers;
 using Csos.Kernel.Interrupts;
@@ -51,8 +52,10 @@ internal static unsafe class Program
     /// <summary>Sets up interrupts, and checks they work: a breakpoint returns, and the timer ticks.</summary>
     private static void StartInterrupts()
     {
-        Pic.Initialize();
+        Acpi.Acpi.Initialize();
+        Madt.Initialize();
         Idt.Initialize();
+        Irqs.Initialize();
         ulong breakpoints = 0;
         Idt.Register(3, frame => breakpoints++);
         Cpu.Breakpoint();
@@ -60,10 +63,10 @@ internal static unsafe class Program
 
         Timer.Initialize();
         Keyboard.Initialize();
-        Cpu.EnableInterrupts();
         ulong start = Timer.Ticks;
         Timer.Sleep(10);
-        Serial.WriteLine($"csos: interrupts: {breakpoints} breakpoint, timer at {Timer.Frequency} Hz, {Timer.Ticks - start} ticks in a 10-tick sleep");
+        string clock = Irqs.UsingApic ? $"the local APIC timer ({Timer.ApicTimerRate / 1000} kHz)" : "the PIT";
+        Serial.WriteLine($"csos: interrupts: {breakpoints} breakpoint, {clock} at {Timer.Frequency} Hz, {Timer.Ticks - start} ticks in a 10-tick sleep");
         if (breakpoints != 1)
             Panic.Halt("interrupts: the breakpoint handler didn't run once");
     }

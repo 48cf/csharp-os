@@ -32,6 +32,20 @@ internal static class Pic
         Port.Out8(SlaveData, 0xFF);
     }
 
+    /// <summary>Masks every IRQ: for when the APICs deliver interrupts instead.</summary>
+    public static void MaskAll()
+    {
+        Port.Out8(MasterData, 0xFF);
+        Port.Out8(SlaveData, 0xFF);
+    }
+
+    /// <summary>Stops the IRQ.</summary>
+    public static void Mask(int irq)
+    {
+        ushort port = irq < 8 ? MasterData : SlaveData;
+        Port.Out8(port, (byte)(Port.In8(port) | (1 << (irq & 7))));
+    }
+
     /// <summary>Lets the IRQ through.</summary>
     public static void Unmask(int irq)
     {
