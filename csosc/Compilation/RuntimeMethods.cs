@@ -22,6 +22,7 @@ internal sealed class RuntimeMethods(TypeSystemContext context)
 {
     private MethodDesc? _allocate;
     private MethodDesc? _newObject;
+    private MethodDesc? _clone;
     private MethodDesc? _isInstanceOf;
     private MethodDesc? _newArray;
     private MethodDesc? _canStore;
@@ -35,6 +36,9 @@ internal sealed class RuntimeMethods(TypeSystemContext context)
 
     /// <summary>Csos.Runtime.Objects.New(TypeInfo*): a new object of a type (newobj, box).</summary>
     public MethodDesc NewObject(string neededFor) => _newObject ??= Find("Csos.Runtime", "Objects", "New", neededFor);
+
+    /// <summary>Csos.Runtime.Objects.Clone(object): a copy of an object (Object.MemberwiseClone).</summary>
+    public MethodDesc Clone(string neededFor) => _clone ??= Find("Csos.Runtime", "Objects", "Clone", neededFor);
 
     /// <summary>Csos.Runtime.Objects.IsInstanceOf(object, TypeInfo*): the object if it's of the type, else null (isinst, castclass, unbox).</summary>
     public MethodDesc IsInstanceOf(string neededFor) => _isInstanceOf ??= Find("Csos.Runtime", "Objects", "IsInstanceOf", neededFor);

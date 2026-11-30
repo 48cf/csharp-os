@@ -264,7 +264,7 @@ internal sealed class ReachabilityScanner
             case OperandType.InlineMethod:
                 var target = module.ResolveMethod(Token(instruction), context);
                 // callvirt checks `this` for null (C# relies on it for every call on an object).
-                if (op == OpCodes.Callvirt && !target.IsStatic && !target.OwningType.IsValueType)
+                if ((op == OpCodes.Callvirt || op == OpCodes.Ldvirtftn) && !target.IsStatic && !target.OwningType.IsValueType)
                     Throws(ThrowKind.NullReference, op, method);
                 if (op == OpCodes.Newobj && !target.OwningType.IsValueType)
                 {
@@ -363,10 +363,24 @@ internal sealed class ReachabilityScanner
             CallVirtually(VirtualMethods.SlotDefinition(target), method);
             return;
         }
+        // A delegate's constructor is compiled inline at the newobj; it checks for a null target.
+        if (target.IsRuntimeImplemented && target.Name == ".ctor")
+        {
+            Throws(ThrowKind.NullReference, op, method);
+            return;
+        }
         // An intrinsic has no IL: csosc emits it inline wherever it's called.
         if (!target.IsIntrinsic)
         {
             Reach(target, method);
+        }
+        else if (Intrinsics.IsMemberwiseClone(target))
+        {
+            Reach(_runtime.Clone($"MemberwiseClone in {method}"), method);
+        }
+        else if (target.Name == "GetMethodTable" && target.OwningType.ToString() == "System.Runtime.CompilerServices.RuntimeHelpers")
+        {
+            Throws(ThrowKind.NullReference, op, method);
         }
         else if (Intrinsics.IsCreateInstance(target))
         {

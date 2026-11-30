@@ -24,6 +24,10 @@ internal static class Intrinsics
         };
     }
 
+    /// <summary>System.Object.MemberwiseClone(), which the runtime's Objects.Clone does.</summary>
+    public static bool IsMemberwiseClone(MethodDesc method) =>
+        method.IsIntrinsic && method.Name == "MemberwiseClone" && method.OwningType is { Namespace: "System", Name: "Object" };
+
     /// <summary>System.Activator.CreateInstance&lt;T&gt;(): C#'s new T().</summary>
     public static bool IsCreateInstance(MethodDesc method) =>
         method.IsIntrinsic && method.Name == "CreateInstance" && method.Instantiation.Length == 1 && method.OwningType.ToString() == "System.Activator";
@@ -111,6 +115,22 @@ internal sealed partial class MethodCompiler
         if (target.OwningType.ToString() == "System.Runtime.CompilerServices.Unsafe" && target.Name == "AsPointer")
         {
             Push(Address(Pop()), StackKind.Ref);
+            return;
+        }
+        if (Intrinsics.IsMemberwiseClone(target))
+        {
+            var instance = Pop();
+            var clone = _generator.GetFunction(_generator.Runtime.Clone($"MemberwiseClone in {_method}"));
+            var copy = EmitCall(clone, [instance.Value]);
+            _nonNull.Add(copy);
+            Push(copy, StackKind.Ref);
+            return;
+        }
+        if (target.OwningType.ToString() == "System.Runtime.CompilerServices.RuntimeHelpers" && target.Name == "GetMethodTable")
+        {
+            var instance = Pop();
+            NullCheck(instance);
+            Push(_builder.Load(LLVMType.Ptr, instance.Value), StackKind.Ref);
             return;
         }
         if (Intrinsics.IsCreateInstance(target))

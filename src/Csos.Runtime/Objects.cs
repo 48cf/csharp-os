@@ -17,6 +17,27 @@ public static unsafe class Objects
     }
 
     /// <summary>
+    /// A new object of the same type as the given one, with a copy of its fields (and, for an
+    /// array or a string, its elements): Object.MemberwiseClone. Throws OutOfMemoryException
+    /// when the heap is full.
+    /// </summary>
+    public static void* Clone(void* instance)
+    {
+        TypeInfo* type = *(TypeInfo**)instance;
+        nuint size = type->BaseSize;
+        if (type->ComponentSize != 0)
+            size += (nuint)(*(int*)((byte*)instance + Arrays.LengthOffset)) * type->ComponentSize;
+        void* clone = Heap.Alloc(size);
+        if (clone == null)
+            ThrowHelpers.ThrowOutOfMemoryException();
+        byte* from = (byte*)instance;
+        byte* to = (byte*)clone;
+        for (nuint i = 0; i < size; i++)
+            to[i] = from[i];
+        return clone;
+    }
+
+    /// <summary>
     /// The object, if it's of the type or a type derived from it; null if it isn't, or is null.
     /// </summary>
     public static void* IsInstanceOf(void* instance, TypeInfo* type)

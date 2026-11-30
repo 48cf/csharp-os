@@ -103,6 +103,12 @@ internal sealed class MethodDesc
     /// <summary>[MethodImpl(MethodImplOptions.AggressiveInlining)]</summary>
     public bool IsAggressiveInlining => (_definition.ImplAttributes & MethodImplAttributes.AggressiveInlining) != 0;
 
+    /// <summary>
+    /// A method the runtime provides (MethodImplOptions.Runtime): a delegate type's constructor,
+    /// Invoke, BeginInvoke and EndInvoke, which C# declares without bodies.
+    /// </summary>
+    public bool IsRuntimeImplemented => (_definition.ImplAttributes & MethodImplAttributes.CodeTypeMask) == MethodImplAttributes.Runtime;
+
     /// <summary>False for abstract methods and for ones implemented outside IL (internalcall, pinvoke).</summary>
     public bool HasBody => _definition.RelativeVirtualAddress != 0;
 

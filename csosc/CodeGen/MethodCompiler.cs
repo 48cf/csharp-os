@@ -543,6 +543,16 @@ internal sealed partial class MethodCompiler
             case "ldftn":
                 Push(_generator.GetFunction(ResolveMethod(operand)), StackKind.Ref);
                 break;
+            case "ldvirtftn":
+            {
+                var target = ResolveMethod(operand);
+                var instance = Pop();
+                NullCheck(instance);
+                Push(!IsOverridable(target) ? _generator.GetFunction(target)
+                    : target.OwningType.IsInterface ? InterfaceMethod(instance.Value, target)
+                    : VirtualMethod(instance.Value, target), StackKind.Ref);
+                break;
+            }
 
             // Memory through pointers
             case "ldind.i1": LoadIndirect(LLVMType.I8, Extension.Sign, StackKind.Int32); break;
@@ -565,8 +575,14 @@ internal sealed partial class MethodCompiler
             case "stind.ref": StoreIndirect(LLVMType.Ptr); break;
 
             case "newobj":
-                NewObject(ResolveMethod(operand));
+            {
+                var constructor = ResolveMethod(operand);
+                if (constructor.IsRuntimeImplemented)
+                    NewDelegate(constructor, instruction.Offset);
+                else
+                    NewObject(constructor);
                 break;
+            }
 
             // Fields
             case "ldfld":

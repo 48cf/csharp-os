@@ -13,7 +13,7 @@ using VirtualMethods = Csosc.TypeSystem.VirtualMethods;
 namespace Csosc.CodeGen;
 
 /// <summary>Turns the reachable part of a program into one LLVM module.</summary>
-internal sealed class CodeGenerator
+internal sealed partial class CodeGenerator
 {
     private readonly Dictionary<MethodDesc, Function> _functions = [];
     private readonly Dictionary<FieldDesc, GlobalVariable> _staticFields = [];
@@ -59,6 +59,8 @@ internal sealed class CodeGenerator
             generator.DeclareImport(reached.Method);
         foreach (var reached in reachability.Methods.Where(r => r.Method.HasBody))
             new MethodCompiler(generator, reached.Method, generator._functions[reached.Method]).Compile();
+        foreach (var reached in reachability.Methods.Where(r => IsDelegateInvoke(r.Method)))
+            generator.CompileDelegateInvoke(reached.Method, generator._functions[reached.Method]);
         return generator.Module;
     }
 
@@ -251,7 +253,7 @@ internal sealed class CodeGenerator
     /// A function that calls a value type's instance method on a boxed value: `this` arrives
     /// pointing at the box, and the method wants it pointing at the value, after the header.
     /// </summary>
-    private Function GetUnboxingStub(MethodDesc method)
+    public Function GetUnboxingStub(MethodDesc method)
     {
         if (_unboxingStubs.TryGetValue(method, out var stub))
             return stub;
@@ -375,7 +377,9 @@ internal sealed class CodeGenerator
 
     private void Declare(MethodDesc method, string? exportedAs)
     {
-        if (!method.HasBody)
+        if (method.IsRuntimeImplemented && !IsDelegateInvoke(method))
+            throw new NotSupportedException($"{method}: of the methods of a delegate type, only its constructor and Invoke");
+        if (!method.HasBody && !IsDelegateInvoke(method))
             throw new NotSupportedException($"methods without an IL body ({method}), other than [DllImport] and [Intrinsic] ones");
 
         var argumentTypes = method.ArgumentTypes;
@@ -445,6 +449,9 @@ internal sealed class CodeGenerator
             AddExtension(function.Arguments[i].Attributes, argumentTypes[i]);
         _functions[method] = function;
     }
+
+    /// <summary>A delegate type's Invoke, which csosc gives a body.</summary>
+    private static bool IsDelegateInvoke(MethodDesc method) => method.IsRuntimeImplemented && method.Name == "Invoke" && !method.IsStatic;
 
     /// <summary>Type.Method&lt;type arguments&gt;(parameter types): List&lt;int&gt;.Add(int), Array.Empty&lt;string&gt;().</summary>
     private static string FunctionName(MethodDesc method)

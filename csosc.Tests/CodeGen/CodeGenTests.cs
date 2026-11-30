@@ -11,7 +11,7 @@ namespace Csosc.Tests.CodeGen;
 /// 64 KiB heap, and exports its entry as main; the test checks its return value (lli's exit
 /// code, so 0 to 255).
 /// </summary>
-public class CodeGenTests
+public partial class CodeGenTests
 {
     private const string Prelude = """
         using System.Runtime.InteropServices;

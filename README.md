@@ -42,7 +42,7 @@ An operating system written in C#, compiled ahead of time to native code through
 
 csosc handles integers, floats, pointers, structs (with `[StructLayout]` and `[FieldOffset]`),
 static fields and static constructors, objects, virtual and interface calls, casts, boxing,
-arrays, string literals, generics, exceptions, locals, branches and switches so far; it reports
+arrays, string literals, generics, exceptions, delegates, locals, branches and switches so far; it reports
 what it doesn't support yet.
 
 Exceptions unwind the way C++'s do with LLVM, as the Itanium C++ ABI says. Throwing calls
@@ -64,6 +64,15 @@ each get their own methods, layout, statics and `TypeInfo`, so calls through a `
 calls (no boxing for structs). Not yet: generic virtual methods, static virtual interface
 members, variance (`IEnumerable<string>` isn't an `IEnumerable<object>`), and arrays as
 `IEnumerable<T>` (C# allows the conversion, but calls through it trap).
+
+A delegate is a function pointer and the first argument it's called with (`System.Delegate`'s
+`_methodPtr` and `_target`). C# declares a delegate type's constructor and `Invoke` without
+bodies, so csosc writes them: `new D(target, &Method)` becomes an object with those two fields
+(a static method gets a stub that drops the target; a value type's method, one that unboxes it),
+and `Invoke` calls `_methodPtr(_target, ...)`, or each delegate in turn for one made with `+=`
+(`Delegate.Combine`, in C#). Lambdas and closures are just that: methods of classes Roslyn
+generates. Not yet: `BeginInvoke` and `EndInvoke`, and variance in casts (a `Func<string>` is a `Func<object>` to C#,
+but not to `is` and casts).
 
 Every object starts with a pointer to its type's `TypeInfo` (`src/Csos.Runtime/TypeInfo.cs`):
 base type, size, interface map and vtable. Allocation, type checks and interface dispatch are C#

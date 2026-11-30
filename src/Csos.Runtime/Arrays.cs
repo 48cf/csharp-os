@@ -4,7 +4,7 @@ namespace Csos.Runtime;
 public static unsafe class Arrays
 {
     /// <summary>Where an array's length is: right after the header, as System.Array declares it.</summary>
-    private const int LengthOffset = 8;
+    internal const int LengthOffset = 8;
 
     /// <summary>
     /// A new array of the type with zeroed elements. The caller checked that length isn't

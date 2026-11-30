@@ -1,3 +1,5 @@
+using System.Runtime.CompilerServices;
+
 namespace System;
 
 /// <summary>
@@ -9,6 +11,10 @@ public class Object
     public Object()
     {
     }
+
+    /// <summary>A new object of this one's type, with a copy of its fields (shallow: references are copied, not what they refer to).</summary>
+    [Intrinsic]
+    protected extern object MemberwiseClone();
 }
 
 public abstract class ValueType
