@@ -62,6 +62,8 @@ internal sealed unsafe class KernelThread
     // How many Preemption.Disable guards it's in (the thread's, not the processor's: see Preemption).
     internal int PreemptionDisabled;
     internal readonly ThreadQueue Joiners = new();
+    // Its SynchronizationContext.Current.
+    internal System.Threading.SynchronizationContext SynchronizationContext;
 
     /// <summary>A thread that will run the method once started, on a stack of the size (rounded up to pages).</summary>
     public KernelThread(Action start, string name = null, ulong stackSize = DefaultStackSize)

@@ -109,6 +109,7 @@ internal static unsafe class Scheduler
         s_current = boot;
         GC.SetStackScanner(&ScanStacks);
         StaticConstructors.SetThreadHooks(&ThreadToken, &WaitForStaticConstructor);
+        System.Threading.SynchronizationContext.SetThreadHooks(&GetSynchronizationContext, &SetSynchronizationContext);
     }
 
     /// <summary>
@@ -132,6 +133,10 @@ internal static unsafe class Scheduler
         s_idle = idle;
         s_current = idle;
     }
+
+    private static System.Threading.SynchronizationContext GetSynchronizationContext() => s_current.SynchronizationContext;
+
+    private static void SetSynchronizationContext(System.Threading.SynchronizationContext context) => s_current.SynchronizationContext = context;
 
     /// <summary>The running thread's token for StaticConstructors: its ID, made even and past what the runtime's states use.</summary>
     private static nint ThreadToken() => (nint)s_current.Id * 2 + 2;
