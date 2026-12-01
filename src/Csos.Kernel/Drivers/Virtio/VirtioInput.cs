@@ -212,7 +212,7 @@ internal sealed class VirtioInputDevice : InputDevice
 internal sealed class VirtioInputDriver : VirtioDriver
 {
     public override string Name => "virtio-input";
-    protected override VirtioDeviceType DeviceType => VirtioDeviceType.Input;
+    public override DeviceMatch[] Matches { get; } = [new VirtioMatch(VirtioDeviceType.Input)];
     // The event queue, and the status queue (for LEDs; unused).
     protected override int QueueCount => 2;
 

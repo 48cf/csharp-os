@@ -125,7 +125,7 @@ internal sealed class VirtioNetworkDriver : VirtioDriver
     public const ulong FeatureMac = 1UL << 5, FeatureStatus = 1UL << 16;
 
     public override string Name => "virtio-net";
-    protected override VirtioDeviceType DeviceType => VirtioDeviceType.Network;
+    public override DeviceMatch[] Matches { get; } = [new VirtioMatch(VirtioDeviceType.Network)];
     protected override ulong WantedFeatures => FeatureMac | FeatureStatus;
     // The receive queue and the transmit queue (the control queue's only there with CTRL_VQ).
     protected override int QueueCount => 2;

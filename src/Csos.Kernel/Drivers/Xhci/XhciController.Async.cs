@@ -388,10 +388,11 @@ internal sealed partial class XhciController
 [Driver]
 internal sealed class XhciDriver : Driver<PciFunction>
 {
+    private const byte SerialBusController = 0x0C, UsbController = 0x03, Xhci = 0x30;
+
     public override string Name => "xhci";
 
-    protected override bool Matches(PciFunction device) =>
-        device.Class == 0x0C && device.Subclass == 0x03 && device.ProgrammingInterface == 0x30;
+    public override DeviceMatch[] Matches { get; } = [PciMatch.Class(SerialBusController, UsbController, Xhci)];
 
     protected override async Task StartAsync(PciFunction device)
     {

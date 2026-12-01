@@ -110,7 +110,7 @@ internal sealed class UsbDevice : Device
 /// One of a configured device's interfaces (its first alternate setting): what a function of the
 /// device is (a keyboard, a disk), with the endpoints it uses. It's in the device tree under its
 /// device, named for its configuration and number ("usb0-3:1.0"), and drivers bind to it by
-/// what it is (<see cref="UsbDriver"/>).
+/// what it is (<see cref="UsbMatch"/>).
 /// </summary>
 internal sealed class UsbInterface : Device
 {

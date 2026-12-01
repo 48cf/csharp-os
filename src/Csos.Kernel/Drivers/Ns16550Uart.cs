@@ -2,6 +2,7 @@ using System;
 using System.Threading.Tasks;
 using Csos.Fdt;
 using Csos.Hardware;
+using Csos.Kernel.Acpi;
 using Csos.Kernel.Devices;
 using Csos.Kernel.Fdt;
 
@@ -175,11 +176,9 @@ internal static unsafe class Ns16550Console
 internal sealed class Ns16550Driver : Driver
 {
     private const ushort Com1 = 0x3F8;
-    private static readonly string[] s_ids = ["PNP0501", "ns16550a", "ns16550"];
-
     public override string Name => "ns16550";
 
-    public override bool Matches(Device device) => device.HasAnyId(s_ids);
+    public override DeviceMatch[] Matches { get; } = [AcpiId.Pnp(0x0501), new FdtCompatible("ns16550a"), new FdtCompatible("ns16550")];
 
     public override Task StartAsync(Device device)
     {

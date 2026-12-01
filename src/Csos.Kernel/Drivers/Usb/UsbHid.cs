@@ -181,7 +181,7 @@ internal sealed class UsbHidDevice : InputDevice
 /// an input device under the interface.
 /// </summary>
 [Driver]
-internal sealed class UsbHidDriver : UsbDriver
+internal sealed class UsbHidDriver : Driver<UsbInterface>
 {
     // HID class requests.
     private const byte SetIdle = 0x0A, SetProtocol = 0x0B;
@@ -189,7 +189,7 @@ internal sealed class UsbHidDriver : UsbDriver
 
     public override string Name => "usb-hid";
 
-    protected override UsbMatch[] Ids { get; } = [UsbMatch.Class(UsbClasses.Hid)];
+    public override DeviceMatch[] Matches { get; } = [UsbMatch.Class(UsbClasses.Hid)];
 
     protected override async Task StartAsync(UsbInterface device)
     {

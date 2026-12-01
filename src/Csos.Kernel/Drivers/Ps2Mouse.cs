@@ -2,6 +2,7 @@ using System;
 using System.Threading.Tasks;
 using Csos.Hardware;
 using Csos.Hardware.X64;
+using Csos.Kernel.Acpi;
 using Csos.Kernel.Devices;
 using Csos.Kernel.Input;
 using Csos.Kernel.Interrupts;
@@ -95,16 +96,17 @@ internal sealed class Ps2Mouse : InputDevice
 [Driver(Architecture.X86_64)]
 internal sealed class Ps2MouseDriver : Driver
 {
-    private static readonly string[] s_ids = ["PNP0F13", "PNP0F03", "PNP0F0B", "PNP0F0E", "PNP0F12"];
-
     private Ps2Mouse _mouse;
 
     public override string Name => "ps2-mouse";
 
-    public override bool Matches(Device device) => _mouse == null && device.HasAnyId(s_ids);
+    public override DeviceMatch[] Matches { get; } =
+        [AcpiId.Pnp(0x0F13), AcpiId.Pnp(0x0F03), AcpiId.Pnp(0x0F0B), AcpiId.Pnp(0x0F0E), AcpiId.Pnp(0x0F12)];
 
     public override Task StartAsync(Device device)
     {
+        if (_mouse != null)
+            throw new InvalidOperationException("there's only one PS/2 mouse, and it's started already");
         IrqResource irq = null;
         foreach (var resource in device.Resources)
         {

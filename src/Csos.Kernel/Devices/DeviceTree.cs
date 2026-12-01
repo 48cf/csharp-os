@@ -7,8 +7,9 @@ namespace Csos.Kernel.Devices;
 /// <summary>
 /// The machine's devices, as their buses find them, and the drivers they're bound to. A device
 /// added gets the first registered driver that matches it; a driver registered gets every
-/// device already in the tree that it matches and that has none. Drivers start their devices
-/// on the event loop (only the event loop touches the tree).
+/// device already in the tree that it matches and that has none. A device keeps the driver it
+/// got: another that matches it too is only logged. Drivers start their devices on the event
+/// loop (only the event loop touches the tree).
 /// </summary>
 internal static class DeviceTree
 {
@@ -31,11 +32,12 @@ internal static class DeviceTree
         parent.AddChild(device);
         foreach (var driver in s_drivers)
         {
-            if (driver.Matches(device))
-            {
+            if (!driver.Accepts(device))
+                continue;
+            if (device.Driver == null)
                 Bind(device, driver);
-                break;
-            }
+            else
+                LogOverlap(device, driver);
         }
     }
 
@@ -109,12 +111,20 @@ internal static class DeviceTree
 
     private static void BindUnbound(Device device, Driver driver)
     {
-        if (device.Driver == null && device != Root && driver.Matches(device))
-            Bind(device, driver);
+        if (device != Root && driver.Accepts(device))
+        {
+            if (device.Driver == null)
+                Bind(device, driver);
+            else
+                LogOverlap(device, driver);
+        }
         // By index: a driver starting may add devices (a bus's driver finds what's on it).
         for (int i = 0; i < device.Children.Count; i++)
             BindUnbound(device.Children[i], driver);
     }
+
+    private static void LogOverlap(Device device, Driver driver) =>
+        Log.WriteLine($"csos: devices: {driver} matches {device.Path} too, but it's {device.Driver}'s");
 
     private static void Bind(Device device, Driver driver)
     {

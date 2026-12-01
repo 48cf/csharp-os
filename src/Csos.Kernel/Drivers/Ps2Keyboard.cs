@@ -2,6 +2,7 @@ using System;
 using System.Threading.Tasks;
 using Csos.Hardware;
 using Csos.Hardware.X64;
+using Csos.Kernel.Acpi;
 using Csos.Kernel.Devices;
 using Csos.Kernel.Input;
 using Csos.Kernel.Interrupts;
@@ -160,16 +161,16 @@ internal sealed class Ps2Keyboard : InputDevice
 [Driver(Architecture.X86_64)]
 internal sealed class Ps2KeyboardDriver : Driver
 {
-    private static readonly string[] s_ids = ["PNP0303", "PNP030B", "PNP0320"];
-
     private Ps2Keyboard _keyboard;
 
     public override string Name => "ps2-keyboard";
 
-    public override bool Matches(Device device) => _keyboard == null && device.HasAnyId(s_ids);
+    public override DeviceMatch[] Matches { get; } = [AcpiId.Pnp(0x0303), AcpiId.Pnp(0x030B), AcpiId.Pnp(0x0320)];
 
     public override Task StartAsync(Device device)
     {
+        if (_keyboard != null)
+            throw new InvalidOperationException("there's only one PS/2 keyboard, and it's started already");
         IoPortResource data = null, status = null;
         IrqResource irq = null;
         foreach (var resource in device.Resources)

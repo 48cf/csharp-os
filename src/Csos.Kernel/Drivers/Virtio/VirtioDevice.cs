@@ -126,14 +126,10 @@ internal sealed class VirtioDevice
 /// </summary>
 internal abstract class VirtioDriver : Driver
 {
-    protected abstract VirtioDeviceType DeviceType { get; }
-
     /// <summary>The device-specific features the driver can use (VERSION_1 is always asked for).</summary>
     protected virtual ulong WantedFeatures => 0;
 
     protected abstract int QueueCount { get; }
-
-    public sealed override bool Matches(Device device) => VirtioTransport.TypeOf(device) == DeviceType;
 
     public sealed override async Task StartAsync(Device tree)
     {

@@ -37,7 +37,7 @@ internal sealed class VirtioEntropyDriver : VirtioDriver
     public static List<VirtioEntropySource> Sources { get; } = new();
 
     public override string Name => "virtio-rng";
-    protected override VirtioDeviceType DeviceType => VirtioDeviceType.Entropy;
+    public override DeviceMatch[] Matches { get; } = [new VirtioMatch(VirtioDeviceType.Entropy)];
     protected override int QueueCount => 1;
 
     protected override async Task StartAsync(VirtioDevice device)

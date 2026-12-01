@@ -184,13 +184,13 @@ internal sealed class UsbMassStorage : ScsiHost, IDisposable
 
 /// <summary>Drives USB mass storage interfaces with SCSI commands over Bulk-Only Transport: a SCSI host, whose logical units it finds.</summary>
 [Driver]
-internal sealed class UsbMassStorageDriver : UsbDriver
+internal sealed class UsbMassStorageDriver : Driver<UsbInterface>
 {
     private const byte ScsiTransparent = 0x06, BulkOnly = 0x50;
 
     public override string Name => "usb-storage";
 
-    protected override UsbMatch[] Ids { get; } = [UsbMatch.Class(UsbClasses.MassStorage, ScsiTransparent, BulkOnly)];
+    public override DeviceMatch[] Matches { get; } = [UsbMatch.Class(UsbClasses.MassStorage, ScsiTransparent, BulkOnly)];
 
     protected override async Task StartAsync(UsbInterface device)
     {

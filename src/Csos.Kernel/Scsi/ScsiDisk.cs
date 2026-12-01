@@ -136,7 +136,7 @@ internal sealed class ScsiDiskDriver : Driver<ScsiDevice>
 
     public override string Name => "scsi-disk";
 
-    protected override bool Matches(ScsiDevice device) => device.PeripheralType is DirectAccess or CdDvd;
+    public override DeviceMatch[] Matches { get; } = [new ScsiMatch(DirectAccess), new ScsiMatch(CdDvd)];
 
     protected override async Task StartAsync(ScsiDevice device)
     {

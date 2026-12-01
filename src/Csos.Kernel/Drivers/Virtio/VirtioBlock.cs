@@ -170,7 +170,7 @@ internal sealed class VirtioBlockDriver : VirtioDriver
     public const ulong FeatureReadOnly = 1UL << 5, FeatureBlockSize = 1UL << 6, FeatureFlush = 1UL << 9;
 
     public override string Name => "virtio-blk";
-    protected override VirtioDeviceType DeviceType => VirtioDeviceType.Block;
+    public override DeviceMatch[] Matches { get; } = [new VirtioMatch(VirtioDeviceType.Block)];
     protected override ulong WantedFeatures => FeatureSizeMax | FeatureSegmentMax | FeatureReadOnly | FeatureBlockSize | FeatureFlush;
     protected override int QueueCount => 1;
 

@@ -1,7 +1,9 @@
 using System;
 using System.Collections.Generic;
 using System.Threading;
+using Csos.Kernel.Acpi;
 using Csos.Kernel.Devices;
+using Csos.Kernel.Fdt;
 using Csos.Kernel.Interrupts;
 using Csos.Kernel.Memory;
 
@@ -15,7 +17,9 @@ namespace Csos.Kernel.Drivers.Virtio;
 /// </summary>
 internal sealed unsafe class VirtioMmioTransport : VirtioTransport
 {
-    private const string AcpiId = "LNRO0005", Compatible = "virtio,mmio";
+    // How the firmware describes a virtio-mmio device.
+    private static readonly AcpiId s_acpiId = new("LNRO0005");
+    private static readonly FdtCompatible s_compatible = new("virtio,mmio");
     private const uint Magic = 0x7472_6976; // "virt"
 
     private const int MagicValue = 0x000, Version = 0x004, DeviceId = 0x008;
@@ -52,7 +56,7 @@ internal sealed unsafe class VirtioMmioTransport : VirtioTransport
     }
 
     /// <summary>Whether the firmware describes the device as virtio-mmio.</summary>
-    public static bool IsVirtioMmio(Device device) => device.HasId(AcpiId) || device.HasId(Compatible);
+    public static bool IsVirtioMmio(Device device) => s_acpiId.Accepts(device) || s_compatible.Accepts(device);
 
     /// <summary>The device type its registers say (reading them has no side effects); None if they don't look like virtio-mmio's.</summary>
     public static VirtioDeviceType ReadDeviceType(Device device)
