@@ -152,6 +152,18 @@ internal sealed unsafe class Plic
         protected override void Mask() => plic.SetEnabled(source, false);
         protected override void Unmask() => plic.SetEnabled(source, true);
 
-        protected override void EndOfInterrupt() => plic.Write(ContextBase + plic._context * ContextStride + Claim, source);
+        /// <summary>
+        /// Completes it. The PLIC ignores a completion of a source that isn't enabled in the
+        /// context, so one masked while it was being handled (say, for running away) is enabled
+        /// for the completion, or its gateway would never forward it again.
+        /// </summary>
+        protected override void EndOfInterrupt()
+        {
+            if (IsMasked)
+                plic.SetEnabled(source, true);
+            plic.Write(ContextBase + plic._context * ContextStride + Claim, source);
+            if (IsMasked)
+                plic.SetEnabled(source, false);
+        }
     }
 }
