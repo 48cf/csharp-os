@@ -11,9 +11,11 @@ namespace Csos.Kernel.Drivers.Virtio;
 /// buffers the device fills with frames, and a transmit queue, which it sends from. Each frame
 /// comes after a header (12 bytes, with VERSION_1) that would say what the device offloads:
 /// nothing, since no offload is asked for, so it's all zeroes going out, and ignored coming in.
-/// Every buffer holds a whole frame (without MRG_RXBUF, a frame is never split across them).
+/// Every receive buffer holds a whole frame (without MRG_RXBUF, a frame is never split across
+/// them), and is handed up the stack as the packet: its place is taken by a new one. A frame
+/// goes out as it is, from the packet's memory, after a header of zeroes they all share.
 /// </summary>
-internal sealed class VirtioNetworkInterface : NetworkInterface
+internal sealed class VirtioNetworkInterface : NetworkInterface, IDisposable
 {
     private const int ReceiveQueue = 0, TransmitQueue = 1;
 
@@ -30,8 +32,8 @@ internal sealed class VirtioNetworkInterface : NetworkInterface
     private const ushort StatusLinkUp = 1;
 
     private readonly VirtioDevice _device;
-    // The transmit buffers that are free: each a stretch of BufferSize bytes of a DMA buffer, from the offset.
-    private readonly AsyncQueue<(DmaBuffer Buffer, ulong Offset)> _freeTransmitBuffers;
+    // The header every frame goes out after: all zeroes, which the device only reads.
+    private readonly DmaBuffer _transmitHeader = new(HeaderLength);
 
     public VirtioNetworkInterface(VirtioDevice device)
     {
@@ -54,7 +56,6 @@ internal sealed class VirtioNetworkInterface : NetworkInterface
             ulong ticks = Clock.Now;
             MacAddress = MacAddress.FromBytes([0x02, 0x00, 0x00, (byte)(ticks >> 16), (byte)(ticks >> 8), (byte)ticks]);
         }
-        _freeTransmitBuffers = new AsyncQueue<(DmaBuffer, ulong)>(BufferCount(TransmitQueue));
     }
 
     public override MacAddress MacAddress { get; }
@@ -64,51 +65,43 @@ internal sealed class VirtioNetworkInterface : NetworkInterface
 
     public override string Description => "virtio network, " + base.Description;
 
-    /// <summary>Gives the device its receive buffers, each awaited (and given back once its frame is handed up) by a loop of its own; and gets the transmit buffers ready. After DRIVER_OK.</summary>
+    /// <summary>Frees the transmit header: only once the device has been reset, so it no longer uses it.</summary>
+    public void Dispose() => _transmitHeader.Dispose();
+
+    /// <summary>Gives the device its receive buffers, each awaited (and replaced, once its frame is handed up) by a loop of its own. After DRIVER_OK.</summary>
     public void Start()
     {
-        // The device has them as long as it's running: they're never freed.
-        int transmitCount = BufferCount(TransmitQueue);
-        var transmitBuffers = new DmaBuffer((ulong)(transmitCount * BufferSize));
-        for (int i = 0; i < transmitCount; i++)
-            _freeTransmitBuffers.TryAdd((transmitBuffers, (ulong)(i * BufferSize)));
-
-        int receiveCount = BufferCount(ReceiveQueue);
-        var receiveBuffers = new DmaBuffer((ulong)(receiveCount * BufferSize));
-        for (int i = 0; i < receiveCount; i++)
-            _ = ReceiveAsync(receiveBuffers, (ulong)(i * BufferSize));
+        for (int i = 0; i < BufferCount(ReceiveQueue); i++)
+            _ = ReceiveAsync();
     }
 
     protected override async Task TransmitAsync(Packet frame)
     {
-        if (frame.Length > BufferSize - HeaderLength)
-            throw new ArgumentException($"a {frame.Length}-byte frame doesn't fit a transmit buffer");
-        var free = await _freeTransmitBuffers.TakeAsync();
-        try
-        {
-            // The header's all zeroes: no checksum to fill in, no segmentation.
-            free.Buffer.Write(free.Offset, new byte[HeaderLength]);
-            free.Buffer.Write(free.Offset + HeaderLength, frame.ToArray());
-            await _device.Queues[TransmitQueue].SubmitAsync(
-                new VirtqueueBuffer(free.Buffer.Physical + free.Offset, (uint)(HeaderLength + frame.Length), deviceWritable: false));
-        }
-        finally
-        {
-            _freeTransmitBuffers.TryAdd(free);
-        }
+        var data = frame.ScatterGather;
+        var chain = new VirtqueueBuffer[1 + data.Count];
+        chain[0] = new VirtqueueBuffer(_transmitHeader.Physical, HeaderLength, deviceWritable: false);
+        for (int i = 0; i < data.Count; i++)
+            chain[1 + i] = new VirtqueueBuffer(data[i].Physical, (uint)data[i].Length, deviceWritable: false);
+        await _device.Queues[TransmitQueue].SubmitAsync(chain);
+        // The frame's memory is the device's until now: holding it keeps it alive.
+        Csos.Runtime.GC.KeepAlive(data);
     }
 
-    private async Task ReceiveAsync(DmaBuffer buffers, ulong offset)
+    private async Task ReceiveAsync()
     {
         try
         {
             while (true)
             {
-                uint written = await _device.Queues[ReceiveQueue].SubmitAsync(new VirtqueueBuffer(buffers.Physical + offset, BufferSize, deviceWritable: true));
+                var buffer = new IoBuffer(BufferSize);
+                var data = buffer.ScatterGather;
+                var chain = new VirtqueueBuffer[data.Count];
+                for (int i = 0; i < data.Count; i++)
+                    chain[i] = new VirtqueueBuffer(data[i].Physical, (uint)data[i].Length, deviceWritable: true);
+                uint written = await _device.Queues[ReceiveQueue].SubmitAsync(chain);
                 if (written <= HeaderLength || written > BufferSize)
                     continue;
-                int length = (int)written - HeaderLength;
-                Receive(Packet.Received(buffers.Read(offset + HeaderLength, length), length));
+                Receive(Packet.Received(buffer, HeaderLength, (int)written - HeaderLength));
             }
         }
         catch (Exception e)

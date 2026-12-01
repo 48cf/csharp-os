@@ -1,4 +1,5 @@
 using System;
+using Csos.Kernel.Memory;
 
 namespace Csos.Kernel.Network;
 
@@ -6,17 +7,18 @@ namespace Csos.Kernel.Network;
 /// A packet's bytes, as they go down the stack or up it. Going down, each layer prepends its
 /// header in the room left in front of the payload (<see cref="Headroom"/> bytes, enough for
 /// every header the stack writes); going up, each layer takes its header off the front, and
-/// trims what's past its payload (Ethernet's padding, say).
+/// trims what's past its payload (Ethernet's padding, say). Its bytes are I/O memory, so the
+/// adapter sends them, and receives into them, directly (<see cref="ScatterGather"/>).
 /// </summary>
 internal sealed class Packet
 {
     /// <summary>The room a packet made for sending leaves in front of its payload: Ethernet's, IPv4's (with options) and UDP's headers fit.</summary>
     public const int Headroom = 128;
 
-    private readonly byte[] _buffer;
+    private readonly IoBuffer _buffer;
     private int _start, _length;
 
-    private Packet(byte[] buffer, int start, int length)
+    private Packet(IoBuffer buffer, int start, int length)
     {
         _buffer = buffer;
         _start = start;
@@ -24,7 +26,7 @@ internal sealed class Packet
     }
 
     /// <summary>A packet for sending, with length bytes of payload (zeroed) and room for the headers in front.</summary>
-    public static Packet Create(int length) => new Packet(new byte[Headroom + length], Headroom, length);
+    public static Packet Create(int length) => new Packet(new IoBuffer(Headroom + length), Headroom, length);
 
     /// <summary>A packet for sending, with a copy of the bytes as its payload.</summary>
     public static Packet Create(ReadOnlySpan<byte> payload)
@@ -34,11 +36,19 @@ internal sealed class Packet
         return packet;
     }
 
-    /// <summary>A packet received: the first length bytes of the buffer, which it takes over.</summary>
-    public static Packet Received(byte[] buffer, int length) => new Packet(buffer, 0, length);
+    /// <summary>A packet received: length bytes of the buffer the adapter received it into, from the start, which it takes over.</summary>
+    public static Packet Received(IoBuffer buffer, int start, int length)
+    {
+        if (start < 0 || length < 0 || length > buffer.Length - start)
+            throw new ArgumentOutOfRangeException(nameof(length));
+        return new Packet(buffer, start, length);
+    }
 
     /// <summary>Its bytes: from the header of the layer it's at to the end of its payload.</summary>
-    public Span<byte> Bytes => new Span<byte>(_buffer, _start, _length);
+    public Span<byte> Bytes => _buffer.Span.Slice(_start, _length);
+
+    /// <summary>Its bytes, as the adapter sees them.</summary>
+    public ScatterGatherList ScatterGather => _buffer.Slice(_start, _length);
 
     public int Length => _length;
 
@@ -49,7 +59,7 @@ internal sealed class Packet
             throw new InvalidOperationException($"no room for a {count}-byte header (there's {_start})");
         _start -= count;
         _length += count;
-        var header = new Span<byte>(_buffer, _start, count);
+        var header = _buffer.Span.Slice(_start, count);
         header.Clear();
         return header;
     }
