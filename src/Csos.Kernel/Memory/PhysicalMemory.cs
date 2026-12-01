@@ -1,5 +1,6 @@
 using System;
 using Csos.Kernel.Boot;
+using Csos.Kernel.Startup;
 using Csos.Kernel.Threading;
 
 namespace Csos.Kernel.Memory;
@@ -41,6 +42,7 @@ internal static unsafe class PhysicalMemory
     /// Builds the bitmap from the bootloader's memory map: it goes in the first usable region
     /// big enough to hold it. Halts if there's no memory map or direct map, or no room.
     /// </summary>
+    [StartupTask, Provides<PhysicalMemoryReady>]
     public static void Initialize()
     {
         var map = Limine.MemoryMap;

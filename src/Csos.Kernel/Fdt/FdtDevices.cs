@@ -7,6 +7,7 @@ using Csos.Kernel.Drivers;
 using Csos.Kernel.Interrupts;
 using Csos.Kernel.Memory;
 using Csos.Kernel.Pci;
+using Csos.Kernel.Startup;
 
 namespace Csos.Kernel.Fdt;
 
@@ -212,6 +213,7 @@ internal static unsafe class FdtDevices
             : throw new InvalidOperationException($"no driver for {interrupt.Controller.Path}, which {interrupt} goes to");
 
     /// <summary>Reads the device tree the bootloader passed on, if there's one. Needs the heap.</summary>
+    [StartupTask, Requires<HeapReady>, Provides<DeviceTreeLoaded>]
     public static void Load()
     {
         var response = Limine.DeviceTree;
@@ -225,6 +227,7 @@ internal static unsafe class FdtDevices
     /// Logs to the console /chosen names, if it's a UART the kernel can drive (a PL011, or a
     /// memory-mapped 16550): from then on, the log goes there.
     /// </summary>
+    [StartupTask, Requires<DeviceTreeLoaded>]
     public static void StartConsole()
     {
         var console = Tree?.StdoutNode;

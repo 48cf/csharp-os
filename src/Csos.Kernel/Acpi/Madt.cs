@@ -1,5 +1,7 @@
 using System.Collections.Generic;
 using System.Runtime.InteropServices;
+using Csos.Kernel.Startup;
+using static Csos.Hardware.Architecture;
 
 namespace Csos.Kernel.Acpi;
 
@@ -48,6 +50,7 @@ internal static unsafe class Madt
     /// <summary>Which local APIC pin (LINT0 or LINT1) gets NMIs, from the firmware; -1 if it doesn't say.</summary>
     public static int NmiPin { get; private set; } = -1;
 
+    [StartupTask(X86_64), Requires<AcpiTablesFound>, Provides<MadtRead>]
     public static void Initialize()
     {
         var madt = (Header*)Acpi.Find("APIC");

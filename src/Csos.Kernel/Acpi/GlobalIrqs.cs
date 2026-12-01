@@ -1,5 +1,7 @@
 using System.Collections.Generic;
 using Csos.Kernel.Interrupts;
+using Csos.Kernel.Startup;
+using static Csos.Hardware.Architecture;
 
 namespace Csos.Kernel.Acpi;
 
@@ -20,6 +22,7 @@ internal static class GlobalIrqs
     /// subscribes to its pin, and says where the ISA IRQs come in. Stops the kernel if the MADT
     /// describes no I/O APIC.
     /// </summary>
+    [StartupTask(X86_64), Requires<MadtRead>, Requires<InterruptVectorsReady>, Provides<InterruptControllersReady>]
     public static void Start()
     {
         // Remapped, so anything they might still send lands clear of the CPU's exceptions.

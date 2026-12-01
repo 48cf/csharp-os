@@ -2,6 +2,8 @@ using System.Collections.Generic;
 using System.Runtime.InteropServices;
 using Csos.Kernel.Boot;
 using Csos.Kernel.Memory;
+using Csos.Kernel.Startup;
+using static Csos.Hardware.Architecture;
 
 namespace Csos.Kernel.Acpi;
 
@@ -47,6 +49,7 @@ internal static unsafe class Acpi
     public static bool Available => s_tables != null;
 
     /// <summary>Finds the tables. Logs them; without ACPI, logs that and leaves Available false.</summary>
+    [StartupTask(X86_64), Requires<HeapReady>, Provides<AcpiTablesFound>]
     public static void Initialize()
     {
         var response = Limine.Rsdp;

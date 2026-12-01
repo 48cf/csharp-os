@@ -6,6 +6,7 @@ using Csos.Kernel.Boot;
 using Csos.Kernel.Interrupts;
 using Csos.Kernel.Memory;
 using Csos.Kernel.Processors;
+using Csos.Kernel.Startup;
 using Csos.Kernel.Tasks;
 using Csos.Runtime;
 
@@ -87,8 +88,10 @@ internal static unsafe class Scheduler
     /// whose static constructor another is running waits for it. The heap must be up; the clock,
     /// once it starts, sets each processor's timer by the scheduler (<see cref="StartTimer"/>).
     /// </summary>
-    public static void Initialize(KernelImage* image)
+    [StartupTask, Requires<HeapReady>, Requires<BootProcessorReady>, Provides<SchedulerReady>]
+    public static void Initialize()
     {
+        var image = KernelImage.Current;
         s_ready = new ThreadQueue[3];
         for (int i = 0; i < s_ready.Length; i++)
             s_ready[i] = new ThreadQueue();

@@ -3,6 +3,7 @@ using System.Threading;
 using Csos.Hardware;
 using Csos.Hardware.RiscV;
 using Csos.Kernel.Interrupts;
+using Csos.Kernel.Startup;
 using Csos.Kernel.Threading;
 using Csos.Kernel.Traps;
 using Csos.Runtime;
@@ -42,7 +43,8 @@ internal static unsafe class InterProcessorInterrupts
     /// On the boot processor, once its interrupt controller is up: has its interrupt (and each
     /// other processor's, enabled as it starts) come here.
     /// </summary>
-    public static void Initialize(GicV3 gic = null)
+    [StartupTask, Requires<InterruptControllersReady>, Provides<InterProcessorInterruptsReady>]
+    public static void Initialize()
     {
         if (Arch.IsX86_64)
         {
@@ -54,7 +56,7 @@ internal static unsafe class InterProcessorInterrupts
         }
         else
         {
-            var pin = Arch.IsAArch64 ? gic.Pin(Sgi) : RiscVLocalInterrupts.Boot.Pin(RiscVLocalInterrupts.SoftwareCause);
+            var pin = Arch.IsAArch64 ? GicV3.Current.Pin(Sgi) : RiscVLocalInterrupts.Boot.Pin(RiscVLocalInterrupts.SoftwareCause);
             var configuration = new IrqConfiguration(Arch.IsAArch64 ? TriggerMode.Edge : TriggerMode.Level, Polarity.High);
             pin.Configure(configuration);
             pin.Subscribe("inter-processor interrupt", () =>

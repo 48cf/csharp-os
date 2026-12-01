@@ -10,6 +10,7 @@ using Csos.Kernel.Drivers.Xhci;
 using Csos.Kernel.Fdt;
 using Csos.Kernel.Pci;
 using Csos.Kernel.Scsi;
+using Csos.Kernel.Startup;
 using Csos.Kernel.Tasks;
 
 namespace Csos.Kernel;
@@ -22,7 +23,8 @@ internal static partial class Program
     /// if it gave one, or else the ACPI namespace and the PCI buses under its host bridges (or,
     /// without it, the MCFG's). Starts the drivers that match, and prints it.
     /// </summary>
-    private static void StartDevices()
+    [StartupTask, Requires<EventLoopReady>, Requires<InterruptControllersReady>, Requires<ClockReady>, Requires<ProcessorsStarted>, Provides<DevicesStarted>]
+    internal static void StartDevices()
     {
         DeviceTree.Initialize();
         if (Arch.IsX86_64)

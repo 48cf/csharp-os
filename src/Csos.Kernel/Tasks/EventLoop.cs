@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
+using Csos.Kernel.Startup;
 using Csos.Kernel.Threading;
 
 namespace Csos.Kernel.Tasks;
@@ -44,6 +45,7 @@ internal static class EventLoop
     public static bool IsLoopThread => s_thread != null && KernelThread.Current == s_thread;
 
     /// <summary>Makes the running thread the loop's (the scheduler must be up), at a high priority: it runs the drivers' work.</summary>
+    [StartupTask, Requires<SchedulerReady>, Provides<EventLoopReady>]
     public static void Initialize()
     {
         s_thread = KernelThread.Current;

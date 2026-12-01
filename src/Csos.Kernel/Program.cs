@@ -3,30 +3,21 @@ using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Threading.Tasks;
 using Csos.Hardware;
-using Csos.Kernel.Acpi;
 using Csos.Kernel.Boot;
 using Csos.Kernel.Devices;
 using Csos.Kernel.Drivers;
-using Csos.Kernel.Fdt;
 using Csos.Kernel.Input;
-using Csos.Kernel.Interrupts;
-using Csos.Kernel.Memory;
 using Csos.Kernel.Processors;
+using Csos.Kernel.Startup;
 using Csos.Kernel.Tasks;
-using Csos.Kernel.Threading;
 using Csos.Kernel.Traps;
 using Csos.Runtime;
+using static Csos.Hardware.Architecture;
 
 namespace Csos.Kernel;
 
 internal static unsafe partial class Program
 {
-    // AArch64's interrupt controller, which the other processors set themselves up with.
-    private static GicV3 s_gic;
-
-    /// <summary>The GICv3, on AArch64 (null elsewhere).</summary>
-    internal static GicV3 Gic => s_gic;
-
     /// <summary>The kernel's entry point, which Start jumps to on the kernel's own stack, with floating point on.</summary>
     [UnmanagedCallersOnly]
     private static void Main(KernelImage* image)
@@ -43,25 +34,11 @@ internal static unsafe partial class Program
         if (!Limine.BaseRevisionSupported)
             Panic.Halt("the bootloader doesn't support Limine base revision 6");
 
-        // Nothing may allocate until the heap is up.
-        PhysicalMemory.Initialize();
-        KernelAddressSpace.Initialize(image);
-        KernelHeap.Initialize();
+        // Nothing may allocate until the heap is up: the startup tasks start it, then the rest.
+        KernelImage.Current = image;
         GC.SetStackTop((void*)image->StackTop);
-        Processor.InitializeBoot();
-        Scheduler.Initialize(image);
+        StartupGraph.Run();
 
-        // Where the firmware gives a device tree, it says where the console is (what's been
-        // written so far waits for it).
-        FdtDevices.Load();
-        FdtDevices.StartConsole();
-
-        EventLoop.Initialize();
-        StartInterrupts();
-        Processor.StartOthers();
-        if (FdtDevices.Tree == null && (Limine.CommandLine ?? "").Contains("acpi-dump"))
-            Acpi.Acpi.Dump();
-        StartDevices();
         RunFaultTests();
         EventLoop.Run(CheckThreadsAsync());
         EventLoop.Run(ShowDisksAsync());
@@ -83,46 +60,12 @@ internal static unsafe partial class Program
         EventLoop.Run(Task.WhenAll(EchoKeysAsync(), EchoPointerAsync(), EchoSerialAsync()));
     }
 
-    /// <summary>
-    /// Starts the interrupt controllers, then the clock, and enables interrupts. On x86-64, the
-    /// local and I/O APICs the MADT describes, and the PC's clock; on AArch64, the GICv3 the device tree describes and the generic
-    /// timer; on RISC-V, the boot hart's local interrupts and the PLIC behind them, and the SBI's
-    /// timer.
-    /// </summary>
-    private static void StartInterrupts()
+    /// <summary>For make acpi-dump: dumps the ACPI tables, if the command line says to.</summary>
+    [StartupTask(X86_64), Requires<AcpiTablesFound>]
+    internal static void DumpAcpiIfAsked()
     {
-        if (Arch.IsX86_64)
-        {
-            Acpi.Acpi.Initialize();
-            Madt.Initialize();
-            Idt.Initialize();
-            GlobalIrqs.Start();
-        }
-        else if (FdtDevices.Tree == null)
-        {
-            Panic.Halt("interrupts: there's no device tree to say where the interrupt controllers are");
-        }
-        else if (Arch.IsRiscV64)
-        {
-            if (FdtInterruptControllers.StartRiscV(FdtDevices.Tree, Limine.RiscVBootHartId) == null)
-                Log.WriteLine("csos: interrupts: no PLIC, so devices' interrupts won't come");
-        }
-        else if (FdtInterruptControllers.StartGic(FdtDevices.Tree) is not { } gic)
-        {
-            Panic.Halt("interrupts: no GICv3 in the device tree");
-        }
-        else
-        {
-            s_gic = gic;
-        }
-        InterProcessorInterrupts.Initialize(s_gic);
-
-        if (Arch.IsX86_64)
-            PcClock.Start();
-        else if (Arch.IsRiscV64)
-            FdtClocks.StartRiscV(FdtDevices.Tree, RiscVLocalInterrupts.Boot);
-        else
-            FdtClocks.StartArm(FdtDevices.Tree);
+        if ((Limine.CommandLine ?? "").Contains("acpi-dump"))
+            Acpi.Acpi.Dump();
     }
 
     /// <summary>For make fault-test: faults on purpose, if the command line says to.</summary>

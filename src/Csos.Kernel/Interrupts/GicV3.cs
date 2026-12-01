@@ -68,6 +68,9 @@ internal sealed unsafe class GicV3 : IArmInterruptController
         _pins = new GicPin[_lines];
     }
 
+    /// <summary>The machine's GICv3, once <see cref="Start"/> has started it; null until then, and on other architectures.</summary>
+    public static GicV3 Current { get; private set; }
+
     /// <summary>INTIDs below this are the controller's (SGIs, PPIs and its SPIs).</summary>
     public uint Lines => _lines;
 
@@ -92,6 +95,7 @@ internal sealed unsafe class GicV3 : IArmInterruptController
         InitializeRedistributor(redistributor);
         InitializeCpuInterface();
         ExceptionVectors.InterruptController = gic;
+        Current = gic;
         Log.WriteLine($"csos: interrupts: GICv3 with {gic._lines} INTIDs, this processor's affinity 0x{affinity:x}");
         return gic;
     }

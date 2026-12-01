@@ -7,6 +7,7 @@ using Csos.Kernel.Boot;
 using Csos.Kernel.Drivers;
 using Csos.Kernel.Interrupts;
 using Csos.Kernel.Memory;
+using Csos.Kernel.Startup;
 using Csos.Kernel.Tasks;
 using Csos.Kernel.Threading;
 using Csos.Kernel.Traps;
@@ -81,6 +82,7 @@ internal sealed unsafe class Processor
     public static void StartBoot() => SetBlock(ProcessorStatics.BootBlock);
 
     /// <summary>Gives the boot processor its Processor, once the heap is up.</summary>
+    [StartupTask, Requires<HeapReady>, Provides<BootProcessorReady>]
     public static void InitializeBoot()
     {
         var mp = Limine.Mp;
@@ -132,6 +134,7 @@ internal sealed unsafe class Processor
     /// threads on several processors needs them to stop for collections, which they can't yet.
     /// Interrupts must be on: waiting for one counts ticks.
     /// </summary>
+    [StartupTask, Requires<ClockReady>, Requires<InterProcessorInterruptsReady>, Provides<ProcessorsStarted>]
     public static void StartOthers()
     {
         var mp = Limine.Mp;
@@ -272,7 +275,7 @@ internal sealed unsafe class Processor
         }
         else if (Arch.IsAArch64)
         {
-            Program.Gic.InitializeProcessor();
+            GicV3.Current.InitializeProcessor();
             ArmTimerClock.StartProcessor();
         }
         else

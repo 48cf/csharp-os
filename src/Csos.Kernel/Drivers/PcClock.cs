@@ -3,8 +3,10 @@ using System.Threading;
 using Csos.Hardware;
 using Csos.Hardware.X64;
 using Csos.Kernel.Interrupts;
+using Csos.Kernel.Startup;
 using Csos.Kernel.Tasks;
 using Csos.Kernel.Traps;
+using static Csos.Hardware.Architecture;
 
 namespace Csos.Kernel.Drivers;
 
@@ -31,6 +33,7 @@ internal static unsafe class PcClock
     private static ulong s_apicTimerRate;
 
     /// <summary>Starts the clock, and enables interrupts (measuring needs the PIT's).</summary>
+    [StartupTask(X86_64), Requires<InterruptControllersReady>, Requires<SchedulerReady>, Provides<ClockReady>]
     public static void Start()
     {
         if (!Arch.IsX86_64)

@@ -1,5 +1,6 @@
 using System;
 using Csos.Kernel.Boot;
+using Csos.Kernel.Startup;
 
 namespace Csos.Kernel.Memory;
 
@@ -23,8 +24,10 @@ internal static unsafe class KernelAddressSpace
     public static ulong Root { get; private set; }
 
     /// <summary>Builds the page tables and switches to them. Halts if something's missing or memory runs out.</summary>
-    public static void Initialize(KernelImage* image)
+    [StartupTask, Requires<PhysicalMemoryReady>, Provides<AddressSpaceReady>]
+    public static void Initialize()
     {
+        var image = KernelImage.Current;
         var executable = Limine.ExecutableAddress;
         if (executable == null)
             Panic.Halt("the bootloader didn't say where it loaded the kernel");

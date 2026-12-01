@@ -3,8 +3,10 @@ using System.Runtime.InteropServices;
 using Csos.Hardware;
 using Csos.Hardware.X64;
 using Csos.Kernel.Interrupts;
+using Csos.Kernel.Startup;
 using Csos.Kernel.Threading;
 using Csos.Runtime;
+using static Csos.Hardware.Architecture;
 
 namespace Csos.Kernel.Traps;
 
@@ -41,6 +43,7 @@ internal static unsafe class Idt
     private static extern ulong Stub(int vector);
 
     /// <summary>Sets up the GDT and the IDT. Interrupts stay disabled; the heap must be up.</summary>
+    [StartupTask(X86_64), Requires<HeapReady>, Provides<InterruptVectorsReady>]
     public static void Initialize()
     {
         Gdt.Initialize();

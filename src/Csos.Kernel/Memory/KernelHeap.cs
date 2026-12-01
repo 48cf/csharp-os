@@ -1,4 +1,5 @@
 using Csos.Kernel.Interrupts;
+using Csos.Kernel.Startup;
 using Csos.Kernel.Threading;
 using Csos.Runtime;
 
@@ -11,6 +12,7 @@ namespace Csos.Kernel.Memory;
 /// </summary>
 internal static unsafe class KernelHeap
 {
+    [StartupTask, Requires<PhysicalMemoryReady>, Requires<AddressSpaceReady>, Provides<HeapReady>]
     public static void Initialize()
     {
         // Address space is free: reserve as much as there's memory, so memory runs out first.

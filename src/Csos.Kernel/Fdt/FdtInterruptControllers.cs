@@ -1,6 +1,10 @@
 using System;
 using Csos.Fdt;
+using Csos.Hardware;
+using Csos.Kernel.Boot;
 using Csos.Kernel.Interrupts;
+using Csos.Kernel.Startup;
+using static Csos.Hardware.Architecture;
 
 namespace Csos.Kernel.Fdt;
 
@@ -12,6 +16,27 @@ namespace Csos.Kernel.Fdt;
 /// </summary>
 internal static class FdtInterruptControllers
 {
+    /// <summary>
+    /// Starts the boot processor's interrupt controllers, as the device tree describes them: on
+    /// AArch64 the GICv3, which there must be; on RISC-V its local interrupts, and the PLIC if
+    /// there's one.
+    /// </summary>
+    [StartupTask(AArch64, RiscV64), Requires<HeapReady>, Requires<DeviceTreeLoaded>, Provides<InterruptControllersReady>]
+    public static void Start()
+    {
+        if (FdtDevices.Tree == null)
+            Panic.Halt("interrupts: there's no device tree to say where the interrupt controllers are");
+        if (Arch.IsRiscV64)
+        {
+            if (StartRiscV(FdtDevices.Tree, Limine.RiscVBootHartId) == null)
+                Log.WriteLine("csos: interrupts: no PLIC, so devices' interrupts won't come");
+        }
+        else if (StartGic(FdtDevices.Tree) == null)
+        {
+            Panic.Halt("interrupts: no GICv3 in the device tree");
+        }
+    }
+
     /// <summary>Starts the GICv3; null if there's none.</summary>
     public static GicV3 StartGic(FlattenedDeviceTree tree)
     {

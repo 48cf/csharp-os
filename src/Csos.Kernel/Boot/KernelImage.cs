@@ -8,8 +8,11 @@ namespace Csos.Kernel.Boot;
 /// page-aligned, and they come in this order, one after another.
 /// </summary>
 [StructLayout(LayoutKind.Sequential)]
-internal struct KernelImage
+internal unsafe struct KernelImage
 {
+    /// <summary>The running kernel's: Main sets it, before anything reads it.</summary>
+    public static KernelImage* Current { get; set; }
+
     /// <summary>Code: read and execute.</summary>
     public ulong TextStart, TextEnd;
     /// <summary>Constants and unwind tables: read only.</summary>

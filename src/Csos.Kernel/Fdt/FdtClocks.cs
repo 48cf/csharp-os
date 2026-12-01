@@ -1,12 +1,25 @@
 using Csos.Fdt;
+using Csos.Hardware;
 using Csos.Kernel.Drivers;
 using Csos.Kernel.Interrupts;
+using Csos.Kernel.Startup;
+using static Csos.Hardware.Architecture;
 
 namespace Csos.Kernel.Fdt;
 
 /// <summary>Starts the clock with what the device tree says about it.</summary>
 internal static class FdtClocks
 {
+    /// <summary>Starts the clock the device tree describes: AArch64's generic timer, or RISC-V's SBI timer on the boot hart.</summary>
+    [StartupTask(AArch64, RiscV64), Requires<InterruptControllersReady>, Requires<SchedulerReady>, Provides<ClockReady>]
+    public static void Start()
+    {
+        if (Arch.IsRiscV64)
+            StartRiscV(FdtDevices.Tree, RiscVLocalInterrupts.Boot);
+        else
+            StartArm(FdtDevices.Tree);
+    }
+
     /// <summary>
     /// AArch64's generic timer, on the interrupt the arm,armv8-timer node gives the virtual timer:
     /// its third; or, at EL2 under VHE, the EL2 virtual timer's, its fifth.
