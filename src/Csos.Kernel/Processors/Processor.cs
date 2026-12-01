@@ -202,6 +202,7 @@ internal sealed unsafe class Processor
         processor._idle = Scheduler.CreateIdleThread($"idle {processor.Id}", startup->StackTop);
         if (Arch.IsX86_64)
         {
+            IrqVectors.InitializeProcessor(processor);
             startup->Gdt = Frame();
             startup->DoubleFaultStackTop = KernelStacks.Allocate(Gdt.InterruptStackSize);
             startup->NmiStackTop = KernelStacks.Allocate(Gdt.InterruptStackSize);

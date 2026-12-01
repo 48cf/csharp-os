@@ -2,6 +2,7 @@ using System.Threading;
 using Csos.Hardware;
 using Csos.Hardware.X64;
 using Csos.Kernel.Memory;
+using Csos.Kernel.Processors;
 using Csos.Kernel.Traps;
 
 namespace Csos.Kernel.Interrupts;
@@ -124,7 +125,7 @@ internal static unsafe class Lapic
     private sealed class Messages : IMessageInterruptController
     {
         public (ulong Address, uint Data) Allocate(IrqPin pin) =>
-            (0xFEE0_0000u | (uint)ApicId << 12, (uint)IrqVectors.Allocate(pin));
+            (0xFEE0_0000u | (uint)ApicId << 12, (uint)IrqVectors.Allocate(pin, Processor.Current));
 
         public void EndOfInterrupt(uint data) => Lapic.EndOfInterrupt();
     }

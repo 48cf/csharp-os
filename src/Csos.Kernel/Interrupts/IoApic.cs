@@ -1,5 +1,6 @@
 using System.Threading;
 using Csos.Kernel.Memory;
+using Csos.Kernel.Processors;
 
 namespace Csos.Kernel.Interrupts;
 
@@ -41,7 +42,7 @@ internal sealed unsafe class IoApic
         {
             _flags = (trigger == TriggerMode.Level ? LevelTriggered : 0) | (polarity == Polarity.Low ? ActiveLow : 0);
             if (_vector < 0)
-                _vector = IrqVectors.Allocate(this);
+                _vector = IrqVectors.Allocate(this, Processor.Current);
             chip.Write(0x11 + index * 2, (uint)Lapic.ApicId << 24);
             WriteEntry(masked: true);
         }
