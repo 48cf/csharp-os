@@ -1,3 +1,5 @@
+using Csos.Kernel.Memory;
+
 namespace Csos.Kernel.Scsi;
 
 /// <summary>Which way a command's data goes: none, from the device (IN), or to it (OUT).</summary>
@@ -10,25 +12,24 @@ internal enum ScsiDirection
 
 /// <summary>
 /// A command for a logical unit: its command descriptor block (the operation code and its
-/// fields, big-endian), and its data: Length bytes of Data from Offset, which the device fills
-/// (IN) or reads (OUT).
+/// fields, big-endian), and its data: the memory Data describes, which the device fills (IN) or
+/// reads (OUT), directly.
 /// </summary>
 internal sealed class ScsiRequest
 {
-    public ScsiRequest(byte[] cdb, ScsiDirection direction = ScsiDirection.None, byte[] data = null, int offset = 0, int length = -1)
+    public ScsiRequest(byte[] cdb, ScsiDirection direction = ScsiDirection.None, ScatterGatherList data = null)
     {
         Cdb = cdb;
-        Direction = data == null ? ScsiDirection.None : direction;
-        Data = data;
-        Offset = offset;
-        Length = data == null ? 0 : length < 0 ? data.Length - offset : length;
+        Direction = data == null || data.Length == 0 ? ScsiDirection.None : direction;
+        Data = Direction == ScsiDirection.None ? null : data;
     }
 
     public byte[] Cdb { get; }
     public ScsiDirection Direction { get; }
-    public byte[] Data { get; }
-    public int Offset { get; }
-    public int Length { get; }
+    public ScatterGatherList Data { get; }
+
+    /// <summary>How many bytes of data it moves, at most.</summary>
+    public int Length => Data == null ? 0 : (int)Data.Length;
 
     public byte OperationCode => Cdb[0];
 

@@ -48,24 +48,26 @@ internal sealed class VirtioBlockDevice : BlockDevice
 
     public override string Description => "virtio disk, " + base.Description;
 
-    protected override async Task ReadBlocksAsync(ulong firstBlock, byte[] buffer)
+    protected override async Task ReadBlocksAsync(ulong firstBlock, ScatterGatherList buffer)
     {
-        using var data = new DmaBuffer((ulong)(buffer.Length < MaxTransfer ? buffer.Length : MaxTransfer));
-        for (int done = 0; done < buffer.Length; done += MaxTransfer)
+        int total = (int)buffer.Length;
+        using var data = new DmaBuffer((ulong)(total < MaxTransfer ? total : MaxTransfer));
+        for (int done = 0; done < total; done += MaxTransfer)
         {
-            int length = buffer.Length - done < MaxTransfer ? buffer.Length - done : MaxTransfer;
+            int length = total - done < MaxTransfer ? total - done : MaxTransfer;
             await RequestAsync(RequestIn, SectorOf(firstBlock, done), data, (uint)length, deviceWrites: true);
-            data.CopyTo(0, buffer, done, length);
+            buffer.CopyFrom((ulong)done, data.AsSpan(0, length));
         }
     }
 
-    protected override async Task WriteBlocksAsync(ulong firstBlock, byte[] buffer)
+    protected override async Task WriteBlocksAsync(ulong firstBlock, ScatterGatherList buffer)
     {
-        using var data = new DmaBuffer((ulong)(buffer.Length < MaxTransfer ? buffer.Length : MaxTransfer));
-        for (int done = 0; done < buffer.Length; done += MaxTransfer)
+        int total = (int)buffer.Length;
+        using var data = new DmaBuffer((ulong)(total < MaxTransfer ? total : MaxTransfer));
+        for (int done = 0; done < total; done += MaxTransfer)
         {
-            int length = buffer.Length - done < MaxTransfer ? buffer.Length - done : MaxTransfer;
-            data.CopyFrom(0, buffer, done, length);
+            int length = total - done < MaxTransfer ? total - done : MaxTransfer;
+            buffer.CopyTo((ulong)done, data.AsSpan(0, length));
             await RequestAsync(RequestOut, SectorOf(firstBlock, done), data, (uint)length, deviceWrites: false);
         }
     }

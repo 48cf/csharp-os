@@ -1,6 +1,7 @@
 using System;
 using System.Threading.Tasks;
 using Csos.Kernel.Devices;
+using Csos.Kernel.Memory;
 using Csos.Kernel.Storage;
 using Csos.Kernel.Tasks;
 
@@ -62,23 +63,23 @@ internal sealed class ScsiDisk : BlockDevice
         return new ScsiDisk(device, (int)blockSize, lastBlock + 1, readOnly);
     }
 
-    protected override Task ReadBlocksAsync(ulong firstBlock, byte[] buffer) => TransferAsync(write: false, firstBlock, buffer);
+    protected override Task ReadBlocksAsync(ulong firstBlock, ScatterGatherList buffer) => TransferAsync(write: false, firstBlock, buffer);
 
-    protected override Task WriteBlocksAsync(ulong firstBlock, byte[] buffer) => TransferAsync(write: true, firstBlock, buffer);
+    protected override Task WriteBlocksAsync(ulong firstBlock, ScatterGatherList buffer) => TransferAsync(write: true, firstBlock, buffer);
 
     public override Task FlushAsync() =>
         RetryAsync(_device, () => _device.ExecuteAsync(ScsiCommands.SynchronizeCache10()));
 
-    /// <summary>Reads or writes the buffer's blocks, as many to a command as the host moves at once.</summary>
-    private async Task TransferAsync(bool write, ulong firstBlock, byte[] buffer)
+    /// <summary>Reads or writes the blocks the list describes, as many to a command as the host moves at once (each a slice of the list).</summary>
+    private async Task TransferAsync(bool write, ulong firstBlock, ScatterGatherList buffer)
     {
         int blocksPerCommand = _device.Host.MaxTransferLength / BlockSize;
-        int totalBlocks = buffer.Length / BlockSize;
+        int totalBlocks = (int)(buffer.Length / (ulong)BlockSize);
         for (int done = 0; done < totalBlocks; done += blocksPerCommand)
         {
             int count = totalBlocks - done < blocksPerCommand ? totalBlocks - done : blocksPerCommand;
             var request = new ScsiRequest(ScsiCommands.ReadWrite(write, firstBlock + (ulong)done, (uint)count),
-                write ? ScsiDirection.Out : ScsiDirection.In, buffer, done * BlockSize, count * BlockSize);
+                write ? ScsiDirection.Out : ScsiDirection.In, buffer.Slice((ulong)done * (ulong)BlockSize, (ulong)count * (ulong)BlockSize));
             int transferred = 0;
             await RetryAsync(_device, async () => transferred = await _device.ExecuteAsync(request));
             if (transferred != request.Length)

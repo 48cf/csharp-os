@@ -1,6 +1,7 @@
 using System;
 using System.Threading.Tasks;
 using Csos.Kernel.Devices;
+using Csos.Kernel.Memory;
 
 namespace Csos.Kernel.Storage;
 
@@ -34,25 +35,21 @@ internal abstract class BlockDevice : Device
 
     public override string Description => $"{BlockCount} blocks of {BlockSize} bytes ({FormatSize(Size)}){(ReadOnly ? ", read-only" : "")}";
 
-    /// <summary>Fills the buffer (whole blocks) from the first block on.</summary>
-    public Task ReadAsync(ulong firstBlock, byte[] buffer)
+    /// <summary>
+    /// Fills the memory the list describes (whole blocks) from the first block on: the device
+    /// writes into it directly, so nothing else may touch it until this completes.
+    /// </summary>
+    public Task ReadAsync(ulong firstBlock, ScatterGatherList buffer)
     {
         CheckRange(firstBlock, buffer);
         return buffer.Length == 0 ? Task.CompletedTask : ReadBlocksAsync(firstBlock, buffer);
     }
 
-    /// <summary>Reads count blocks from the first one.</summary>
-    public async Task<byte[]> ReadAsync(ulong firstBlock, int count)
-    {
-        if (count < 0)
-            throw new ArgumentOutOfRangeException(nameof(count));
-        var buffer = new byte[count * BlockSize];
-        await ReadAsync(firstBlock, buffer);
-        return buffer;
-    }
-
-    /// <summary>Writes the buffer (whole blocks) from the first block on.</summary>
-    public Task WriteAsync(ulong firstBlock, byte[] buffer)
+    /// <summary>
+    /// Writes the memory the list describes (whole blocks) from the first block on: the device
+    /// reads it directly, so nothing may change it until this completes.
+    /// </summary>
+    public Task WriteAsync(ulong firstBlock, ScatterGatherList buffer)
     {
         if (ReadOnly)
             throw new InvalidOperationException($"{Name} is read-only");
@@ -63,23 +60,23 @@ internal abstract class BlockDevice : Device
     /// <summary>Has what's been written reach the storage, past any cache in front of it.</summary>
     public virtual Task FlushAsync() => Task.CompletedTask;
 
-    /// <summary>Fills the buffer, which is whole blocks (at least one), all of them on the device.</summary>
-    protected abstract Task ReadBlocksAsync(ulong firstBlock, byte[] buffer);
+    /// <summary>Fills what the list describes, which is whole blocks (at least one), all of them on the device.</summary>
+    protected abstract Task ReadBlocksAsync(ulong firstBlock, ScatterGatherList buffer);
 
-    /// <summary>Writes the buffer, which is whole blocks (at least one), all of them on the device; it's never called if the device is read-only.</summary>
-    protected abstract Task WriteBlocksAsync(ulong firstBlock, byte[] buffer);
+    /// <summary>Writes what the list describes, which is whole blocks (at least one), all of them on the device; it's never called if the device is read-only.</summary>
+    protected abstract Task WriteBlocksAsync(ulong firstBlock, ScatterGatherList buffer);
 
     internal void SetName(string name) => _name = name;
 
     protected internal override void OnRemoved() => BlockDevices.Remove(this);
 
-    private void CheckRange(ulong firstBlock, byte[] buffer)
+    private void CheckRange(ulong firstBlock, ScatterGatherList buffer)
     {
         if (buffer == null)
             throw new ArgumentNullException(nameof(buffer));
-        if (buffer.Length % BlockSize != 0)
+        if (buffer.Length % (ulong)BlockSize != 0)
             throw new ArgumentException($"{buffer.Length} bytes aren't whole {BlockSize}-byte blocks", nameof(buffer));
-        ulong count = (ulong)(buffer.Length / BlockSize);
+        ulong count = buffer.Length / (ulong)BlockSize;
         if (firstBlock > BlockCount || count > BlockCount - firstBlock)
             throw new ArgumentOutOfRangeException(nameof(firstBlock), $"blocks {firstBlock}+{count} of {Name}'s {BlockCount}");
     }

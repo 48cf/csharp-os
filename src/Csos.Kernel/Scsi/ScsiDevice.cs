@@ -1,6 +1,7 @@
 using System;
 using System.Threading.Tasks;
 using Csos.Kernel.Devices;
+using Csos.Kernel.Memory;
 
 namespace Csos.Kernel.Scsi;
 
@@ -82,17 +83,15 @@ internal sealed class ScsiDevice : Device
         throw new ScsiException($"{Name}: {request}: {sense}", sense);
     }
 
-    /// <summary>Runs the command, with data from the device: what it sent (up to length bytes).</summary>
+    /// <summary>
+    /// Runs the command, with a few bytes of data from the device (a reply, such as READ
+    /// CAPACITY's): what it sent (up to length bytes), copied out of the memory it went to.
+    /// </summary>
     public async Task<byte[]> ExecuteInAsync(byte[] cdb, int length)
     {
-        var data = new byte[length];
-        int transferred = await ExecuteAsync(new ScsiRequest(cdb, ScsiDirection.In, data));
-        if (transferred == length)
-            return data;
-        var shorter = new byte[transferred];
-        for (int i = 0; i < transferred; i++)
-            shorter[i] = data[i];
-        return shorter;
+        var data = new IoBuffer(length);
+        int transferred = await ExecuteAsync(new ScsiRequest(cdb, ScsiDirection.In, data.ScatterGather));
+        return data.Span.Slice(0, transferred).ToArray();
     }
 
     /// <summary>Runs the command, without data.</summary>
@@ -101,11 +100,11 @@ internal sealed class ScsiDevice : Device
     /// <summary>REQUEST SENSE: why the last command ended with CHECK CONDITION.</summary>
     private async Task<ScsiSense> RequestSenseAsync()
     {
-        var data = new byte[ScsiCommands.SenseLength];
-        var result = await Host.ExecuteAsync(Lun, new ScsiRequest(ScsiCommands.RequestSense(), ScsiDirection.In, data));
+        var data = new IoBuffer(ScsiCommands.SenseLength);
+        var result = await Host.ExecuteAsync(Lun, new ScsiRequest(ScsiCommands.RequestSense(), ScsiDirection.In, data.ScatterGather));
         if (result.Status != ScsiResult.Good)
             throw new ScsiException($"{Name}: REQUEST SENSE: status 0x{result.Status:x2}");
-        return ScsiSense.Parse(data, result.Transferred);
+        return ScsiSense.Parse(data.Span.ToArray(), result.Transferred);
     }
 
     /// <summary>INQUIRY's text fields: ASCII, padded with spaces.</summary>
@@ -132,10 +131,10 @@ internal static class ScsiBus
     {
         for (int lun = 0; lun < count; lun++)
         {
-            var data = new byte[ScsiCommands.InquiryLength];
+            var buffer = new IoBuffer(ScsiCommands.InquiryLength);
             try
             {
-                var result = await host.ExecuteAsync((byte)lun, new ScsiRequest(ScsiCommands.Inquiry(), ScsiDirection.In, data));
+                var result = await host.ExecuteAsync((byte)lun, new ScsiRequest(ScsiCommands.Inquiry(), ScsiDirection.In, buffer.ScatterGather));
                 if (result.Status != ScsiResult.Good || result.Transferred < 5)
                     throw new ScsiException($"status 0x{result.Status:x2}, {result.Transferred} bytes");
             }
@@ -145,6 +144,7 @@ internal static class ScsiBus
                 Log.WriteLine($"csos: scsi: {host.Device.Path}: logical unit {lun}: INQUIRY failed: {e.Message}");
                 continue;
             }
+            byte[] data = buffer.Span.ToArray();
             // Peripheral qualifier 0: a device's connected to the unit; type 0x1F: none is.
             if (data[0] >> 5 != 0 || (data[0] & 0x1F) == 0x1F)
                 continue;

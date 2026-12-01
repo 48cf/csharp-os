@@ -35,6 +35,13 @@ internal sealed unsafe class DmaBuffer : IDisposable
     /// <summary>How long it is: whole frames.</summary>
     public ulong Length { get; }
 
+    /// <summary>Some of its bytes, for the kernel to read and write.</summary>
+    public Span<byte> AsSpan(ulong offset, int length)
+    {
+        CheckRange(offset, (ulong)length);
+        return new Span<byte>(Pointer + offset, length);
+    }
+
     /// <summary>Copies bytes out of it.</summary>
     public byte[] Read(ulong offset, int count)
     {

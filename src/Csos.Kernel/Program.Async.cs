@@ -2,6 +2,7 @@ using System;
 using System.Threading.Tasks;
 using Csos.Kernel.Drivers;
 using Csos.Kernel.Input;
+using Csos.Kernel.Memory;
 using Csos.Kernel.Network;
 using Csos.Kernel.Storage;
 using Csos.Kernel.Tasks;
@@ -18,18 +19,25 @@ internal static partial class Program
         {
             if (device is Partition)
                 continue;
-            byte[] block = await device.ReadAsync(0, 1);
-            int length = 0;
-            while (length < 80 && block[length] >= 0x20 && block[length] < 0x7F)
-                length++;
-            if (length > 0 && block[length] == '\n')
-            {
-                var line = new char[length];
-                for (int i = 0; i < length; i++)
-                    line[i] = (char)block[i];
-                Log.WriteLine($"csos: {device.Name}: starts with \"{new string(line)}\"");
-            }
+            var block = new IoBuffer(device.BlockSize);
+            await device.ReadAsync(0, block.ScatterGather);
+            if (FirstLine(block.Span) is { } line)
+                Log.WriteLine($"csos: {device.Name}: starts with \"{line}\"");
         }
+    }
+
+    /// <summary>The line of text (up to 80 characters) the bytes start with; null if they don't start with one.</summary>
+    private static string FirstLine(ReadOnlySpan<byte> bytes)
+    {
+        int length = 0;
+        while (length < 80 && length < bytes.Length && bytes[length] >= 0x20 && bytes[length] < 0x7F)
+            length++;
+        if (length == 0 || length == bytes.Length || bytes[length] != '\n')
+            return null;
+        var line = new char[length];
+        for (int i = 0; i < length; i++)
+            line[i] = (char)bytes[i];
+        return new string(line);
     }
 
     /// <summary>

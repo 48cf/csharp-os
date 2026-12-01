@@ -1,4 +1,5 @@
 using System.Threading.Tasks;
+using Csos.Kernel.Memory;
 
 namespace Csos.Kernel.Storage;
 
@@ -41,7 +42,7 @@ internal sealed class Partition(BlockDevice disk, int number, ulong firstBlock, 
 
     public override Task FlushAsync() => Disk.FlushAsync();
 
-    protected override Task ReadBlocksAsync(ulong firstBlock, byte[] buffer) => Disk.ReadAsync(FirstBlock + firstBlock, buffer);
+    protected override Task ReadBlocksAsync(ulong firstBlock, ScatterGatherList buffer) => Disk.ReadAsync(FirstBlock + firstBlock, buffer);
 
-    protected override Task WriteBlocksAsync(ulong firstBlock, byte[] buffer) => Disk.WriteAsync(FirstBlock + firstBlock, buffer);
+    protected override Task WriteBlocksAsync(ulong firstBlock, ScatterGatherList buffer) => Disk.WriteAsync(FirstBlock + firstBlock, buffer);
 }

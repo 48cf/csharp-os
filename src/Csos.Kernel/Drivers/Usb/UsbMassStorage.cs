@@ -119,11 +119,11 @@ internal sealed class UsbMassStorage : ScsiHost, IDisposable
                 if (isIn)
                 {
                     transferred = await _in.TransferAsync(_data, request.Length);
-                    _data.CopyTo(0, request.Data, request.Offset, transferred);
+                    request.Data.CopyFrom(0, _data.AsSpan(0, transferred));
                 }
                 else
                 {
-                    _data.CopyFrom(0, request.Data, request.Offset, request.Length);
+                    request.Data.CopyTo(0, _data.AsSpan(0, request.Length));
                     transferred = await _out.TransferAsync(_data, request.Length);
                 }
             }

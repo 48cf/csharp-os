@@ -1,5 +1,7 @@
 using System.Collections.Generic;
+using System;
 using System.Threading.Tasks;
+using Csos.Kernel.Memory;
 
 namespace Csos.Kernel.Storage;
 
@@ -25,12 +27,12 @@ internal static class PartitionTables
     {
         if (disk.BlockCount < 2)
             return 0;
-        byte[] mbr = await disk.ReadAsync(0, 1);
-        if (!IsMbr(mbr))
+        var mbr = await ReadAsync(disk, 0, 1);
+        if (!IsMbr(mbr.Span))
             return 0;
         for (int i = 0; i < 4; i++)
         {
-            if (mbr[446 + i * 16 + 4] == TypeGptProtective)
+            if (mbr.Span[446 + i * 16 + 4] == TypeGptProtective)
             {
                 int found = await ScanGptAsync(disk);
                 if (found >= 0)
@@ -42,8 +44,16 @@ internal static class PartitionTables
         return await ScanMbrAsync(disk, mbr);
     }
 
+    /// <summary>Reads count blocks from the first one, into memory of their own.</summary>
+    private static async Task<IoBuffer> ReadAsync(BlockDevice disk, ulong first, int count)
+    {
+        var buffer = new IoBuffer(count * disk.BlockSize);
+        await disk.ReadAsync(first, buffer.ScatterGather);
+        return buffer;
+    }
+
     /// <summary>Whether the block starts with an MBR: the signature 0x55 0xAA at 510, and each entry's status 0 or 0x80 (a FAT boot sector has the signature, but not those).</summary>
-    private static bool IsMbr(byte[] block)
+    private static bool IsMbr(ReadOnlySpan<byte> block)
     {
         if (block[510] != 0x55 || block[511] != 0xAA)
             return false;
@@ -56,13 +66,13 @@ internal static class PartitionTables
         return true;
     }
 
-    private static async Task<int> ScanMbrAsync(BlockDevice disk, byte[] mbr)
+    private static async Task<int> ScanMbrAsync(BlockDevice disk, IoBuffer mbr)
     {
         int found = 0;
         ulong extendedStart = 0;
         for (int i = 0; i < 4; i++)
         {
-            var (type, start, count) = ReadMbrEntry(mbr, i);
+            var (type, start, count) = ReadMbrEntry(mbr.Span, i);
             if (type == TypeEmpty || count == 0)
                 continue;
             if (IsExtended(type))
@@ -89,13 +99,13 @@ internal static class PartitionTables
         ulong ebr = extendedStart;
         for (int number = 5; number < 5 + MaxLogicalPartitions && ebr < disk.BlockCount; number++)
         {
-            byte[] block = await disk.ReadAsync(ebr, 1);
-            if (block[510] != 0x55 || block[511] != 0xAA)
+            var block = await ReadAsync(disk, ebr, 1);
+            if (block.Span[510] != 0x55 || block.Span[511] != 0xAA)
                 break;
-            var (type, start, count) = ReadMbrEntry(block, 0);
+            var (type, start, count) = ReadMbrEntry(block.Span, 0);
             if (type != TypeEmpty && count != 0 && TryAdd(disk, number, ebr + start, count, PartitionScheme.Mbr, MbrTypeName(type), ""))
                 found++;
-            var (nextType, next, _) = ReadMbrEntry(block, 1);
+            var (nextType, next, _) = ReadMbrEntry(block.Span, 1);
             if (!IsExtended(nextType) || next == 0)
                 break;
             ebr = extendedStart + next;
@@ -103,7 +113,7 @@ internal static class PartitionTables
         return found;
     }
 
-    private static (byte Type, ulong Start, ulong Count) ReadMbrEntry(byte[] block, int index)
+    private static (byte Type, ulong Start, ulong Count) ReadMbrEntry(ReadOnlySpan<byte> block, int index)
     {
         int entry = 446 + index * 16;
         return (block[entry + 4], ReadUInt32(block, entry + 8), ReadUInt32(block, entry + 12));
@@ -114,29 +124,41 @@ internal static class PartitionTables
     /// <summary>The GPT's partitions, from its header in block 1: -1 if the header or its entries don't check out.</summary>
     private static async Task<int> ScanGptAsync(BlockDevice disk)
     {
-        byte[] header = await disk.ReadAsync(1, 1);
+        var header = await ReadAsync(disk, 1, 1);
+        if (!CheckGptHeader(header.Span, disk, out ulong entriesBlock, out uint entryCount, out uint entrySize, out ulong entriesBlocks))
+            return -1;
+        var entries = await ReadAsync(disk, entriesBlock, (int)entriesBlocks);
+        if (Crc32(entries.Span, 0, (int)(entryCount * entrySize)) != ReadUInt32(header.Span, 88))
+            return -1;
+        return AddGptPartitions(disk, entries.Span, entryCount, entrySize);
+    }
+
+    /// <summary>Whether the GPT header checks out (zeroing its CRC field, to check it); and where its entries are.</summary>
+    private static bool CheckGptHeader(Span<byte> header, BlockDevice disk, out ulong entriesBlock, out uint entryCount, out uint entrySize, out ulong entriesBlocks)
+    {
+        entriesBlock = entriesBlocks = 0;
+        entryCount = entrySize = 0;
         uint headerSize = ReadUInt32(header, 12);
         if (ReadUInt64(header, 0) != GptSignature || headerSize < 92 || headerSize > header.Length)
-            return -1;
+            return false;
         uint headerCrc = ReadUInt32(header, 16);
         for (int i = 16; i < 20; i++)
             header[i] = 0;
         if (Crc32(header, 0, (int)headerSize) != headerCrc)
-            return -1;
+            return false;
 
-        ulong entriesBlock = ReadUInt64(header, 72);
-        uint entryCount = ReadUInt32(header, 80);
-        uint entrySize = ReadUInt32(header, 84);
+        entriesBlock = ReadUInt64(header, 72);
+        entryCount = ReadUInt32(header, 80);
+        entrySize = ReadUInt32(header, 84);
         if (entryCount > MaxGptEntries || entrySize < 128 || entrySize % 8 != 0 || entrySize > 4096)
-            return -1;
+            return false;
         ulong entriesLength = (ulong)entryCount * entrySize;
-        ulong entriesBlocks = (entriesLength + (ulong)disk.BlockSize - 1) / (ulong)disk.BlockSize;
-        if (entriesBlock < 2 || entriesBlock >= disk.BlockCount || entriesBlocks > disk.BlockCount - entriesBlock)
-            return -1;
-        byte[] entries = await disk.ReadAsync(entriesBlock, (int)entriesBlocks);
-        if (Crc32(entries, 0, (int)entriesLength) != ReadUInt32(header, 88))
-            return -1;
+        entriesBlocks = (entriesLength + (ulong)disk.BlockSize - 1) / (ulong)disk.BlockSize;
+        return entriesBlock >= 2 && entriesBlock < disk.BlockCount && entriesBlocks <= disk.BlockCount - entriesBlock;
+    }
 
+    private static int AddGptPartitions(BlockDevice disk, ReadOnlySpan<byte> entries, uint entryCount, uint entrySize)
+    {
         int found = 0;
         for (int i = 0; i < (int)entryCount; i++)
         {
@@ -199,13 +221,13 @@ internal static class PartitionTables
     }
 
     /// <summary>A GUID as GPT stores it (its first three fields little-endian, the rest as bytes), in the usual form.</summary>
-    private static string FormatGuid(byte[] bytes, int offset) =>
+    private static string FormatGuid(ReadOnlySpan<byte> bytes, int offset) =>
         $"{ReadUInt32(bytes, offset):X8}-{ReadUInt16(bytes, offset + 4):X4}-{ReadUInt16(bytes, offset + 6):X4}-"
         + $"{bytes[offset + 8]:X2}{bytes[offset + 9]:X2}-"
         + $"{bytes[offset + 10]:X2}{bytes[offset + 11]:X2}{bytes[offset + 12]:X2}{bytes[offset + 13]:X2}{bytes[offset + 14]:X2}{bytes[offset + 15]:X2}";
 
     /// <summary>A name of up to the UTF-16 code units, up to the first 0.</summary>
-    private static string ReadName(byte[] bytes, int offset, int maxLength)
+    private static string ReadName(ReadOnlySpan<byte> bytes, int offset, int maxLength)
     {
         var chars = new List<char>();
         for (int i = 0; i < maxLength; i++)
@@ -218,7 +240,7 @@ internal static class PartitionTables
         return new string(chars.ToArray());
     }
 
-    private static bool IsZero(byte[] bytes, int offset, int count)
+    private static bool IsZero(ReadOnlySpan<byte> bytes, int offset, int count)
     {
         for (int i = 0; i < count; i++)
         {
@@ -229,7 +251,7 @@ internal static class PartitionTables
     }
 
     /// <summary>The CRC-32 GPT checks its header and entries with (IEEE 802.3's, reflected).</summary>
-    private static uint Crc32(byte[] bytes, int offset, int count)
+    private static uint Crc32(ReadOnlySpan<byte> bytes, int offset, int count)
     {
         uint crc = 0xFFFFFFFF;
         for (int i = 0; i < count; i++)
@@ -241,9 +263,9 @@ internal static class PartitionTables
         return ~crc;
     }
 
-    private static ushort ReadUInt16(byte[] bytes, int offset) => (ushort)(bytes[offset] | bytes[offset + 1] << 8);
+    private static ushort ReadUInt16(ReadOnlySpan<byte> bytes, int offset) => (ushort)(bytes[offset] | bytes[offset + 1] << 8);
 
-    private static uint ReadUInt32(byte[] bytes, int offset) => ReadUInt16(bytes, offset) | (uint)ReadUInt16(bytes, offset + 2) << 16;
+    private static uint ReadUInt32(ReadOnlySpan<byte> bytes, int offset) => ReadUInt16(bytes, offset) | (uint)ReadUInt16(bytes, offset + 2) << 16;
 
-    private static ulong ReadUInt64(byte[] bytes, int offset) => ReadUInt32(bytes, offset) | (ulong)ReadUInt32(bytes, offset + 4) << 32;
+    private static ulong ReadUInt64(ReadOnlySpan<byte> bytes, int offset) => ReadUInt32(bytes, offset) | (ulong)ReadUInt32(bytes, offset + 4) << 32;
 }
