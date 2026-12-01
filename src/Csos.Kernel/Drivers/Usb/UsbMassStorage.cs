@@ -30,15 +30,17 @@ internal sealed class UsbMassStorage : ScsiHost, IDisposable
     // Class requests.
     private const byte BulkOnlyReset = 0xFF, GetMaxLun = 0xFE;
 
-    /// <summary>The most data a command moves: a buffer of it, aligned to its size so no transfer crosses a 64 KiB boundary.</summary>
-    private const int MaxTransfer = 64 * 1024;
+    /// <summary>
+    /// The most data a command moves: its transfer goes straight to or from the memory the
+    /// command's list describes, as a TRB or two a page, which the endpoint's ring must hold.
+    /// </summary>
+    private const int MaxTransfer = 256 * 1024;
 
     private readonly UsbInterface _interface;
     private readonly UsbEndpoint _in, _out;
     private readonly AsyncLock _lock = new();
-    // The CBW, then (once it's out) the CSW; and the data.
+    // The CBW, then (once it's out) the CSW.
     private readonly DmaBuffer _wrappers = new(CbwLength);
-    private readonly DmaBuffer _data = new(MaxTransfer, MaxTransfer);
     private uint _tag;
 
     public UsbMassStorage(UsbInterface usbInterface)
@@ -107,7 +109,7 @@ internal sealed class UsbMassStorage : ScsiHost, IDisposable
         for (int i = 0; i < request.Cdb.Length; i++)
             cdb[i] = request.Cdb[i];
         _wrappers.Write(15, cdb);
-        if (await _out.TransferAsync(_wrappers, CbwLength) != CbwLength)
+        if (await _out.TransferAsync(ScatterGatherList.Of(_wrappers, 0, CbwLength)) != CbwLength)
             throw new UsbException("the command block wrapper didn't all go out");
 
         int transferred = 0;
@@ -116,16 +118,7 @@ internal sealed class UsbMassStorage : ScsiHost, IDisposable
             var endpoint = isIn ? _in : _out;
             try
             {
-                if (isIn)
-                {
-                    transferred = await _in.TransferAsync(_data, request.Length);
-                    request.Data.CopyFrom(0, _data.AsSpan(0, transferred));
-                }
-                else
-                {
-                    request.Data.CopyTo(0, _data.AsSpan(0, request.Length));
-                    transferred = await _out.TransferAsync(_data, request.Length);
-                }
+                transferred = await endpoint.TransferAsync(request.Data);
             }
             catch (UsbStallException)
             {
@@ -155,7 +148,7 @@ internal sealed class UsbMassStorage : ScsiHost, IDisposable
         {
             try
             {
-                int read = await _in.TransferAsync(_wrappers, CswLength);
+                int read = await _in.TransferAsync(ScatterGatherList.Of(_wrappers, 0, CswLength));
                 return _wrappers.Read(0, read);
             }
             catch (UsbStallException) when (attempt == 1)
@@ -186,7 +179,6 @@ internal sealed class UsbMassStorage : ScsiHost, IDisposable
     public void Dispose()
     {
         _wrappers.Dispose();
-        _data.Dispose();
     }
 }
 

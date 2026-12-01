@@ -40,7 +40,7 @@ internal sealed class XhciSlot(int id, int port, uint speedId)
 /// whichever the controller was running, a Setup Stage's included), those whose events say how
 /// it went, and what to complete when it's done.
 /// </summary>
-internal sealed class XhciTransfer(XhciSlot slot, int endpoint, XhciRing ring, int length, ulong[] trbs)
+internal sealed class XhciTransfer(XhciSlot slot, int endpoint, XhciRing ring, int length, ulong[] trbs, object data = null)
 {
     public XhciSlot Slot { get; } = slot;
     /// <summary>The endpoint's device context index.</summary>
@@ -50,9 +50,21 @@ internal sealed class XhciTransfer(XhciSlot slot, int endpoint, XhciRing ring, i
     public int Length { get; } = length;
     /// <summary>Where each of its TRBs is on the ring.</summary>
     public ulong[] Trbs { get; } = trbs;
-    /// <summary>The TRB with the data (0 if there's none), whose event says how much of it moved if it's short; and the last TRB, whose event ends the transfer.</summary>
-    public ulong DataTrb { get; set; }
-    public ulong LastTrb { get; set; }
+    /// <summary>
+    /// Where in the data each TRB's starts (-1 for a TRB without data: a setup or status stage),
+    /// and how long it is: a TRB's event says how much of it didn't move, so how much moved in all.
+    /// </summary>
+    public int[] DataOffsets { get; init; } = [];
+    public int[] DataLengths { get; init; } = [];
+    /// <summary>The last TRB, whose event ends the transfer.</summary>
+    public ulong LastTrb { get; init; }
+    /// <summary>
+    /// Whether a short packet ends it, wherever it comes: a normal transfer's TD does (the
+    /// controller moves on to the next TD), a control transfer's data stage doesn't (its status stage follows).
+    /// </summary>
+    public bool EndsOnShortPacket { get; init; }
+    /// <summary>The memory it moves to or from: held until it's done, so it's not freed while the controller may use it.</summary>
+    public object Data { get; } = data;
     /// <summary>The bytes of data that moved, once an event's said; -1 until then.</summary>
     public int Transferred { get; set; } = -1;
     public TaskCompletionSource<int> Completion { get; } = new();
@@ -368,9 +380,12 @@ internal sealed unsafe partial class XhciController : UsbHostController, IDispos
         byte code = e.CompletionCode;
         if (code is XhciTrb.Success or XhciTrb.ShortPacket)
         {
-            if (e.Parameter == transfer.DataTrb)
-                transfer.Transferred = transfer.Length - e.Residual;
-            if (e.Parameter != transfer.LastTrb)
+            int trb = transfer.Trbs.Length - 1;
+            while (trb >= 0 && transfer.Trbs[trb] != e.Parameter)
+                trb--;
+            if (trb >= 0 && trb < transfer.DataOffsets.Length && transfer.DataOffsets[trb] >= 0)
+                transfer.Transferred = transfer.DataOffsets[trb] + transfer.DataLengths[trb] - e.Residual;
+            if (e.Parameter != transfer.LastTrb && !(code == XhciTrb.ShortPacket && transfer.EndsOnShortPacket))
                 return;
             if (transfer.Transferred < 0)
                 transfer.Transferred = transfer.Length;

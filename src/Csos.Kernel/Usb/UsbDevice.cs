@@ -183,12 +183,12 @@ internal sealed class UsbEndpoint : DeviceResource
     public UsbEndpointDescriptor Descriptor { get; }
 
     /// <summary>
-    /// One transfer: length bytes from the buffer to the device (OUT), or up to length from it
-    /// into the buffer (IN). Completes with how many bytes moved: for IN, maybe fewer, when the
-    /// device ends the transfer with a short packet. An interrupt IN endpoint's completes when
-    /// the device has something to say.
+    /// One transfer: the memory the list describes goes to the device (OUT), or is filled from
+    /// it (IN), by the host controller directly. Completes with how many bytes moved: for IN,
+    /// maybe fewer, when the device ends the transfer with a short packet. An interrupt IN
+    /// endpoint's completes when the device has something to say.
     /// </summary>
-    public Task<int> TransferAsync(DmaBuffer buffer, int length) => Device.Controller.TransferAsync(this, buffer, length);
+    public Task<int> TransferAsync(ScatterGatherList data) => Device.Controller.TransferAsync(this, data);
 
     /// <summary>
     /// Clears the endpoint's halt (a stall), on the device (CLEAR_FEATURE ENDPOINT_HALT) and on

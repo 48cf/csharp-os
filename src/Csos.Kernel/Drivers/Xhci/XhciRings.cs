@@ -133,7 +133,7 @@ internal sealed unsafe class XhciRing : IDisposable
             var trb = trbs[i];
             uint control = (trb.Control & ~XhciTrb.Cycle) | (i == 0 ? firstCycle ^ XhciTrb.Cycle : _cycle);
             _trbs[_enqueue] = new XhciTrb(trb.Parameter, trb.Status, control);
-            Advance();
+            Advance(control & XhciTrb.Chain);
         }
         // Now the first TRB, by its control word, whose cycle bit was left wrong.
         uint* firstWords = (uint*)(_trbs + first);
@@ -148,14 +148,18 @@ internal sealed unsafe class XhciRing : IDisposable
     /// <summary>The controller's been moved past everything on the ring (to <see cref="EnqueuePhysical"/>).</summary>
     public void Skipped() => InFlight = 0;
 
-    private void Advance()
+    /// <summary>
+    /// Moves past the TRB just written, whose chain bit's given: a TD the link is in the middle of
+    /// goes on past it, so the link has the bit too.
+    /// </summary>
+    private void Advance(uint chain)
     {
         _enqueue++;
         if (_enqueue == Size - 1)
         {
             // Hand the link over too, with the cycle state of the lap it ends, and start the next.
             uint* link = (uint*)(_trbs + _enqueue);
-            Volatile.Write(ref link[3], (link[3] & ~XhciTrb.Cycle) | _cycle);
+            Volatile.Write(ref link[3], (link[3] & ~(XhciTrb.Cycle | XhciTrb.Chain)) | chain | _cycle);
             _cycle ^= XhciTrb.Cycle;
             _enqueue = 0;
         }

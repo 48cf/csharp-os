@@ -188,26 +188,62 @@ internal sealed partial class XhciController
         trbs.Add(XhciTrb.Of(XhciTrbType.StatusStage, 0, 0, XhciTrb.InterruptOnCompletion | (statusIn ? XhciTrb.DirectionIn : 0)));
 
         var addresses = ring.Enqueue(trbs.ToArray());
-        var transfer = new XhciTransfer(slot, 1, ring, length, addresses)
+        var transfer = new XhciTransfer(slot, 1, ring, length, addresses, data)
         {
-            DataTrb = length > 0 ? addresses[1] : 0,
+            DataOffsets = length > 0 ? [-1, 0, -1] : [-1, -1],
+            DataLengths = length > 0 ? [0, length, 0] : [0, 0],
             LastTrb = addresses[addresses.Length - 1],
         };
         return await SubmitAsync(transfer, ControlTimeout, setup.ToString());
     }
 
-    protected internal override Task<int> TransferAsync(UsbEndpoint endpoint, DmaBuffer buffer, int length)
+    /// <summary>
+    /// The transfer is one TD: a Normal TRB for each of the list's segments (cut so none is
+    /// longer than 64 KiB or crosses a 64 KiB boundary), chained, the last interrupting on
+    /// completion; each interrupts on a short packet, which ends the TD wherever it comes. Each
+    /// TRB's TD Size is how many packets are left after it.
+    /// </summary>
+    protected internal override Task<int> TransferAsync(UsbEndpoint endpoint, ScatterGatherList data)
     {
         var slot = SlotOf(endpoint.Device);
         int index = EndpointIndex(endpoint.Descriptor.Number, endpoint.Descriptor.IsIn);
         var ring = slot.Rings[index] ?? throw new InvalidOperationException($"{endpoint} isn't configured");
-        CheckBuffer(buffer, length);
-        var addresses = ring.Enqueue(XhciTrb.Of(XhciTrbType.Normal, buffer.Physical, (uint)length,
-            XhciTrb.InterruptOnShortPacket | XhciTrb.InterruptOnCompletion));
-        var transfer = new XhciTransfer(slot, index, ring, length, addresses) { DataTrb = addresses[0], LastTrb = addresses[0] };
+        // A zero-length transfer is one TRB, of no data.
+        DmaSegment[] pieces = data.Length == 0 ? [new DmaSegment(0, 0)] : data.Split(MaxTrbLength, MaxTrbLength);
+        ulong maxPacket = endpoint.Descriptor.MaxPacketSize == 0 ? 1UL : endpoint.Descriptor.MaxPacketSize;
+        ulong packets = (data.Length + maxPacket - 1) / maxPacket;
+        var trbs = new XhciTrb[pieces.Length];
+        var offsets = new int[pieces.Length];
+        var lengths = new int[pieces.Length];
+        ulong offset = 0;
+        for (int i = 0; i < pieces.Length; i++)
+        {
+            var piece = pieces[i];
+            if (piece.Length > 0)
+                Check(piece.Physical);
+            bool last = i == pieces.Length - 1;
+            ulong after = (offset + piece.Length + maxPacket - 1) / maxPacket;
+            uint tdSize = last ? 0 : (uint)Math.Min(31UL, packets - after);
+            trbs[i] = XhciTrb.Of(XhciTrbType.Normal, piece.Physical, (uint)piece.Length | tdSize << 17,
+                XhciTrb.InterruptOnShortPacket | (last ? XhciTrb.InterruptOnCompletion : XhciTrb.Chain));
+            offsets[i] = (int)offset;
+            lengths[i] = (int)piece.Length;
+            offset += piece.Length;
+        }
+        var addresses = ring.Enqueue(trbs);
+        var transfer = new XhciTransfer(slot, index, ring, (int)data.Length, addresses, data)
+        {
+            DataOffsets = offsets,
+            DataLengths = lengths,
+            LastTrb = addresses[addresses.Length - 1],
+            EndsOnShortPacket = true,
+        };
         // An interrupt endpoint's transfer waits as long as the device has nothing to say.
         return SubmitAsync(transfer, 0, endpoint.ToString());
     }
+
+    /// <summary>The most a TRB's buffer has, and the boundary it mustn't cross: 64 KiB.</summary>
+    private const ulong MaxTrbLength = 0x10000;
 
     /// <summary>Has the transfer's events awaited, and rings the endpoint's doorbell; completes with how many bytes moved.</summary>
     private async Task<int> SubmitAsync(XhciTransfer transfer, int timeout, string what)

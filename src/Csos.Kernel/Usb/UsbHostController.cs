@@ -46,5 +46,5 @@ internal abstract class UsbHostController
     protected internal abstract Task ResetEndpointAsync(UsbEndpoint endpoint);
 
     /// <summary>A transfer on one of a configured device's endpoints: see <see cref="UsbEndpoint.TransferAsync"/>.</summary>
-    protected internal abstract Task<int> TransferAsync(UsbEndpoint endpoint, DmaBuffer buffer, int length);
+    protected internal abstract Task<int> TransferAsync(UsbEndpoint endpoint, ScatterGatherList data);
 }

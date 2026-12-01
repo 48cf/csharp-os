@@ -58,11 +58,12 @@ internal sealed class UsbHidDevice : InputDevice
     {
         int length = Math.Max(_descriptor.MaxInputLength, _endpoint.Descriptor.MaxPacketSize);
         using var buffer = new DmaBuffer((ulong)length);
+        var data = ScatterGatherList.Of(buffer, 0, (ulong)length);
         try
         {
             while (true)
             {
-                int read = await _endpoint.TransferAsync(buffer, length);
+                int read = await _endpoint.TransferAsync(data);
                 if (read > 0)
                     Handle(buffer.Read(0, read));
             }
