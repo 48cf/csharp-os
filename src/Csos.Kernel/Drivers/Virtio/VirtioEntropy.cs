@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Threading.Tasks;
+using Csos.Kernel.Devices;
 using Csos.Kernel.Memory;
 
 namespace Csos.Kernel.Drivers.Virtio;
@@ -29,6 +30,7 @@ internal sealed class VirtioEntropySource(VirtioDevice device)
     }
 }
 
+[Driver]
 internal sealed class VirtioEntropyDriver : VirtioDriver
 {
     /// <summary>The entropy devices started.</summary>

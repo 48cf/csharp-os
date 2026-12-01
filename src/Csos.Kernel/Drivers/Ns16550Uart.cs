@@ -171,6 +171,7 @@ internal static unsafe class Ns16550Console
 /// the log has no console yet (on x86-64, where it starts out with only the debug port), COM1
 /// (or a memory-mapped one) becomes it. Each is then a port, interrupting on its IRQ.
 /// </summary>
+[Driver]
 internal sealed class Ns16550Driver : Driver
 {
     private const ushort Com1 = 0x3F8;

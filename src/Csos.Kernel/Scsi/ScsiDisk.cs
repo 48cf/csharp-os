@@ -129,6 +129,7 @@ internal sealed class ScsiDisk : BlockDevice
 }
 
 /// <summary>Drives SCSI disks and CD/DVD drives: each logical unit's medium is a block device under it.</summary>
+[Driver]
 internal sealed class ScsiDiskDriver : Driver<ScsiDevice>
 {
     public const byte DirectAccess = 0x00, CdDvd = 0x05;

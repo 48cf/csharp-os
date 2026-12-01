@@ -19,7 +19,8 @@
   <ItemGroup>
     <ProjectReference Include="../Csos.Generators/Csos.Generators.csproj" />
     <Using Include="Xunit" />
-    <!-- The kernel's own startup attributes, which the tests compile with. -->
+    <!-- The kernel's own attributes, which the tests compile with. -->
     <None Include="../../src/Csos.Kernel/Startup/StartupAttributes.cs" Link="Startup/StartupAttributes.cs" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../../src/Csos.Kernel/Devices/DriverAttribute.cs" Link="Drivers/DriverAttribute.cs" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

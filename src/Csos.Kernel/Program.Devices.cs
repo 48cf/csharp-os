@@ -3,13 +3,8 @@ using System.Threading.Tasks;
 using Csos.Hardware;
 using Csos.Kernel.Acpi;
 using Csos.Kernel.Devices;
-using Csos.Kernel.Drivers;
-using Csos.Kernel.Drivers.Usb;
-using Csos.Kernel.Drivers.Virtio;
-using Csos.Kernel.Drivers.Xhci;
 using Csos.Kernel.Fdt;
 using Csos.Kernel.Pci;
-using Csos.Kernel.Scsi;
 using Csos.Kernel.Startup;
 using Csos.Kernel.Tasks;
 
@@ -27,20 +22,7 @@ internal static partial class Program
     internal static void StartDevices()
     {
         DeviceTree.Initialize();
-        if (Arch.IsX86_64)
-        {
-            DeviceTree.Register(new Ps2KeyboardDriver());
-            DeviceTree.Register(new Ps2MouseDriver());
-        }
-        DeviceTree.Register(new Ns16550Driver());
-        DeviceTree.Register(new VirtioEntropyDriver());
-        DeviceTree.Register(new VirtioBlockDriver());
-        DeviceTree.Register(new VirtioInputDriver());
-        DeviceTree.Register(new VirtioNetworkDriver());
-        DeviceTree.Register(new XhciDriver());
-        DeviceTree.Register(new UsbHidDriver());
-        DeviceTree.Register(new UsbMassStorageDriver());
-        DeviceTree.Register(new ScsiDiskDriver());
+        DriverRegistry.RegisterAll();
         if (FdtDevices.Tree != null)
         {
             FdtDevices.Enumerate();

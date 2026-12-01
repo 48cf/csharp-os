@@ -1,5 +1,6 @@
 using System;
 using System.Threading.Tasks;
+using Csos.Kernel.Devices;
 using Csos.Kernel.Input;
 using Csos.Kernel.Memory;
 
@@ -207,6 +208,7 @@ internal sealed class VirtioInputDevice : InputDevice
 }
 
 /// <summary>Drives virtio input devices: each is an input device, under the virtio device in the device tree.</summary>
+[Driver]
 internal sealed class VirtioInputDriver : VirtioDriver
 {
     public override string Name => "virtio-input";

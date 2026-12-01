@@ -1,5 +1,6 @@
 using System;
 using System.Threading.Tasks;
+using Csos.Hardware;
 using Csos.Hardware.X64;
 using Csos.Kernel.Devices;
 using Csos.Kernel.Input;
@@ -156,6 +157,7 @@ internal sealed class Ps2Keyboard : InputDevice
 }
 
 /// <summary>Drives the PS/2 keyboard the firmware describes (ACPI's PNP0303 and the like): its resources are the data port, the status port, and its IRQ.</summary>
+[Driver(Architecture.X86_64)]
 internal sealed class Ps2KeyboardDriver : Driver
 {
     private static readonly string[] s_ids = ["PNP0303", "PNP030B", "PNP0320"];

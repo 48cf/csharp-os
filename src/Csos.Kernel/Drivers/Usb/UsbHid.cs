@@ -1,5 +1,6 @@
 using System;
 using System.Threading.Tasks;
+using Csos.Kernel.Devices;
 using Csos.Kernel.Input;
 using Csos.Kernel.Memory;
 using Csos.Kernel.Usb;
@@ -179,6 +180,7 @@ internal sealed class UsbHidDevice : InputDevice
 /// has the device report only on changes (SET_IDLE 0) and with its report protocol, and adds
 /// an input device under the interface.
 /// </summary>
+[Driver]
 internal sealed class UsbHidDriver : UsbDriver
 {
     // HID class requests.

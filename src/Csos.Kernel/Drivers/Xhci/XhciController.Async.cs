@@ -385,6 +385,7 @@ internal sealed partial class XhciController
 }
 
 /// <summary>Drives xHCI controllers: PCI functions of class 0c:03, programming interface 30.</summary>
+[Driver]
 internal sealed class XhciDriver : Driver<PciFunction>
 {
     public override string Name => "xhci";

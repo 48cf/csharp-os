@@ -1,5 +1,6 @@
 using System;
 using System.Threading.Tasks;
+using Csos.Hardware;
 using Csos.Hardware.X64;
 using Csos.Kernel.Devices;
 using Csos.Kernel.Input;
@@ -91,6 +92,7 @@ internal sealed class Ps2Mouse : InputDevice
 }
 
 /// <summary>Drives the PS/2 mouse the firmware describes (ACPI's PNP0F13 and the like): its resources are its IRQ (its ports are the controller's, which the keyboard's device lists).</summary>
+[Driver(Architecture.X86_64)]
 internal sealed class Ps2MouseDriver : Driver
 {
     private static readonly string[] s_ids = ["PNP0F13", "PNP0F03", "PNP0F0B", "PNP0F0E", "PNP0F12"];

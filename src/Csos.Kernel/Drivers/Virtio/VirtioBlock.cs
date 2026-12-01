@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Threading.Tasks;
+using Csos.Kernel.Devices;
 using Csos.Kernel.Memory;
 using Csos.Kernel.Storage;
 using Csos.Kernel.Tasks;
@@ -162,6 +163,7 @@ internal sealed class VirtioBlockDevice : BlockDevice, IDisposable
 }
 
 /// <summary>Drives virtio disks: each is a block device, under the virtio device in the device tree.</summary>
+[Driver]
 internal sealed class VirtioBlockDriver : VirtioDriver
 {
     public const ulong FeatureSizeMax = 1UL << 1, FeatureSegmentMax = 1UL << 2;

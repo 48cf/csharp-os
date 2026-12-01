@@ -183,6 +183,7 @@ internal sealed class UsbMassStorage : ScsiHost, IDisposable
 }
 
 /// <summary>Drives USB mass storage interfaces with SCSI commands over Bulk-Only Transport: a SCSI host, whose logical units it finds.</summary>
+[Driver]
 internal sealed class UsbMassStorageDriver : UsbDriver
 {
     private const byte ScsiTransparent = 0x06, BulkOnly = 0x50;

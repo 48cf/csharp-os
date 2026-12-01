@@ -1,5 +1,6 @@
 using System;
 using System.Threading.Tasks;
+using Csos.Kernel.Devices;
 using Csos.Kernel.Memory;
 using Csos.Kernel.Network;
 using Csos.Kernel.Tasks;
@@ -118,6 +119,7 @@ internal sealed class VirtioNetworkInterface : NetworkInterface, IDisposable
 }
 
 /// <summary>Drives virtio network devices: each is a network interface, under the virtio device in the device tree.</summary>
+[Driver]
 internal sealed class VirtioNetworkDriver : VirtioDriver
 {
     public const ulong FeatureMac = 1UL << 5, FeatureStatus = 1UL << 16;
