@@ -104,8 +104,11 @@ internal static unsafe class Log
     /// <summary>Writes the text and a line break in one go.</summary>
     public static void WriteLine(string text)
     {
+        // Not through Write(text), which would take the lock again: until the boot processor has
+        // its Processor, the lock can't tell this processor holds it already.
         using var _ = Lock();
-        Write(text);
+        for (int i = 0; i < text.Length; i++)
+            Write(text[i]);
         Write('\n');
     }
 
