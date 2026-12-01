@@ -1,8 +1,11 @@
 using Csos.Kernel.Threading;
 using System;
+using System.Collections.Generic;
 using System.Threading;
+using Csos.Hardware;
 using Csos.Hardware.RiscV;
 using Csos.Kernel.Memory;
+using Csos.Kernel.Processors;
 using Csos.Kernel.Traps;
 
 namespace Csos.Kernel.Interrupts;
@@ -59,9 +62,10 @@ internal sealed class RiscVLocalInterrupts : IRiscVInterruptController
 
 /// <summary>
 /// A PLIC, RISC-V's platform-level interrupt controller: devices' interrupts (its sources, from
-/// 1) go through it to a hart's context, which raises the hart's external interrupt. Its driver
-/// is subscribed to that, and claims each source pending, raising its pin; the pin's end of
-/// interrupt completes it.
+/// 1) go through it to a hart's context, which raises the hart's external interrupt. Each hart
+/// takes its own S-mode context's: its driver is subscribed to the external interrupt, and claims
+/// each source pending in the context of the hart it's on, raising the source's pin; the pin's
+/// end of interrupt completes it there.
 /// </summary>
 internal sealed unsafe class Plic
 {
@@ -71,39 +75,71 @@ internal sealed unsafe class Plic
     private const int ContextBase = 0x200000, ContextStride = 0x1000, Threshold = 0x0, Claim = 0x4;
 
     private readonly byte* _registers;
-    private readonly int _context;
+    // Each hart's S-mode context, by hart ID.
+    private readonly Dictionary<ulong, int> _contexts;
+    private readonly int _bootContext;
     private readonly uint _sources;
     private readonly PlicPin[] _pins;
     private readonly SpinLock _pinsLock = new("plic pins");
+    // Guards the enable registers, each with 32 sources' bits, which pins on different harts may change at once.
+    private readonly SpinLock _enableLock = new("plic enables");
 
-    private Plic(byte* registers, int context, uint sources)
+    // The context of the hart running this: where it claims, and completes.
+    [ProcessorStatic] private static int s_context;
+
+    private Plic(byte* registers, Dictionary<ulong, int> contexts, int bootContext, uint sources)
     {
         _registers = registers;
-        _context = context;
+        _contexts = contexts;
+        _bootContext = bootContext;
         _sources = sources;
         _pins = new PlicPin[sources + 1];
     }
 
+    /// <summary>The machine's PLIC, once <see cref="Start"/> has started it; null until then, if there's none, and on other architectures.</summary>
+    public static Plic Current { get; private set; }
+
     /// <summary>
-    /// Starts the PLIC whose registers are here, with its sources, for the context (the boot
-    /// hart's S-mode one), which raises the hart's external interrupt: every source masked until a
-    /// driver configures and subscribes to its pin.
+    /// Starts the PLIC whose registers are here, with its sources and each hart's S-mode context
+    /// (by hart ID), which raises the hart's external interrupt: every source masked until a
+    /// driver configures and subscribes to its pin. Then the boot hart takes its context's interrupts.
     /// </summary>
-    public static Plic Start(ulong address, ulong size, int context, uint sources, RiscVLocalInterrupts hart)
+    public static Plic Start(ulong address, ulong size, Dictionary<ulong, int> contexts, ulong bootHartId, uint sources, RiscVLocalInterrupts hart)
     {
-        var plic = new Plic((byte*)KernelAddressSpace.MapPhysical(address, size, CacheMode.Uncached), context, sources);
+        var plic = new Plic((byte*)KernelAddressSpace.MapPhysical(address, size, CacheMode.Uncached), contexts, contexts[bootHartId], sources);
         for (uint source = 1; source <= sources; source++)
         {
-            plic.SetEnabled(source, false);
+            foreach (int context in contexts.Values)
+                plic.SetEnabled(source, context, false);
             plic.Write(PriorityBase + (int)source * 4, 0);
         }
-        plic.Write(ContextBase + context * ContextStride + Threshold, 0);
+        plic.TakeContext(plic._bootContext);
+        Current = plic;
 
         var external = hart.Pin(RiscVLocalInterrupts.ExternalCause);
         external.Configure(new IrqConfiguration(TriggerMode.Level, Polarity.High));
         external.Subscribe("plic", plic.ClaimAll);
-        Log.WriteLine($"csos: interrupts: PLIC with {sources} sources, context {context}");
+        Log.WriteLine($"csos: interrupts: PLIC with {sources} sources, {contexts.Count} harts' contexts, the boot hart's {plic._bootContext}");
         return plic;
+    }
+
+    /// <summary>On another hart, as it starts: has it take its context's interrupts. It mustn't allocate.</summary>
+    public void InitializeProcessor()
+    {
+        if (!_contexts.TryGetValue(Processor.Current.HardwareId, out int context))
+        {
+            Log.WriteLine("csos: plic: no S-mode context for this hart, so it takes no devices' interrupts");
+            return;
+        }
+        TakeContext(context);
+        Supervisor.EnableInterrupts(1UL << RiscVLocalInterrupts.ExternalCause);
+    }
+
+    /// <summary>Has the hart running this claim from the context, which lets every source's interrupts through.</summary>
+    private void TakeContext(int context)
+    {
+        s_context = context;
+        Write(ContextBase + context * ContextStride + Threshold, 0);
     }
 
     /// <summary>The source's pin (1 to the number of sources), made the first time it's asked for. Its sources are level-triggered.</summary>
@@ -115,10 +151,10 @@ internal sealed unsafe class Plic
         return _pins[source] ??= new PlicPin(this, source);
     }
 
-    /// <summary>In the external interrupt: claims each source pending, and raises its pin (whose end of interrupt completes it).</summary>
+    /// <summary>In the external interrupt: claims each source pending in this hart's context, and raises its pin (whose end of interrupt completes it).</summary>
     private IrqResult ClaimAll()
     {
-        int claim = ContextBase + _context * ContextStride + Claim;
+        int claim = ContextBase + s_context * ContextStride + Claim;
         bool any = false;
         uint source;
         while ((source = Read(claim)) != 0)
@@ -133,10 +169,11 @@ internal sealed unsafe class Plic
         return any ? IrqResult.Handled : IrqResult.NotMine;
     }
 
-    private void SetEnabled(uint source, bool enabled)
+    private void SetEnabled(uint source, int context, bool enabled)
     {
-        int register = EnableBase + _context * EnableStride + (int)(source / 32) * 4;
+        int register = EnableBase + context * EnableStride + (int)(source / 32) * 4;
         uint bit = 1u << (int)(source % 32);
+        using var _ = _enableLock.LockDisablingInterrupts();
         uint value = Read(register);
         Write(register, enabled ? value | bit : value & ~bit);
     }
@@ -144,26 +181,32 @@ internal sealed unsafe class Plic
     private uint Read(int offset) => Volatile.Read(ref *(uint*)(_registers + offset));
     private void Write(int offset, uint value) => Volatile.Write(ref *(uint*)(_registers + offset), value);
 
+    /// <summary>A source: enabled, while it's unmasked, in the context of the hart it goes to.</summary>
     private sealed class PlicPin(Plic plic, uint source) : IrqPin($"plic:{source}")
     {
+        private readonly int _context = plic._bootContext;
+
         protected override void Program(TriggerMode trigger, Polarity polarity) =>
             plic.Write(PriorityBase + (int)source * 4, 1);
 
-        protected override void Mask() => plic.SetEnabled(source, false);
-        protected override void Unmask() => plic.SetEnabled(source, true);
+        protected override void Mask() => plic.SetEnabled(source, _context, false);
+        protected override void Unmask() => plic.SetEnabled(source, _context, true);
 
         /// <summary>
-        /// Completes it. The PLIC ignores a completion of a source that isn't enabled in the
-        /// context, so one masked while it was being handled (say, for running away) is enabled
-        /// for the completion, or its gateway would never forward it again.
+        /// Completes it, in the context of the hart that claimed it (this one). The PLIC ignores
+        /// a completion of a source that isn't enabled in the context, so one masked while it was
+        /// being handled (say, for running away) is enabled there for the completion, or its
+        /// gateway would never forward it again.
         /// </summary>
         protected override void EndOfInterrupt()
         {
-            if (IsMasked)
-                plic.SetEnabled(source, true);
-            plic.Write(ContextBase + plic._context * ContextStride + Claim, source);
-            if (IsMasked)
-                plic.SetEnabled(source, false);
+            int context = s_context;
+            bool enabled = !IsMasked && _context == context;
+            if (!enabled)
+                plic.SetEnabled(source, context, true);
+            plic.Write(ContextBase + context * ContextStride + Claim, source);
+            if (!enabled)
+                plic.SetEnabled(source, context, false);
         }
     }
 }

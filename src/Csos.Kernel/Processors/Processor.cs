@@ -282,6 +282,7 @@ internal sealed unsafe class Processor
         else
         {
             SbiTimerClock.StartProcessor();
+            Plic.Current?.InitializeProcessor();
         }
         InterProcessorInterrupts.InitializeProcessor();
         Log.Write("csos: processors: processor ");

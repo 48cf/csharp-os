@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using Csos.Fdt;
 using Csos.Hardware;
 using Csos.Kernel.Boot;
@@ -57,7 +58,7 @@ internal static class FdtInterruptControllers
 
     /// <summary>
     /// Starts the boot hart's local interrupts, its cpu node's (the one in /cpus whose reg is the
-    /// hart's ID) riscv,cpu-intc; and the PLIC, if there's one, for the boot hart's S-mode context:
+    /// hart's ID) riscv,cpu-intc; and the PLIC, if there's one, with each hart's S-mode context:
     /// the entry of the PLIC's interrupts-extended that goes to the hart's external interrupt.
     /// Null if there's no PLIC.
     /// </summary>
@@ -70,18 +71,22 @@ internal static class FdtInterruptControllers
         var node = Find(tree, "sifive,plic-1.0.0") ?? Find(tree, "riscv,plic0");
         if (node == null)
             return null;
-        var contexts = FdtInterrupts.Of(node);
-        int context = -1;
-        for (int i = 0; i < contexts.Length && context < 0; i++)
+        // Its interrupts-extended: each context's hart and cause. Those to a hart's external
+        // interrupt are its S-mode contexts.
+        var specifiers = FdtInterrupts.Of(node);
+        var contexts = new Dictionary<ulong, int>();
+        for (int i = 0; i < specifiers.Length; i++)
         {
-            if (contexts[i].Controller == intc && contexts[i].Specifier[0] == RiscVLocalInterrupts.ExternalCause)
-                context = i;
+            var controller = specifiers[i].Controller;
+            if (controller != null && controller.IsCompatible("riscv,cpu-intc") && specifiers[i].Specifier[0] == RiscVLocalInterrupts.ExternalCause
+                && controller.Parent?.Property("reg")?.AsCells() is { Length: > 0 } reg)
+                contexts[reg[reg.Length - 1]] = i;
         }
-        if (context < 0)
+        if (!contexts.ContainsKey(hartId))
             Panic.Halt("plic: none of its contexts is the boot hart's S-mode one");
         var registers = node.Registers;
         uint sources = node.Property("riscv,ndev")?.AsU32() ?? 0;
-        var plic = Plic.Start(registers[0].Address, registers[0].Size, context, sources, hart);
+        var plic = Plic.Start(registers[0].Address, registers[0].Size, contexts, hartId, sources, hart);
         FdtDevices.RegisterInterruptController(node, new PlicSpecifiers(plic));
         return plic;
     }
