@@ -22,7 +22,7 @@ internal static class FdtInterruptControllers
     /// AArch64 the GICv3, which there must be; on RISC-V its local interrupts, and the PLIC if
     /// there's one.
     /// </summary>
-    [StartupTask(AArch64, RiscV64), Requires<HeapReady>, Requires<DeviceTreeLoaded>, Provides<InterruptControllersReady>]
+    [StartupTask(AArch64, RiscV64), Requires<HeapReady>, Requires<BootProcessorReady>, Requires<DeviceTreeLoaded>, Provides<InterruptControllersReady>]
     public static void Start()
     {
         if (FdtDevices.Tree == null)

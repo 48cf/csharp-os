@@ -1,3 +1,4 @@
+using Csos.Kernel.Processors;
 using Csos.Kernel.Threading;
 using System;
 using System.Collections.Generic;
@@ -74,6 +75,10 @@ internal sealed class IrqSubscription : IDisposable
 /// or one kicks it.
 /// </para>
 /// <para>
+/// A pin's interrupts go to one processor, its target: the boot processor, unless it's routed to
+/// another. A processor's own interrupts (its timer's, say) aren't routed: each processor takes its own.
+/// </para>
+/// <para>
 /// The pin's lock guards it, taken with interrupts disabled: by the methods that change it, and
 /// while the handlers run (so a handler mustn't subscribe to or kick its own pin).
 /// </para>
@@ -96,6 +101,7 @@ internal abstract class IrqPin(string name)
     private readonly List<IrqSubscription> _subscriptions = new();
     private readonly SpinLock _lock = new($"irq pin {name}");
     private IrqConfiguration _configuration;
+    private Processor _target;
     private MaskReasons _masked = MaskReasons.NotConfigured | MaskReasons.NoSubscribers;
     // Interrupts in a row nobody handled.
     private int _unhandledRun;
@@ -107,10 +113,26 @@ internal abstract class IrqPin(string name)
     /// <summary>Whether the line is masked, for whatever reason (not configured, nobody subscribed, runaway).</summary>
     public bool IsMasked => _masked != MaskReasons.None;
 
+    /// <summary>
+    /// The processor its interrupts go to: the boot processor, once it's configured, unless it's
+    /// been routed to another. Null for a processor's own interrupts, which aren't routed.
+    /// </summary>
+    public Processor Target => _target;
+
     // ---- What the controller implements ----
 
-    /// <summary>Programs the line's trigger mode and polarity (and its vector, if it needs one), leaving it masked.</summary>
+    /// <summary>Programs the line's trigger mode and polarity, leaving it masked. Then it's routed, if it can be.</summary>
     protected abstract void Program(TriggerMode trigger, Polarity polarity);
+
+    /// <summary>Whether its interrupts can be sent to a processor of its choosing: not a processor's own (local) ones.</summary>
+    protected virtual bool IsRoutable => true;
+
+    /// <summary>
+    /// Sends the line's interrupts to the processor (with a vector of its own there, if it needs
+    /// one): it's programmed, and masked. An interrupt already on its way to the processor it was
+    /// sent to before may still come in there.
+    /// </summary>
+    protected virtual void Route(Processor target) { }
 
     protected abstract void Mask();
     protected abstract void Unmask();
@@ -129,8 +151,12 @@ internal abstract class IrqPin(string name)
         using var _ = _lock.LockDisablingInterrupts();
         if (!IsConfigured)
         {
-            Log.WriteLine($"csos: irq: configuring {Name}: {configuration}");
+            if (IsRoutable)
+                _target ??= Processor.Boot;
+            Log.WriteLine(_target != null ? $"csos: irq: configuring {Name}: {configuration}, to {_target}" : $"csos: irq: configuring {Name}: {configuration}");
             Program(configuration.Trigger, configuration.Polarity);
+            if (_target != null)
+                Route(_target);
             _configuration = configuration;
             Change(clear: MaskReasons.NotConfigured);
         }
@@ -138,6 +164,41 @@ internal abstract class IrqPin(string name)
         {
             Panic.Halt($"IRQ pin {Name} is configured {_configuration}, and now {configuration}");
         }
+    }
+
+    /// <summary>
+    /// Sends its interrupts to the processor (one that's started), from now on: masked while it's
+    /// rerouted, if it's configured; otherwise once it is. An interrupt already on its way to the
+    /// processor it went to may still come in there.
+    /// </summary>
+    public void RouteTo(Processor target)
+    {
+        if (target == null)
+            throw new ArgumentNullException(nameof(target));
+        if (!IsRoutable)
+            throw new InvalidOperationException($"{Name} is a processor's own interrupt, which isn't routed");
+        if (!target.IsStarted)
+            throw new InvalidOperationException($"{target} hasn't started, so it can't take {Name}'s interrupts");
+        using var _ = _lock.LockDisablingInterrupts();
+        if (target == _target)
+            return;
+        if (IsConfigured)
+        {
+            Log.WriteLine($"csos: irq: routing {Name} to {target}");
+            bool masked = IsMasked;
+            if (!masked)
+                Mask();
+            try
+            {
+                Route(target);
+            }
+            finally
+            {
+                if (!masked)
+                    Unmask();
+            }
+        }
+        _target = target;
     }
 
     /// <summary>

@@ -49,6 +49,9 @@ internal sealed class RiscVLocalInterrupts : IRiscVInterruptController
 
     private sealed class LocalPin(int cause) : IrqPin($"hart:{cause}")
     {
+        // Each hart's own.
+        protected override bool IsRoutable => false;
+
         protected override void Program(TriggerMode trigger, Polarity polarity) { }
         protected override void Mask() => Supervisor.DisableInterrupts(1UL << cause);
         protected override void Unmask() => Supervisor.EnableInterrupts(1UL << cause);
@@ -188,13 +191,17 @@ internal sealed unsafe class Plic
     private uint Read(int offset) => Volatile.Read(ref *(uint*)(_registers + offset));
     private void Write(int offset, uint value) => Volatile.Write(ref *(uint*)(_registers + offset), value);
 
-    /// <summary>A source: enabled, while it's unmasked, in the context of the hart it goes to.</summary>
+    /// <summary>A source: enabled, while it's unmasked, in the context of the hart it goes to (its target).</summary>
     private sealed class PlicPin(Plic plic, uint source) : IrqPin($"plic:{source}")
     {
-        private readonly int _context = plic._bootContext;
+        private int _context = plic._bootContext;
 
         protected override void Program(TriggerMode trigger, Polarity polarity) =>
             plic.Write(PriorityBase + (int)source * 4, 1);
+
+        protected override void Route(Processor target) =>
+            _context = plic._contexts.TryGetValue(target.HardwareId, out int context) ? context
+                : throw new InvalidOperationException($"the PLIC has no S-mode context for {target}");
 
         protected override void Mask() => plic.SetEnabled(source, _context, false);
         protected override void Unmask() => plic.SetEnabled(source, _context, true);

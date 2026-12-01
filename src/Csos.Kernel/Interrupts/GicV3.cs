@@ -4,6 +4,7 @@ using System.Threading;
 using Csos.Hardware;
 using Csos.Hardware.Arm64;
 using Csos.Kernel.Memory;
+using Csos.Kernel.Processors;
 using Csos.Kernel.Traps;
 
 namespace Csos.Kernel.Interrupts;
@@ -19,7 +20,7 @@ namespace Csos.Kernel.Interrupts;
 /// Interrupts are Group 1, which are IRQs. With a single security state (no secure firmware, as
 /// on QEMU's virt), Group 0 ones would be FIQs, acknowledged through their own registers: the
 /// FIQ path takes those, though nothing is put in Group 0 yet. Every interrupt has the same
-/// priority, and SPIs go to this processor.
+/// priority, and each SPI goes to its pin's target processor.
 /// </remarks>
 internal sealed unsafe class GicV3 : IArmInterruptController
 {
@@ -51,17 +52,15 @@ internal sealed unsafe class GicV3 : IArmInterruptController
     // redistributor region, mapped, where the other processors find theirs.
     private readonly byte* _redistributor;
     private (ulong Address, ulong Size)[] _regions;
-    private readonly ulong _affinity;
     private readonly uint _lines;
     // The pins made so far, by INTID: made by Pin (never in an interrupt), read by the dispatch.
     private readonly GicPin[] _pins;
     private readonly SpinLock _pinsLock = new("gic pins");
 
-    private GicV3(byte* distributor, byte* redistributor, ulong affinity)
+    private GicV3(byte* distributor, byte* redistributor)
     {
         _distributor = distributor;
         _redistributor = redistributor;
-        _affinity = affinity;
         // GICD_TYPER's ITLinesNumber: 32 × (N + 1) INTIDs, up to the special ones.
         uint lines = 32 * ((Read32(_distributor, DistributorType) & 0x1F) + 1);
         _lines = Math.Min(lines, FirstSpecial);
@@ -90,7 +89,7 @@ internal sealed unsafe class GicV3 : IArmInterruptController
         if (redistributor == null)
             Panic.Halt("gic: no redistributor for this processor");
 
-        var gic = new GicV3(distributor, redistributor, affinity) { _regions = regions };
+        var gic = new GicV3(distributor, redistributor) { _regions = regions };
         gic.InitializeDistributor();
         InitializeRedistributor(redistributor);
         InitializeCpuInterface();
@@ -257,10 +256,11 @@ internal sealed unsafe class GicV3 : IArmInterruptController
         uint bit = 2u << (int)(intid % 16 * 2);
         uint value = Read32(configuration, offset);
         Write32(configuration, offset, trigger == TriggerMode.Edge ? value | bit : value & ~bit);
-        // An SPI goes to this processor.
-        if (intid >= 32)
-            Write64(_distributor, RouteRegisters + (int)(intid * 8), _affinity & 0xFF_FFFF | (_affinity >> 24 & 0xFF) << 32);
     }
+
+    /// <summary>Sends an SPI to the processor: GICD_IROUTER's affinity fields are where MPIDR has them (Aff3 at 32), and IRM 0.</summary>
+    private void Route(uint intid, Processor target) =>
+        Write64(_distributor, RouteRegisters + (int)(intid * 8), target.HardwareId & 0xFF_00FF_FFFF);
 
     private void WaitForDistributor()
     {
@@ -287,6 +287,9 @@ internal sealed unsafe class GicV3 : IArmInterruptController
         /// <summary>The group it's in: 1 (IRQs), or 0 (FIQs, with one security state).</summary>
         private readonly int _group = 1;
 
+        // SGIs and PPIs are each processor's own.
+        protected override bool IsRoutable => intid >= 32;
+
         protected override void Program(TriggerMode trigger, Polarity polarity)
         {
             // The GIC only takes rising edges and high levels; a low one must be inverted on the way.
@@ -294,6 +297,8 @@ internal sealed unsafe class GicV3 : IArmInterruptController
                 Panic.Halt($"gic: INTID {intid} is configured active low, which a GIC can't take");
             gic.Program(intid, trigger);
         }
+
+        protected override void Route(Processor target) => gic.Route(intid, target);
 
         protected override void Mask() => gic.SetEnabled(intid, false);
         protected override void Unmask() => gic.SetEnabled(intid, true);

@@ -120,12 +120,12 @@ internal static unsafe class Lapic
 
     /// <summary>
     /// Messages to the local APIC: the address is 0xFEE00000, with the destination APIC ID in bits
-    /// 12-19 (this processor's), and the data is the vector, edge-triggered, delivered fixed.
+    /// 12-19, and the data is the vector (the pin's, on that processor), edge-triggered, delivered fixed.
     /// </summary>
     private sealed class Messages : IMessageInterruptController
     {
-        public (ulong Address, uint Data) Allocate(IrqPin pin) =>
-            (0xFEE0_0000u | (uint)ApicId << 12, (uint)IrqVectors.Allocate(pin, Processor.Current));
+        public (ulong Address, uint Data) Allocate(IrqPin pin, Processor target) =>
+            (0xFEE0_0000u | (uint)target.HardwareId << 12, (uint)IrqVectors.Allocate(pin, target));
 
         public void EndOfInterrupt(uint data) => Lapic.EndOfInterrupt();
     }

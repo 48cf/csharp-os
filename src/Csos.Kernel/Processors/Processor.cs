@@ -66,6 +66,9 @@ internal sealed unsafe class Processor
     /// <summary>The processor running this: its object is in its own block.</summary>
     public static Processor Current => s_current;
 
+    /// <summary>The processor the kernel booted on (Id 0), once it has its Processor.</summary>
+    public static Processor Boot => s_all[0];
+
     /// <summary>Every processor the kernel runs on, by Id.</summary>
     public static IReadOnlyList<Processor> All => s_all;
 

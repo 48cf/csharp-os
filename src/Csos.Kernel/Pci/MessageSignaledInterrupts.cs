@@ -3,6 +3,7 @@ using System.Threading;
 using Csos.Kernel.Devices;
 using Csos.Kernel.Interrupts;
 using Csos.Kernel.Memory;
+using Csos.Kernel.Processors;
 
 namespace Csos.Kernel.Pci;
 
@@ -84,17 +85,21 @@ internal static unsafe class MessageSignaledInterrupts
     /// <summary>An MSI-X table entry: message address (low, high), data, and vector control (bit 0: masked).</summary>
     private sealed class MsiXPin(string name, uint* entry) : IrqPin(name)
     {
-        private (ulong Address, uint Data)? _message;
+        private uint _data;
 
         protected override void Program(TriggerMode trigger, Polarity polarity)
         {
             if (trigger == TriggerMode.Level)
                 throw new InvalidOperationException("message-signaled interrupts are edge-triggered");
-            var (address, data) = _message ??= MessageInterrupts.Controller.Allocate(this);
-            Mask();
+        }
+
+        protected override void Route(Processor target)
+        {
+            var (address, data) = MessageInterrupts.Controller.Allocate(this, target);
             Volatile.Write(ref entry[0], (uint)address);
             Volatile.Write(ref entry[1], (uint)(address >> 32));
             Volatile.Write(ref entry[2], data);
+            _data = data;
         }
 
         protected override void Mask()
@@ -106,7 +111,7 @@ internal static unsafe class MessageSignaledInterrupts
 
         protected override void Unmask() => Volatile.Write(ref entry[3], Volatile.Read(ref entry[3]) & ~1u);
 
-        protected override void EndOfInterrupt() => MessageInterrupts.Controller.EndOfInterrupt(_message.Value.Data);
+        protected override void EndOfInterrupt() => MessageInterrupts.Controller.EndOfInterrupt(_data);
     }
 
     /// <summary>
@@ -119,7 +124,7 @@ internal static unsafe class MessageSignaledInterrupts
         private readonly PciFunction _function;
         private readonly int _capability;
         private readonly bool _is64Bit, _maskable;
-        private (ulong Address, uint Data)? _message;
+        private uint _data;
 
         public MsiPin(PciFunction function, int capability) : base($"msi:{function.Address}")
         {
@@ -128,8 +133,10 @@ internal static unsafe class MessageSignaledInterrupts
             ushort control = function.Read16(capability + 2);
             _is64Bit = (control & (1 << 7)) != 0;
             _maskable = (control & (1 << 8)) != 0;
-            // Off until it's programmed; one message (MME 0).
+            // Off until it's programmed (and masked, if it can be); one message (MME 0).
             function.Write16(capability + 2, (ushort)(control & ~(MsiEnable | 0x70)));
+            if (_maskable)
+                function.Write32(MaskRegister, function.Read32(MaskRegister) | 1);
             function.Command = (ushort)(function.Command | PciFunction.InterruptDisable | PciFunction.BusMasterEnable);
         }
 
@@ -141,14 +148,19 @@ internal static unsafe class MessageSignaledInterrupts
         {
             if (trigger == TriggerMode.Level)
                 throw new InvalidOperationException("message-signaled interrupts are edge-triggered");
-            var (address, data) = _message ??= MessageInterrupts.Controller.Allocate(this);
+        }
+
+        protected override void Route(Processor target)
+        {
+            var (address, data) = MessageInterrupts.Controller.Allocate(this, target);
             if (!_is64Bit && address >> 32 != 0)
                 throw new InvalidOperationException($"its MSI capability has 32-bit addresses, and the message's is 0x{address:x}");
-            Mask();
             _function.Write32(_capability + 4, (uint)address);
             if (_is64Bit)
                 _function.Write32(_capability + 8, (uint)(address >> 32));
             _function.Write16(DataRegister, (ushort)data);
+            _data = data;
+            // Masked with its mask bit, it can be on.
             if (_maskable)
                 SetEnabled(true);
         }
@@ -169,7 +181,7 @@ internal static unsafe class MessageSignaledInterrupts
                 SetEnabled(true);
         }
 
-        protected override void EndOfInterrupt() => MessageInterrupts.Controller.EndOfInterrupt(_message.Value.Data);
+        protected override void EndOfInterrupt() => MessageInterrupts.Controller.EndOfInterrupt(_data);
 
         private void SetEnabled(bool enabled)
         {

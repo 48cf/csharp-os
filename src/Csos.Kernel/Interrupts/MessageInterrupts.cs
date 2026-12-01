@@ -1,3 +1,5 @@
+using Csos.Kernel.Processors;
+
 namespace Csos.Kernel.Interrupts;
 
 /// <summary>
@@ -7,8 +9,11 @@ namespace Csos.Kernel.Interrupts;
 /// </summary>
 internal interface IMessageInterruptController
 {
-    /// <summary>A message of its own for the pin: where to write it, and what. The controller raises the pin when it arrives.</summary>
-    (ulong Address, uint Data) Allocate(IrqPin pin);
+    /// <summary>
+    /// A message of the pin's, to the processor: where to write it, and what. The controller
+    /// raises the pin when it arrives, on that processor.
+    /// </summary>
+    (ulong Address, uint Data) Allocate(IrqPin pin, Processor target);
 
     /// <summary>Ends the interrupt of the message with the data, once it's been handled.</summary>
     void EndOfInterrupt(uint data);
