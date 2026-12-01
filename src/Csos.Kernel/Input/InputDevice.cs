@@ -43,7 +43,7 @@ internal abstract class InputDevice : Device
     protected InputDevice(int capacity = 128)
     {
         _events = new Event[capacity];
-        _reported = new InterruptSignal(HandOn);
+        _reported = new InterruptSignal(EventLoop.Main, HandOn);
     }
 
     /// <summary>Its name, which InputDevices gives it: "input0".</summary>

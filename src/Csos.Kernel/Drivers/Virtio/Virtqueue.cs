@@ -84,7 +84,7 @@ internal sealed unsafe partial class Virtqueue : IDisposable
         _freeCount = size;
         _completions = new TaskCompletionSource<uint>[size];
         _chainLengths = new ushort[size];
-        _signal = new InterruptSignal(ProcessUsed);
+        _signal = new InterruptSignal(EventLoop.Main, ProcessUsed);
 
         HasInterrupt = transport.SetUpQueue(this, _rings.Physical, _rings.Physical + availableOffset, _rings.Physical + usedOffset);
     }

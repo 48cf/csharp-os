@@ -45,7 +45,7 @@ internal sealed class Ns16550Port
     {
         _uart = uart;
         _fifoSize = uart.HasFifos ? Ns16550Uart.FifoSize : 1;
-        _received = new InterruptSignal(HandOnReceived);
+        _received = new InterruptSignal(EventLoop.Main, HandOnReceived);
         // Drop what came in before there was anyone to take it.
         while (uart.TryReceive(out _))
         {

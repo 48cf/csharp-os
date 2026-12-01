@@ -10,7 +10,7 @@ namespace Csos.Kernel.Tasks;
 /// The kernel's time, read from a counter that counts up at a fixed <see cref="Frequency"/>, and
 /// each processor's timer, which interrupts once the counter reaches a deadline (it's tickless:
 /// a processor's timer is only set for what's next on it, and an idle one's may never fire);
-/// the delays that complete on the event loop once their time has come; and busy waits.
+/// the delays that complete on the main event loop once their time has come; and busy waits.
 /// </summary>
 /// <remarks>
 /// The clock source (a driver) gives the counter, the frequency, and how to set this processor's
@@ -28,7 +28,7 @@ internal static unsafe class Clock
 
     // The delays waiting, soonest first; when their first one is due (ulong.MaxValue: none, or
     // they're being completed), which the timekeeper's timer is set for; and the signal raised
-    // then. Only the event loop touches the list.
+    // then. Only the main event loop touches the list.
     private static List<PendingDelay> s_delays;
     private static ulong s_nextDelay = ulong.MaxValue;
     private static InterruptSignal s_delaysDue;
@@ -113,12 +113,14 @@ internal static unsafe class Clock
 
     /// <summary>
     /// A task that completes after (at least) the milliseconds; or is canceled when the token is.
-    /// Needs the event loop.
+    /// On the main event loop, which the delays belong to.
     /// </summary>
     public static Task Delay(int milliseconds, CancellationToken cancellationToken = default)
     {
         if (milliseconds < 0)
             throw new ArgumentOutOfRangeException(nameof(milliseconds));
+        if (EventLoop.Main is not { IsCurrent: true })
+            throw new InvalidOperationException("delays are the main event loop's: start one there with TaskWaiting.RunOnLoop");
         if (cancellationToken.IsCancellationRequested)
             return Task.FromCanceled(cancellationToken);
         if (milliseconds == 0)
@@ -126,7 +128,7 @@ internal static unsafe class Clock
         if (s_delays == null)
         {
             s_delays = new List<PendingDelay>();
-            s_delaysDue = new InterruptSignal(CompleteDueDelays);
+            s_delaysDue = new InterruptSignal(EventLoop.Main, CompleteDueDelays);
         }
 
         var delay = new PendingDelay(Now + FromMilliseconds((ulong)milliseconds));

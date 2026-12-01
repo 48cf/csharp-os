@@ -34,9 +34,9 @@ internal enum ThreadState
 /// scheduler when its time is up (or something more urgent is ready), and free to block.
 /// </summary>
 /// <remarks>
-/// The kernel's async code all runs on the event loop's thread (the boot thread), and isn't
-/// thread-safe: tasks and what they guard belong to it. Another thread gets work done there with
-/// EventLoop.Post, and waits for a task with TaskWaiting.Wait.
+/// The kernel's async code runs on event loops' threads (the boot thread's is the main one), and
+/// isn't thread-safe: tasks and what they guard belong to a loop. Another thread gets work done
+/// there with EventLoop.Post, and waits for a task with TaskWaiting.Wait.
 /// An exception escaping a thread's method stops the kernel.
 /// </remarks>
 internal sealed unsafe class KernelThread
@@ -62,8 +62,9 @@ internal sealed unsafe class KernelThread
     // How many Preemption.Disable guards it's in (the thread's, not the processor's: see Preemption).
     internal int PreemptionDisabled;
     internal readonly ThreadQueue Joiners = new();
-    // Its SynchronizationContext.Current.
+    // Its SynchronizationContext.Current, and the event loop it runs, if it's one's.
     internal System.Threading.SynchronizationContext SynchronizationContext;
+    internal EventLoop Loop;
 
     /// <summary>A thread that will run the method once started, on a stack of the size (rounded up to pages).</summary>
     public KernelThread(Action start, string name = null, ulong stackSize = DefaultStackSize)

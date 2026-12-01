@@ -200,7 +200,7 @@ internal static partial class Program
         new KernelThread(() =>
         {
             action();
-            EventLoop.Post(() => done.SetResult());
+            EventLoop.Main.Post(() => done.SetResult());
         }, name).Start();
         return done.Task;
     }

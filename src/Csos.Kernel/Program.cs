@@ -40,9 +40,9 @@ internal static unsafe partial class Program
         StartupGraph.Run();
 
         RunFaultTests();
-        EventLoop.Run(CheckThreadsAsync());
-        EventLoop.Run(ShowDisksAsync());
-        EventLoop.Run(ShowNetworkAsync());
+        EventLoop.Main.Run(CheckThreadsAsync());
+        EventLoop.Main.Run(ShowDisksAsync());
+        EventLoop.Main.Run(ShowNetworkAsync());
 
         var framebuffers = Limine.Framebuffers;
         if (framebuffers != null && framebuffers->FramebufferCount > 0)
@@ -57,7 +57,7 @@ internal static unsafe partial class Program
         }
 
         Log.WriteLine("csos: boot ok");
-        EventLoop.Run(Task.WhenAll(EchoKeysAsync(), EchoPointerAsync(), EchoSerialAsync()));
+        EventLoop.Main.Run(Task.WhenAll(EchoKeysAsync(), EchoPointerAsync(), EchoSerialAsync()));
     }
 
     /// <summary>For make acpi-dump: dumps the ACPI tables, if the command line says to.</summary>

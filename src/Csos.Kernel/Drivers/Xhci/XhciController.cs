@@ -273,7 +273,7 @@ internal sealed unsafe partial class XhciController : UsbHostController, IDispos
         _eventRing = new XhciEventRing();
         Check(_eventRing.TablePhysical);
         Check(_eventRing.DequeuePhysical);
-        _eventsSignal = new InterruptSignal(ProcessEvents);
+        _eventsSignal = new InterruptSignal(EventLoop.Main, ProcessEvents);
         Write32(_runtime, EventRingTableSize, XhciEventRing.TableSize);
         Write64(_runtime, EventRingDequeue, _eventRing.DequeuePhysical);
         Write64(_runtime, EventRingTableBase, _eventRing.TablePhysical);

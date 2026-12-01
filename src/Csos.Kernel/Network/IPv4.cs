@@ -120,7 +120,7 @@ internal static class IPv4
         if (configuration != null && route.NextHop == configuration.Address)
         {
             // To this host: received on the next turn of the event loop, as if it had come back in.
-            EventLoop.Post(() => Receive(netif, payload));
+            EventLoop.Current.Post(() => Receive(netif, payload));
             return;
         }
         await Ethernet.SendAsync(netif, await MacAddressOf(netif, route.NextHop), EtherType.IPv4, payload);
