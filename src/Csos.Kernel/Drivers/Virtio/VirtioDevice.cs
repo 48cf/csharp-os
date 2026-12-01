@@ -31,6 +31,9 @@ internal sealed class VirtioDevice
     /// <summary>VIRTIO_F_VERSION_1: the device is virtio 1.0 or later (not legacy). Always required.</summary>
     public const ulong Version1 = 1UL << 32;
 
+    /// <summary>VIRTIO_F_INDIRECT_DESC: a chain may go in a table of descriptors of its own. Taken if offered.</summary>
+    public const ulong IndirectDescriptors = 1UL << 28;
+
     /// <summary>The most entries a queue is given (fewer if the device's maximum is smaller).</summary>
     private const ushort MaxQueueSize = 128;
 
@@ -45,8 +48,8 @@ internal sealed class VirtioDevice
 
     /// <summary>
     /// Initializes the device as virtio says, up to (not including) DRIVER_OK: resets it,
-    /// acknowledges it, agrees on the features (those it offers of the wanted ones, and
-    /// VERSION_1, which it must), and sets up the queues with their interrupts.
+    /// acknowledges it, agrees on the features (those it offers of the wanted ones, VERSION_1,
+    /// which it must, and indirect descriptors, if it can), and sets up the queues with their interrupts.
     /// </summary>
     public static VirtioDevice Initialize(VirtioTransport transport, ulong wantedFeatures, int queueCount)
     {
@@ -56,7 +59,7 @@ internal sealed class VirtioDevice
             device.Reset();
             transport.Status = Acknowledge;
             transport.Status = Acknowledge | DriverLoaded;
-            device.NegotiateFeatures(wantedFeatures | Version1);
+            device.NegotiateFeatures(wantedFeatures | Version1 | IndirectDescriptors);
             device.SetUpQueues(queueCount);
             return device;
         }
@@ -110,7 +113,7 @@ internal sealed class VirtioDevice
             ushort size = 1;
             while (size * 2 <= maximum && size * 2 <= MaxQueueSize)
                 size *= 2;
-            Queues[i] = new Virtqueue(Transport, i, size);
+            Queues[i] = new Virtqueue(Transport, i, size, HasFeature(IndirectDescriptors));
         }
     }
 }

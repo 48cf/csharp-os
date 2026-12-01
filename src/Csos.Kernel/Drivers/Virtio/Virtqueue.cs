@@ -24,6 +24,11 @@ internal readonly struct VirtqueueBuffer(ulong physical, uint length, bool devic
 /// the queue is polled on the timer while there's something outstanding.) A submission that
 /// doesn't fit waits for descriptors to come back. Only the event loop may use it.
 /// </summary>
+/// <remarks>
+/// With indirect descriptors (VIRTIO_F_INDIRECT_DESC), a chain of more than two buffers goes in a
+/// table of its own (a frame, from a pool), which takes one descriptor of the queue's: so a
+/// chain can be longer than the queue, up to <see cref="MaxIndirect"/>.
+/// </remarks>
 internal sealed unsafe partial class Virtqueue : IDisposable
 {
     [StructLayout(LayoutKind.Sequential)]
@@ -35,7 +40,10 @@ internal sealed unsafe partial class Virtqueue : IDisposable
         public ushort Next;
     }
 
-    private const ushort DescriptorNext = 1, DescriptorWrite = 2;
+    private const ushort DescriptorNext = 1, DescriptorWrite = 2, DescriptorIndirect = 4;
+
+    /// <summary>The most buffers an indirect table holds: a frame of descriptors.</summary>
+    public const int MaxIndirect = (int)(PhysicalMemory.FrameSize / 16);
     private const ushort UsedNoNotify = 1;
 
     private readonly VirtioTransport _transport;
@@ -45,6 +53,10 @@ internal sealed unsafe partial class Virtqueue : IDisposable
     private readonly ushort* _used;      // flags, idx, then (id, len) pairs of 32-bit words
     private readonly TaskCompletionSource<uint>[] _completions;
     private readonly ushort[] _chainLengths;
+    private readonly bool _indirect;
+    // Each chain's indirect table, by its head (null if it has none); and the tables free.
+    private readonly DmaBuffer[] _tables;
+    private readonly List<DmaBuffer> _freeTables = new();
     private readonly List<(VirtqueueBuffer[] Chain, TaskCompletionSource<uint> Completion)> _waiting = new();
     private readonly InterruptSignal _signal;
     private ushort _freeHead, _freeCount, _availableIndex, _lastUsed;
@@ -52,9 +64,11 @@ internal sealed unsafe partial class Virtqueue : IDisposable
     private bool _polling;
 
     /// <summary>Sets up the queue with Size entries, its rings in memory of its own, and has the transport enable it.</summary>
-    public Virtqueue(VirtioTransport transport, ushort index, ushort size)
+    public Virtqueue(VirtioTransport transport, ushort index, ushort size, bool indirect)
     {
         _transport = transport;
+        _indirect = indirect;
+        _tables = new DmaBuffer[size];
         Index = index;
         Size = size;
         // The descriptor table (16-byte aligned), then the available ring, then the used ring (4-byte aligned).
@@ -81,8 +95,18 @@ internal sealed unsafe partial class Virtqueue : IDisposable
     /// <summary>Whether the queue's interrupt comes; otherwise it's polled.</summary>
     public bool HasInterrupt { get; }
 
-    /// <summary>Frees its rings: only once the device has been reset, so it no longer uses them.</summary>
-    public void Dispose() => _rings.Dispose();
+    /// <summary>The most buffers a chain may have.</summary>
+    public int MaxChain => _indirect ? MaxIndirect : Size;
+
+    /// <summary>Frees its rings and tables: only once the device has been reset, so it no longer uses them.</summary>
+    public void Dispose()
+    {
+        _rings.Dispose();
+        foreach (var table in _freeTables)
+            table.Dispose();
+        foreach (var table in _tables)
+            table?.Dispose();
+    }
 
     /// <summary>
     /// Gives the device the chain of buffers (the ones it reads before the ones it writes);
@@ -90,10 +114,10 @@ internal sealed unsafe partial class Virtqueue : IDisposable
     /// </summary>
     public Task<uint> SubmitAsync(params VirtqueueBuffer[] chain)
     {
-        if (chain.Length == 0 || chain.Length > Size)
-            throw new ArgumentException($"a chain of {chain.Length} buffers, in a queue of {Size}");
+        if (chain.Length == 0 || chain.Length > MaxChain)
+            throw new ArgumentException($"a chain of {chain.Length} buffers, in a queue that takes {MaxChain}");
         var completion = new TaskCompletionSource<uint>();
-        if (chain.Length <= _freeCount && _waiting.Count == 0)
+        if (DescriptorsFor(chain) <= _freeCount && _waiting.Count == 0)
             Post(chain, completion);
         else
             _waiting.Add((chain, completion));
@@ -103,23 +127,48 @@ internal sealed unsafe partial class Virtqueue : IDisposable
     /// <summary>The queue's interrupt came: has the event loop look at the used ring. Safe in an interrupt handler.</summary>
     public void Interrupted() => _signal.Raise();
 
+    /// <summary>How many of the queue's descriptors the chain takes: one, if it goes in an indirect table.</summary>
+    private int DescriptorsFor(VirtqueueBuffer[] chain) => _indirect && chain.Length > 2 ? 1 : chain.Length;
+
     private void Post(VirtqueueBuffer[] chain, TaskCompletionSource<uint> completion)
     {
         // Free descriptors are already linked to each other through Next: the chain takes the first ones.
         ushort head = _freeHead, d = head;
-        for (int i = 0; i < chain.Length; i++)
+        int taken = DescriptorsFor(chain);
+        if (taken == 1 && chain.Length > 1)
         {
-            ref var descriptor = ref _descriptors[d];
-            descriptor.Address = chain[i].Physical;
-            descriptor.Length = chain[i].Length;
-            descriptor.Flags = (ushort)((chain[i].DeviceWritable ? DescriptorWrite : 0) | (i + 1 < chain.Length ? DescriptorNext : 0));
-            if (i + 1 < chain.Length)
-                d = descriptor.Next;
+            // The chain in a table of its own, which the head descriptor points to.
+            var table = TakeTable();
+            var entries = (Descriptor*)table.Pointer;
+            for (int i = 0; i < chain.Length; i++)
+            {
+                entries[i].Address = chain[i].Physical;
+                entries[i].Length = chain[i].Length;
+                entries[i].Flags = (ushort)((chain[i].DeviceWritable ? DescriptorWrite : 0) | (i + 1 < chain.Length ? DescriptorNext : 0));
+                entries[i].Next = (ushort)(i + 1);
+            }
+            ref var descriptor = ref _descriptors[head];
+            descriptor.Address = table.Physical;
+            descriptor.Length = (uint)(chain.Length * sizeof(Descriptor));
+            descriptor.Flags = DescriptorIndirect;
+            _tables[head] = table;
+        }
+        else
+        {
+            for (int i = 0; i < chain.Length; i++)
+            {
+                ref var descriptor = ref _descriptors[d];
+                descriptor.Address = chain[i].Physical;
+                descriptor.Length = chain[i].Length;
+                descriptor.Flags = (ushort)((chain[i].DeviceWritable ? DescriptorWrite : 0) | (i + 1 < chain.Length ? DescriptorNext : 0));
+                if (i + 1 < chain.Length)
+                    d = descriptor.Next;
+            }
         }
         _freeHead = _descriptors[d].Next;
-        _freeCount -= (ushort)chain.Length;
+        _freeCount -= (ushort)taken;
         _completions[head] = completion;
-        _chainLengths[head] = (ushort)chain.Length;
+        _chainLengths[head] = (ushort)taken;
         _outstanding++;
 
         // The head goes in the ring before the index that makes it the device's; then the device is told.
@@ -130,6 +179,15 @@ internal sealed unsafe partial class Virtqueue : IDisposable
             _transport.Notify(Index);
         if (!HasInterrupt && !_polling)
             _ = PollAsync();
+    }
+
+    private DmaBuffer TakeTable()
+    {
+        if (_freeTables.Count == 0)
+            return new DmaBuffer(PhysicalMemory.FrameSize);
+        var table = _freeTables[_freeTables.Count - 1];
+        _freeTables.RemoveAt(_freeTables.Count - 1);
+        return table;
     }
 
     /// <summary>Completes the chains the device has put in the used ring, and posts what was waiting for room.</summary>
@@ -153,12 +211,17 @@ internal sealed unsafe partial class Virtqueue : IDisposable
             _descriptors[last].Next = _freeHead;
             _freeHead = id;
             _freeCount += _chainLengths[id];
+            if (_tables[id] != null)
+            {
+                _freeTables.Add(_tables[id]);
+                _tables[id] = null;
+            }
             _outstanding--;
             var completion = _completions[id];
             _completions[id] = null;
             completion.TrySetResult(written);
         }
-        while (_waiting.Count > 0 && _waiting[0].Chain.Length <= _freeCount)
+        while (_waiting.Count > 0 && DescriptorsFor(_waiting[0].Chain) <= _freeCount)
         {
             var (chain, completion) = _waiting[0];
             _waiting.RemoveAt(0);
