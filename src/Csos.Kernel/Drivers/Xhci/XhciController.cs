@@ -83,6 +83,8 @@ internal sealed unsafe partial class XhciController : UsbHostController, IDispos
     private const int InterrupterManagement = 0x20, InterrupterModeration = 0x24;
     private const int EventRingTableSize = 0x28, EventRingTableBase = 0x30, EventRingDequeue = 0x38;
     private const uint InterruptPending = 1 << 0, InterruptEnable = 1 << 1, EventHandlerBusy = 1 << 3;
+    // How many events ProcessEvents reads before it moves the dequeue pointer: well short of the event ring's size.
+    private const int ReportEvery = 16;
 
     // PORTSC bits. Writing 1 to a change bit clears it, and to PED disables the port: a write
     // starts from the bits that are safe to write back (Neutral).
@@ -310,13 +312,28 @@ internal sealed unsafe partial class XhciController : UsbHostController, IDispos
         return IrqResult.Handled;
     }
 
-    /// <summary>On the event loop: handles every new event, then tells the controller how far it's read.</summary>
+    /// <summary>
+    /// On the event loop: handles every new event, telling the controller how far it's read every
+    /// ReportEvery events, and once it's read them all (clearing Event Handler Busy, too).
+    /// </summary>
+    /// <remarks>
+    /// Handling an event can make more while the ring is still being read: a transfer completed
+    /// runs what awaited it, which may queue the next transfer, which the controller may finish
+    /// before the ring is read again. If the dequeue pointer only moved at the end, the controller
+    /// would see the ring fill up, and drop events.
+    /// </remarks>
     private void ProcessEvents()
     {
         bool any = false;
+        int unreported = 0;
         while (_eventRing.TryDequeue(out var e))
         {
             any = true;
+            if (++unreported == ReportEvery)
+            {
+                Write64(_runtime, EventRingDequeue, _eventRing.DequeuePhysical);
+                unreported = 0;
+            }
             switch (e.Type)
             {
                 case XhciTrbType.CommandCompletionEvent:
