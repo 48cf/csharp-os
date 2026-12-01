@@ -42,19 +42,6 @@ internal sealed class AcpiDevice : Device
 
     public override string Description => _description;
 
-    /// <summary>Whether its _HID or one of its _CID's IDs is the ID.</summary>
-    public override bool HasId(string id)
-    {
-        if (HardwareId == id)
-            return true;
-        foreach (string cid in CompatibleIds)
-        {
-            if (cid == id)
-                return true;
-        }
-        return false;
-    }
-
     private static T TryOr<T>(Func<T> evaluate, T fallback, AcpiNode node, string what)
     {
         try
