@@ -169,6 +169,12 @@ internal sealed unsafe class Plic
         return any ? IrqResult.Handled : IrqResult.NotMine;
     }
 
+    /// <summary>
+    /// Enables or disables the source in the context. Then the context's threshold is written
+    /// again, unchanged: some PLICs (QEMU's) only work out whether to interrupt the hart again
+    /// when a source changes or a threshold, claim or completion is written, not when an enable
+    /// bit is, so a source enabled while it's pending would otherwise wait for something else.
+    /// </summary>
     private void SetEnabled(uint source, int context, bool enabled)
     {
         int register = EnableBase + context * EnableStride + (int)(source / 32) * 4;
@@ -176,6 +182,7 @@ internal sealed unsafe class Plic
         using var _ = _enableLock.LockDisablingInterrupts();
         uint value = Read(register);
         Write(register, enabled ? value | bit : value & ~bit);
+        Write(ContextBase + context * ContextStride + Threshold, Read(ContextBase + context * ContextStride + Threshold));
     }
 
     private uint Read(int offset) => Volatile.Read(ref *(uint*)(_registers + offset));
